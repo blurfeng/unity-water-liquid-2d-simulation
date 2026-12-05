@@ -6,6 +6,7 @@
 - **Welcome window** (`Tools/Liquid 2D Simulation/Welcome`): opens at editor startup while "Show at startup" is on (default on), with the setup wizard, the imported sample scenes, documentation links and the Pro introduction. Open it from the menu at any time.
 - `Liquid2DFeature.RenderFeatureSettings` exposes the Feature's settings, and `Liquid2DEditorUtility` gains the wizard's building blocks (`GetRendererDataArray`, `FindLiquidRendererIndex`, `AddLiquid2DFeature`, `GetRenderingLayerNames`, `EnsureLiquidRenderingLayers`).
 ### Changed
+- The package `README.md` is now the full offline text-only documentation (trilingual): installation, setup wizard, rendering layers, descriptor, scene interaction, spawner, performance and troubleshooting. The illustrated docs stay on GitHub (offline copy: `Source code (zip)` of any release), and `documentationUrl` in `package.json` now points to the main README.
 - The sample UI `HandlerUI` moved out of the runtime assembly into the DevScene sample (`Samples~/0 DevScene/HandlerUI.cs`) and is now in the `Fs.Liquid2D.Samples` namespace. Its GUID is unchanged, so the sample scene keeps its reference; projects that referenced the class by its old global name must add `using Fs.Liquid2D.Samples;`.
 
 ## [1.3.0] - 2026-08-02

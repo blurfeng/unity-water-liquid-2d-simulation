@@ -14,7 +14,7 @@
   "dependencies": {
     "com.unity.render-pipelines.universal": "14.0.12"
   },
-  "documentationUrl": "https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/Assets/Plugins/Liquid2DSimulation/Samples~/README.md",
+  "documentationUrl": "https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README.md",
   
   "samples": [
     {
