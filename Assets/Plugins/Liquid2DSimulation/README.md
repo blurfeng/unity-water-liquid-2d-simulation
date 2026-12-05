@@ -17,9 +17,9 @@
 
 > Unity URP 2D 流体模拟 · 2D fluid simulation for Unity URP · Unity URP 向け 2D 流体シミュレーション
 
-本文件是随 UPM 包发行的精简说明。**完整的分步图文文档在 GitHub 仓库**：
-This file is the concise readme shipped with the UPM package. **The full step-by-step docs live in the GitHub repository**:
-このファイルは UPM パッケージに同梱される簡易説明です。**完全なステップバイステップのドキュメントは GitHub リポジトリ**にあります：
+本文件是随包附带的**离线文字版文档**。**带截图与动图的完整图文版在 GitHub**；离线图文版：在 [Releases](https://github.com/blurfeng/unity-water-liquid-2d-simulation/releases) 下载任一版本的 `Source code (zip)`，解压后打开 `README.md`（图片在 `Documents/` 目录）。
+This file is the **offline text-only documentation** shipped with the package. **The full illustrated docs (screenshots and GIFs) are on GitHub**; for an offline illustrated copy, download `Source code (zip)` of any version from [Releases](https://github.com/blurfeng/unity-water-liquid-2d-simulation/releases), unzip it and open `README_EN.md` (images are in `Documents/`).
+このファイルはパッケージに同梱される**オフライン用テキスト版ドキュメント**です。**スクリーンショットと GIF 付きの完全版は GitHub** にあります。オフラインで図入り版を読むには、[Releases](https://github.com/blurfeng/unity-water-liquid-2d-simulation/releases) から任意のバージョンの `Source code (zip)` をダウンロードし、展開して `README_JA.md` を開いてください（画像は `Documents/` にあります）。
 
 📖 [中文](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README.md) ·
 [English](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_EN.md) ·
@@ -32,7 +32,6 @@ This file is the concise readme shipped with the UPM package. **The full step-by
 Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱即用，能够快速实现逼真的流体效果。
 它搭载**自研的流体粒子物理系统**（SPH 双密度求解），**不依赖 Unity 的物理系统**；通过 GPU 模式可以**轻松达到数万规模的粒子**，并保持高效运行。
 借助丰富的配置参数，你可以自由地创建水、岩浆、石油、泡沫、沙等各种不同质感的流体表现。
-同时支持 `Unity 6` 与 `Unity 2022.3` 两个引擎版本（更旧的版本未经测试）。
 
 ### 特性
 | 特性                | 描述                                                                                         |
@@ -47,22 +46,87 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | Volume 运行时修改   | 支持在运行时通过 Volume 修改流体粒子的渲染效果。                                                |
 
 ### 环境要求
-- `Unity 6000.2` 或更新版本；**`Unity 2022.3` 也已完整支持**（源码单源设计，同一套代码通过版本宏支持两个引擎版本）。
+- `Unity 6000.2` 或更新版本；**`Unity 2022.3` 也已完整支持**（同一套代码通过版本宏支持两个引擎版本）。
 - URP 2D 渲染管线（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时自动回退 CPU。
 
+### 安装
+- **Asset Store / `.unitypackage`**：导入后插件位于 `Assets/Plugins/Liquid2DSimulation/`，演示场景在其下的 `Samples/` 目录。
+- **UPM（Git URL）**：`Window → Package Manager → + → Install package from git URL...`，粘贴：
+  - Unity 6：`https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
+  - Unity 2022.3：同上，末尾加 `#2022.3`（只有想要已适配 2022.3 的演示场景时才需要；代码两版通用）。
+  - 演示场景在 Package Manager 中选中本包，从 **Samples** 导入。
+
 ### 快速上手
-1. 将 `Liquid2DFeature` 添加到 URP 的 **2D Renderer Data**。
-2. 在 `Project` 窗口右键 `Create → Liquid2D → Particle Descriptor` 创建**流体粒子描述符**，配置半径、渲染、材质与混色。
-3. 场景中新建空物体添加 `Liquid2DSpawner`（或使用 `Resources/Prefabs/` 下的预制体），在 `Liquid Particles` 列表引用描述符即可喷射流体。
+1. 首次导入后会弹出**欢迎窗口**（之后可从 `Tools → Liquid 2D Simulation → Welcome` 打开），可以直接打开演示场景。
+2. 在自己的场景中使用：打开 `Tools → Liquid 2D Simulation → Setup Wizard`（**配置向导**），点"全部修复"。向导会检查 URP 资产与 2D Renderer、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。
+3. 在 `Project` 窗口右键 `Create → Liquid2D → Particle Descriptor` 创建**流体粒子描述符**，配置半径、渲染、物理材质与混色（见下文）。`Resources/Materials/`、`Resources/Textures/` 下有可直接使用的材质与贴图。
+4. 场景中新建空物体添加 `Liquid 2D/Gameplay/Liquid 2D Spawner`（`Liquid2DSpawner`），或使用 `Resources/Prefabs/` 下的预制体（建议创建变体再改），在 `Liquid Particles` 列表引用描述符，进入 Play 即可喷射流体。
+5. 用 `Liquid2DCollider` 碰撞器挡住流体，并为场景物体设置渲染层，让流体被正确遮挡（见下一节）。
 
-> 想直接看演示，可在 `Window → Package Manager` 中选中本包，从 **Samples** 导入演示场景。
+> 所有参数在 Inspector 中都有三语 Tooltip，下文只讲重点。
 
-> 碰撞阻挡、两路刚体耦合、力场、性能调优（CPU/GPU、粒子上限）等详细配置见 [完整文档](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README.md)。
+### Renderer Feature 与渲染层
+`Liquid2DFeature` 添加在 URP 的 **2D Renderer Data** 上，负责把粒子渲染成连贯的流体。流体在 `AfterRenderingTransparents` 绘制，因此需要用 **Rendering Layer Mask**（不是 Sorting Layer）告诉它哪些物体在流体前面：
+- **阻挡（Obstructor）**：挡板、管道、容器、地形等。Feature 的 `Obstructor Rendering Layer Mask` 选阻挡层，再在这些物体 `Sprite Renderer → Additional Settings → Rendering Layer Mask` 中勾选同一层。未设置时流体会画在它们上面。
+- **遮挡（Occluder）**：玻璃瓶正面、地形正面等，盖在流体上但不影响流动。用 `Occluder Rendering Layer Mask` 配置，方法同上。
+- 渲染层入口：Unity 6 在 `Project Settings → Tags and Layers → Rendering Layers`；Unity 2022.3 在 `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`。配置向导会自动处理。
+- ⚠ 渲染层**只影响画面上的前后关系，不会阻挡流动**；物理阻挡靠 `Liquid2DCollider`，两者通常配合使用。
 
-### 致谢与许可
-流体求解器核心算法主要参考 [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim)，感谢 SebLague。
-基于 MIT 许可证发行，详见 [LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation)。
+主要渲染参数：
+- `Cutoff`：透明度裁剪阈值，决定流体边界；调低会保留更多半透明部分。
+- `Cover Color`：覆盖颜色，alpha 为覆盖强度，为 1 时完全覆盖原色。
+- `Opacity Mode` / `Opacity Value`：`Default` 不改透明度；`Multiply` 与粒子透明度相乘；`Replace` 直接替换。配合覆盖颜色可得到均匀的流体颜色。
+- `Blur`：模糊让粒子融合更自然，迭代越多、偏移越小越柔和；开销与粒子数无关。模糊会混入背景色，可用 `blurBgColor` / `blurBgColorIntensity`（建议 0.5~0.8）调边缘颜色，或开 `ignoreBgColor`（有额外开销）。贴图本身融合够好时可关闭以提升性能。
+- `Distort`：扭曲模拟折射，透明流体可见背后画面被扭曲；不透明流体建议关闭。
+- `Edge`：`Edge Intensity` / `Edge Color` 强调边缘，可做菲涅尔或发光边。
+- `Pixel` / `PixelBg`：像素化流体（及其覆盖区域的背景），适合像素风游戏。
+
+**nameTag 与 Volume**：描述符、Feature、Volume 通过 `nameTag` 关联。粒子的 `nameTag` 为空时会被所有 Feature 渲染；填写后只由同名 Feature 渲染。`Liquid2DVolume` 可在运行时按 `nameTag` 覆盖对应 Feature 的渲染设置。
+
+### 流体粒子描述符（Liquid2DParticleDescriptor）
+描述符是一类粒子的全部定义：
+- `Radius`：物理半径（世界单位），决定粒子间距与邻居搜索范围。
+- `RenderScale`：渲染倍率，可视直径 = `Radius × 2 × RenderScale`（默认 4）。太小会看到缝隙，太大会显得黏糊。
+- `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
+- **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。
+- **物理材质 `Material`**：`Mass` 质量；`Viscosity` 粘性；`Cohesion` 内聚力 / 表面张力；`Friction` 摩擦（沙用高值堆出休止角）；`Restitution` 反弹；`GravityScale` 重力缩放（负值上浮，适合泡沫）；`Density` 用于浮力对比的流体密度；`TargetDensityScale` / `NearPressureMultiplierScale` 微调堆积松紧。内置 Water / Lava / Foam / Sand 预设可作为起点。
+- **颜色模式 `Color Mode`**：
+  - `Simple`（默认）：单一 `Color`，可参与运行时混色。
+  - `Gradient`：按物理标量采样 HDR 渐变 `Color Gradient`，不参与混色。`Gradient Source`：`Speed`（速度）、`Density`（恒有的表面色，如奶泡）、`DensityWithImpact`（表面被拍击处起泡，如浪花白沫）、`DensityWithSpeed`（表面附近越快越起泡）、`Impact`（任何位置被快速压实即发白）。相关参数：`Gradient Opacity` 独立透明度曲线、`Speed Min/Max`、`Foam Start/End` 密度门（`Foam Start` 取 0.95~1.0，`Foam End` 取 0.8~0.9）、`Impact Strength`（典型 8~60）、`Impact Rise Min`、`Foam Persistence` 泡沫持久秒数（浪花 0.4~1.2、奶泡 3~8）、`Foam Persistence Curve`、`Gradient Smoothing`（默认 0.93，消除颜色闪烁）。这些参数只影响颜色，不影响物理。
+- **混色 `MixSettings`**（仅 `Simple` 模式）：相遇的两个粒子都开启 `Mix Colors` 才会混色。`MixColorsSpeed` 混合速度；`MixColorsWithMovement` 运动越快混得越快；`MixColorsWhenStationary` 静止时也混色（默认关）。混色算法由 `Liquid2DPhysicsConfig` 的 `ColorMixMode` 全局设定：`Oklab`（默认，过渡自然）/ `Ryb`（颜料式，蓝 + 黄 = 绿）/ `LinearRgb`。
+
+### 场景交互
+- **碰撞器**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` 为双面薄壁折线，适合复杂地形），以及桥接 Unity 已有形状的 `Edge` / `Custom` / `Mesh` 碰撞器。随物体移动、旋转、缩放。`nameTag` 留空作用于全部粒子，填写后只阻挡匹配的粒子组（全局最多 32 个不同标签）。
+- **交互模式 `Collider Mode`**：`Push`（默认）把流体推出体外，不可穿透；`Submerge` 让流体穿过并覆盖碰撞器，运动时排开流体、产生水花，同时保留双向耦合，适合漂浮 / 沉入的杂物。专属参数：`Submerge Coupling`（建议 0.15~0.4）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（取 0.35~0.45 可忽略空中零散水滴）。
+- **两路耦合**：在带 `Rigidbody2D` 的物体上挂碰撞器和 `Liquid2DRigidbodyBridge`，流体就会推动刚体。冲走：`dragCoefficient`、`applyTorque`、`maxSpeedChange`；浮力：`useBuoyancy`、`bodyVolume`（0 = 自动计算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体密度（质量 / 体积）与流体材质的 `Density` 对比决定浮沉。
+- **力场** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引，< 0 排斥）、`swirlStrength` 旋流、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` 可用鼠标吸引 / 排斥流体，便于调试。
+- **死亡区域** `Liquid2DDeadZone`：回收进入区域的粒子；`boundsMode = true` 时回收离开区域的粒子，可作活动边界。`Liquid2DBounds` 可把流体限制在封闭范围内。
+
+### 粒子生成器（Liquid2DSpawner）
+- 流量与力度：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。
+- `Liquid Particles`：多个描述符按权重随机生成，可覆盖生命周期。例如用红、橙、黄混合粒子做岩浆（`Cutoff` 设 0.14 并开启 `Distort`，可得到热气扭曲感）。
+- 摆动与移动：`swingAngleRange` / `swingSpeed`；`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
+- 需要在一块区域内批量生成时可用 `Liquid2DRegionSpawner`。
+
+### 性能
+在场景中常驻对象上挂 `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`），它在 `Awake` 时应用全局求解参数：
+- `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。
+- ⚠ GPU 模式下 CPU 端数据是陈旧的，`GetPosition` / `GetVelocity` / 调试 Gizmos 不可靠。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。
+- `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
+- `Substeps`（越大越稳越慢）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率。
+- 调试：`Liquid2DDebugGizmos`、`Liquid2DDebugParticleDisplay` 可绕过渲染管线直接查看粒子。
+
+### 常见问题
+- **流体不显示**：打开配置向导检查 Renderer、Feature 和相机。注意物理只在 Play 模式运行，编辑模式下看不到粒子。
+- **流体画在物体上面 / 演示场景的阻挡层显示 `Unnamed Layer`**：渲染层不会随插件导入新工程，运行配置向导创建并分配即可。
+- **流体穿过了物体**：渲染层不阻挡流动，需要给物体加 `Liquid2DCollider`。
+- **加了 Volume 后阻挡 / 遮挡失效**：Volume 条目会连同渲染层掩码一起覆盖 Feature，请在条目里设置同样的掩码（配置向导会找出这类条目）。
+
+### 支持、致谢与许可
+- 问题反馈：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 流体求解器核心算法主要参考 [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim)，感谢 SebLague。
+- 基于 MIT 许可证发行，详见包内 `LICENSE.md`；第三方许可见 `Third Party Notices.md`。
 
 ---
 
@@ -71,7 +135,6 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 Liquid 2D Simulation is a 2D fluid simulation system for `Unity`. It works out of the box and lets you quickly achieve realistic fluid effects.
 It is powered by a **custom-built fluid particle physics system** (SPH dual-density solver) and **does not rely on Unity's physics system**; with GPU mode it can **easily reach tens of thousands of particles** while staying highly efficient.
 With its rich set of configuration parameters, you can freely create water, lava, oil, foam, sand, and many other fluids with different textures and looks.
-It supports both `Unity 6` and `Unity 2022.3` (older versions are untested).
 
 ### Features
 | Feature               | Description                                                                                                   |
@@ -86,22 +149,87 @@ It supports both `Unity 6` and `Unity 2022.3` (older versions are untested).
 | Runtime tweaking via Volume | Modify the fluid particles' rendering effects at runtime through Volumes.                                |
 
 ### Requirements
-- `Unity 6000.2` or newer; **`Unity 2022.3` is also fully supported** (single-source: one codebase supports both engine versions via version macros).
+- `Unity 6000.2` or newer; **`Unity 2022.3` is also fully supported** (one codebase supports both engine versions via version macros).
 - URP 2D rendering pipeline (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU otherwise.
 
+### Installation
+- **Asset Store / `.unitypackage`**: after import the plugin lives in `Assets/Plugins/Liquid2DSimulation/`, with the demo scenes in its `Samples/` folder.
+- **UPM (Git URL)**: `Window → Package Manager → + → Install package from git URL...`, then paste:
+  - Unity 6: `https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
+  - Unity 2022.3: the same URL with `#2022.3` appended (only needed for demo scenes adapted to 2022.3; the code works on both).
+  - Import the demo scenes from **Samples** after selecting this package in Package Manager.
+
 ### Quick Start
-1. Add `Liquid2DFeature` to your URP **2D Renderer Data**.
-2. In the `Project` window, `Create → Liquid2D → Particle Descriptor` to make a **fluid particle descriptor**, then configure radius, rendering, material, and mixing.
-3. Add a `Liquid2DSpawner` to a GameObject in the scene (or use the prefab under `Resources/Prefabs/`), and reference the descriptor in its `Liquid Particles` list to eject fluid.
+1. A **Welcome window** pops up after the first import (reopen it from `Tools → Liquid 2D Simulation → Welcome`); you can open the demo scenes from there.
+2. To use it in your own scene, open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and 2D Renderer, adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.
+3. In the `Project` window, `Create → Liquid2D → Particle Descriptor` to make a **fluid particle descriptor**, then configure radius, rendering, physics material and mixing (see below). Ready-to-use materials and textures are under `Resources/Materials/` and `Resources/Textures/`.
+4. Add `Liquid 2D/Gameplay/Liquid 2D Spawner` (`Liquid2DSpawner`) to an empty GameObject, or use the prefab under `Resources/Prefabs/` (make a variant before editing), reference the descriptor in its `Liquid Particles` list, and enter Play mode to eject fluid.
+5. Block the fluid with `Liquid2DCollider` colliders, and set rendering layers on scene objects so the fluid is occluded correctly (next section).
 
-> To see it running right away, select this package in `Window → Package Manager` and import the **Samples** demo scenes.
+> Every parameter has a trilingual Inspector tooltip; this document covers the essentials.
 
-> For colliders, two-way rigidbody coupling, force fields, and performance tuning (CPU/GPU, particle caps), see the [full documentation](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_EN.md).
+### Renderer Feature and rendering layers
+`Liquid2DFeature` is added to the URP **2D Renderer Data** and turns the particles into a continuous fluid. The fluid is drawn at `AfterRenderingTransparents`, so **Rendering Layer Masks** (not sorting layers) tell it which objects are in front of it:
+- **Obstructors**: baffles, pipes, containers, terrain. Pick the obstructor layer in the Feature's `Obstructor Rendering Layer Mask`, then tick the same layer in each object's `Sprite Renderer → Additional Settings → Rendering Layer Mask`. Without it, the fluid draws over them.
+- **Occluders**: the front of a glass bottle, terrain foreground — they cover the fluid without affecting the flow. Configure `Occluder Rendering Layer Mask` the same way.
+- Where the layers live: Unity 6 in `Project Settings → Tags and Layers → Rendering Layers`; Unity 2022.3 in `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`. The Setup Wizard handles this for you.
+- ⚠ Rendering layers **only control what is drawn in front; they do not block the flow**. Physical blocking comes from `Liquid2DCollider`; you usually need both.
 
-### Acknowledgements & License
-The fluid solver's core algorithm mainly references [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim). Thanks to SebLague.
-Released under the MIT License — see [LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation).
+Main rendering settings:
+- `Cutoff`: alpha cutoff that defines the fluid boundary; lower values keep more semi-transparent parts.
+- `Cover Color`: its alpha is the cover strength; at 1 it fully replaces the original color.
+- `Opacity Mode` / `Opacity Value`: `Default` leaves alpha unchanged; `Multiply` multiplies the particles' alpha; `Replace` overrides it. Combine with Cover Color for a uniform fluid color.
+- `Blur`: smoother particle fusion; more iterations and a smaller offset give a softer result, and the cost does not depend on particle count. Blur picks up the background color, so tune the edge with `blurBgColor` / `blurBgColorIntensity` (0.5–0.8 recommended), or enable `ignoreBgColor` (extra cost). Turn blur off if the sprite already fuses well.
+- `Distort`: refraction; the background behind transparent fluid is distorted. Turn it off for opaque fluids.
+- `Edge`: `Edge Intensity` / `Edge Color` emphasize the edge for a Fresnel-like or glowing rim.
+- `Pixel` / `PixelBg`: pixelate the fluid (and the background it covers) for pixel-art games.
+
+**nameTag and Volumes**: descriptors, Features and Volumes are linked by `nameTag`. Particles with an empty `nameTag` are drawn by every Feature; a set tag restricts them to the Feature with the same tag. `Liquid2DVolume` overrides the matching Feature's rendering settings at runtime.
+
+### Fluid particle descriptor (Liquid2DParticleDescriptor)
+A descriptor defines one type of particle:
+- `Radius`: physical radius (world units); sets particle spacing and neighbor search range.
+- `RenderScale`: visual diameter = `Radius × 2 × RenderScale` (default 4). Too small shows gaps; too large looks gooey.
+- `RenderSettings`: `Sprite`, `Material`, `Color` (HDR), `Color Mode`, `NameTag`.
+- **Sprite**: drives the fusion look. Use an SDF-like sprite that is opaque at the center and fades out; keeping some alpha at the sprite border (e.g. 0.6) makes particles fuse earlier.
+- **Physics `Material`**: `Mass`; `Viscosity`; `Cohesion` (surface tension); `Friction` (high for sand to build a slope); `Restitution`; `GravityScale` (negative floats up, good for foam); `Density` for buoyancy comparison; `TargetDensityScale` / `NearPressureMultiplierScale` to fine-tune packing. Built-in Water / Lava / Foam / Sand presets are good starting points.
+- **`Color Mode`**:
+  - `Simple` (default): a single `Color`; takes part in runtime mixing.
+  - `Gradient`: samples an HDR `Color Gradient` by a physical scalar; no mixing. `Gradient Source`: `Speed`; `Density` (a constant surface color, e.g. milk foam); `DensityWithImpact` (foam where the surface is hit, e.g. wave whitecaps); `DensityWithSpeed` (more foam the faster the surface moves); `Impact` (whitens anywhere the fluid is rapidly compressed). Related settings: `Gradient Opacity` (independent opacity curve), `Speed Min/Max`, `Foam Start/End` density gate (`Foam Start` 0.95–1.0, `Foam End` 0.8–0.9), `Impact Strength` (typically 8–60), `Impact Rise Min`, `Foam Persistence` in seconds (whitecaps 0.4–1.2, milk foam 3–8), `Foam Persistence Curve`, `Gradient Smoothing` (default 0.93, removes color flicker). These only affect color, never physics.
+- **`MixSettings`** (`Simple` mode only): both particles need `Mix Colors` on to mix. `MixColorsSpeed`; `MixColorsWithMovement` mixes faster when moving; `MixColorsWhenStationary` also mixes at rest (off by default). The algorithm is set globally by `ColorMixMode` on `Liquid2DPhysicsConfig`: `Oklab` (default, natural), `Ryb` (paint-like, blue + yellow = green), `LinearRgb`.
+
+### Scene interaction
+- **Colliders** (`Liquid 2D/Colliders/...`): `Box`, `Circle`, `Capsule`, `Polygon` (`closed = false` is a double-sided thin polyline, good for complex terrain), plus `Edge` / `Custom` / `Mesh` colliders that bridge existing Unity shapes. They follow the object's movement, rotation and scale. An empty `nameTag` affects all particles; a set tag blocks only the matching groups (up to 32 distinct tags globally).
+- **`Collider Mode`**: `Push` (default) pushes fluid out, no penetration; `Submerge` lets fluid pass through and cover the collider, displacing fluid and splashing when it moves while keeping two-way coupling — good for floating or sinking debris. Its settings: `Submerge Coupling` (0.15–0.4 recommended), `Submerge Splash Strength` / `Threshold` / `Range`, `Submerge Fluid Density Threshold` (0.35–0.45 ignores stray airborne droplets).
+- **Two-way coupling**: put a collider and `Liquid2DRigidbodyBridge` on an object with a `Rigidbody2D` and the fluid pushes it. Wash-away: `dragCoefficient`, `applyTorque`, `maxSpeedChange`; buoyancy: `useBuoyancy`, `bodyVolume` (0 = auto), `fullSubmersionContacts`, `submergedLinearDrag` / `submergedAngularDrag`. The body's density (mass / volume) versus the fluid material's `Density` decides whether it floats.
+- **Force field** `Liquid2DRadialForceField`: `radius`, `strength` (> 0 attracts, < 0 repels), `swirlStrength`, `velocityDamping`, `gravityAttenuation`, `falloff` / `forceMode`, `nameTag`. `Liquid2DMouseInteractor` attracts / repels fluid with the mouse, handy for debugging.
+- **Dead zone** `Liquid2DDeadZone`: recycles particles that enter it; with `boundsMode = true` it recycles particles that leave it, acting as a play-area boundary. `Liquid2DBounds` keeps the fluid inside a closed area.
+
+### Spawner (Liquid2DSpawner)
+- Flow and force: `flowRate` / `flowRateFactor`, `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`, `nozzleWidth`, `sizeRandomRange`.
+- `Liquid Particles`: several descriptors are picked at random by weight, with optional lifetime overrides — e.g. mix red, orange and yellow particles for lava (`Cutoff` 0.14 plus `Distort` gives a heat-haze look).
+- Swing and movement: `swingAngleRange` / `swingSpeed`; `moveEnabled`, `moveMode` (`Once` / `Loop` / `PingPong`), `moveSpeed`, `waypoints`.
+- Use `Liquid2DRegionSpawner` to fill an area in bulk.
+
+### Performance
+Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a persistent scene object; it applies the global solver settings on `Awake`:
+- `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data.
+- ⚠ In GPU mode the CPU-side data is stale, so `GetPosition` / `GetVelocity` / debug gizmos are unreliable. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected.
+- `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
+- `Substeps` (more = stabler and slower), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate.
+- Debugging: `Liquid2DDebugGizmos` and `Liquid2DDebugParticleDisplay` show particles without the rendering pipeline.
+
+### Troubleshooting
+- **No fluid visible**: run the Setup Wizard to check the Renderer, Feature and cameras. Physics only runs in Play mode, so no particles appear in Edit mode.
+- **Fluid draws over objects / the demo's obstructor layer shows `Unnamed Layer`**: rendering layers are not carried into a new project with the plugin; run the Setup Wizard to create and assign them.
+- **Fluid passes through objects**: rendering layers do not block flow; add a `Liquid2DCollider`.
+- **Obstruction / occlusion stops working after adding a Volume**: a Volume entry overrides the Feature's layer masks too; set the same masks in the entry (the Setup Wizard finds such entries).
+
+### Support, acknowledgements & license
+- Issues: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
+- The fluid solver's core algorithm mainly references [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim). Thanks to SebLague.
+- Released under the MIT License — see `LICENSE.md` in this package; third-party licenses are in `Third Party Notices.md`.
 
 ---
 
@@ -110,7 +238,6 @@ Released under the MIT License — see [LICENSE](https://github.com/blurfeng/uni
 Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシステムです。すぐに使え、リアルな流体表現を素早く実現できます。
 **自社開発の流体パーティクル物理システム**（SPH デュアル密度ソルバー）を搭載し、**Unity の物理システムに依存しません**。GPU モードでは**数万規模のパーティクル**を簡単に扱いながら、高い効率を維持できます。
 豊富な設定パラメータにより、水・マグマ・石油・泡・砂など、さまざまな質感の流体表現を自由に作成できます。
-`Unity 6` と `Unity 2022.3` の両方に対応しています（それより古いバージョンは未検証です）。
 
 ### 特徴
 | 特徴                  | 説明                                                                                          |
@@ -125,19 +252,84 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | Volume による実行時変更 | 実行時に Volume を通じて流体パーティクルの描画効果を変更可能。                                  |
 
 ### 動作環境
-- `Unity 6000.2` 以降；**`Unity 2022.3` も完全対応**（単一ソース設計。同一コードがバージョンマクロで両エンジンに対応）。
+- `Unity 6000.2` 以降；**`Unity 2022.3` も完全対応**（同一コードがバージョンマクロで両エンジンに対応）。
 - URP 2D レンダーパイプライン（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要。非対応時は自動的に CPU へフォールバック。
 
+### インストール
+- **Asset Store / `.unitypackage`**：インポート後、プラグインは `Assets/Plugins/Liquid2DSimulation/` に、デモシーンはその下の `Samples/` にあります。
+- **UPM（Git URL）**：`Window → Package Manager → + → Install package from git URL...` に以下を貼り付けます。
+  - Unity 6：`https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
+  - Unity 2022.3：上記の末尾に `#2022.3` を付けます（2022.3 向けに調整したデモシーンが必要な場合のみ。コードは両バージョン共通）。
+  - デモシーンは Package Manager で本パッケージを選び、**Samples** からインポートします。
+
 ### クイックスタート
-1. `Liquid2DFeature` を URP の **2D Renderer Data** に追加します。
-2. `Project` ウィンドウで `Create → Liquid2D → Particle Descriptor` から**流体パーティクルディスクリプタ**を作成し、半径・描画・マテリアル・混色を設定します。
-3. シーンの GameObject に `Liquid2DSpawner` を追加（または `Resources/Prefabs/` のプレハブを使用）し、`Liquid Particles` リストでディスクリプタを参照して流体を噴射します。
+1. 初回インポート後に**ウェルカムウィンドウ**が開きます（`Tools → Liquid 2D Simulation → Welcome` からいつでも開けます）。ここからデモシーンを開けます。
+2. 自分のシーンで使うには `Tools → Liquid 2D Simulation → Setup Wizard`（**セットアップウィザード**）を開き、「すべて修正」を押します。URP アセットと 2D Renderer の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。
+3. `Project` ウィンドウで `Create → Liquid2D → Particle Descriptor` から**流体パーティクルディスクリプタ**を作成し、半径・描画・物理マテリアル・混色を設定します（後述）。`Resources/Materials/`・`Resources/Textures/` にすぐ使えるマテリアルとテクスチャがあります。
+4. 空の GameObject に `Liquid 2D/Gameplay/Liquid 2D Spawner`（`Liquid2DSpawner`）を追加するか、`Resources/Prefabs/` のプレハブを使い（編集前にバリアントの作成を推奨）、`Liquid Particles` リストでディスクリプタを参照して Play モードに入ると流体が噴射されます。
+5. `Liquid2DCollider` で流体をせき止め、シーンのオブジェクトにレンダリングレイヤーを設定して正しく遮蔽されるようにします（次節）。
 
-> すぐに動作を確認するには、`Window → Package Manager` で本パッケージを選択し、**Samples** のデモシーンをインポートしてください。
+> すべてのパラメータに 3 言語の Inspector ツールチップがあります。本書では要点のみ説明します。
 
-> コライダー、双方向カップリング、フォースフィールド、パフォーマンス調整（CPU/GPU、パーティクル上限）などの詳細は [完全なドキュメント](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_JA.md) を参照してください。
+### Renderer Feature とレンダリングレイヤー
+`Liquid2DFeature` は URP の **2D Renderer Data** に追加し、パーティクルを連続した流体として描画します。流体は `AfterRenderingTransparents` で描画されるため、流体の手前にあるオブジェクトは **Rendering Layer Mask**（Sorting Layer ではありません）で指定します。
+- **遮断（Obstructor）**：仕切り板、パイプ、容器、地形など。Feature の `Obstructor Rendering Layer Mask` で遮断レイヤーを選び、各オブジェクトの `Sprite Renderer → Additional Settings → Rendering Layer Mask` で同じレイヤーにチェックします。未設定だと流体がその上に描画されます。
+- **遮蔽（Occluder）**：ガラス瓶の前面、地形の前景など。流れには影響せず流体の上を覆います。`Occluder Rendering Layer Mask` で同様に設定します。
+- レイヤーの設定場所：Unity 6 は `Project Settings → Tags and Layers → Rendering Layers`、Unity 2022.3 は `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`。セットアップウィザードが自動で処理します。
+- ⚠ レンダリングレイヤーは**描画の前後関係だけを決め、流れはせき止めません**。物理的なブロックは `Liquid2DCollider` が担当するので、通常は両方を設定します。
 
-### 謝辞とライセンス
-流体ソルバーのコアアルゴリズムは主に [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim) を参考にしました。SebLague に感謝します。
-MIT ライセンスで公開しています。[LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation) を参照してください。
+主な描画設定：
+- `Cutoff`：流体の境界を決めるアルファしきい値。下げると半透明部分が多く残ります。
+- `Cover Color`：アルファが上書きの強さ。1 で元の色を完全に置き換えます。
+- `Opacity Mode` / `Opacity Value`：`Default` は透明度を変えず、`Multiply` はパーティクルの透明度に乗算、`Replace` は置き換えます。Cover Color と組み合わせると均一な色になります。
+- `Blur`：パーティクルの融合を滑らかにします。反復回数が多くオフセットが小さいほど柔らかく、コストはパーティクル数に依存しません。背景色が混ざるため、`blurBgColor` / `blurBgColorIntensity`（0.5〜0.8 推奨）で縁の色を調整するか、`ignoreBgColor`（追加コストあり）を有効にします。スプライトだけで十分に融合するなら無効にして軽量化できます。
+- `Distort`：屈折表現。透明な流体の背後が歪みます。不透明な流体では無効を推奨。
+- `Edge`：`Edge Intensity` / `Edge Color` で縁を強調し、フレネル風や発光する縁を作れます。
+- `Pixel` / `PixelBg`：流体（と覆われた背景）をピクセル化し、ピクセルアートのゲームに合わせます。
+
+**nameTag と Volume**：ディスクリプタ・Feature・Volume は `nameTag` で結び付きます。`nameTag` が空のパーティクルはすべての Feature で描画され、設定すると同じタグの Feature だけで描画されます。`Liquid2DVolume` は実行時に、対応する Feature の描画設定を上書きします。
+
+### 流体パーティクルディスクリプタ（Liquid2DParticleDescriptor）
+ディスクリプタは 1 種類のパーティクルを定義します。
+- `Radius`：物理半径（ワールド単位）。粒子間隔と近傍探索範囲を決めます。
+- `RenderScale`：表示直径 = `Radius × 2 × RenderScale`（既定 4）。小さすぎると隙間が見え、大きすぎると粘ついて見えます。
+- `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
+- **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。
+- **物理 `Material`**：`Mass` 質量、`Viscosity` 粘性、`Cohesion` 凝集力（表面張力）、`Friction` 摩擦（砂は高くして安息角を作る）、`Restitution` 反発、`GravityScale` 重力スケール（負で浮上。泡向け）、`Density` 浮力比較用の密度、`TargetDensityScale` / `NearPressureMultiplierScale` で詰まり具合を微調整。内蔵の Water / Lava / Foam / Sand プリセットを出発点にできます。
+- **`Color Mode`**：
+  - `Simple`（既定）：単色の `Color`。実行時の混色に参加します。
+  - `Gradient`：物理量で HDR の `Color Gradient` をサンプリングします。混色には参加しません。`Gradient Source`：`Speed`（速度）、`Density`（常にある表面色。ミルクの泡など）、`DensityWithImpact`（表面が叩かれた所に泡。波の白波など）、`DensityWithSpeed`（表面付近が速いほど泡立つ）、`Impact`（どこでも急に圧縮されると白くなる）。関連設定：`Gradient Opacity`（独立した透明度カーブ）、`Speed Min/Max`、`Foam Start/End` 密度ゲート（`Foam Start` 0.95〜1.0、`Foam End` 0.8〜0.9）、`Impact Strength`（目安 8〜60）、`Impact Rise Min`、`Foam Persistence` 泡の持続秒数（白波 0.4〜1.2、ミルクの泡 3〜8）、`Foam Persistence Curve`、`Gradient Smoothing`（既定 0.93。色のちらつきを抑制）。これらは色だけに影響し、物理には影響しません。
+- **`MixSettings`**（`Simple` モードのみ）：出会う両方のパーティクルで `Mix Colors` が有効なときに混色します。`MixColorsSpeed` 混色速度、`MixColorsWithMovement` 動くほど速く混色、`MixColorsWhenStationary` 静止時も混色（既定オフ）。アルゴリズムは `Liquid2DPhysicsConfig` の `ColorMixMode` で全体設定：`Oklab`（既定。自然な遷移）/ `Ryb`（絵の具風。青 + 黄 = 緑）/ `LinearRgb`。
+
+### シーンインタラクション
+- **コライダー**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` は両面の薄いポリライン。複雑な地形向け）に加え、Unity の既存形状を橋渡しする `Edge` / `Custom` / `Mesh` コライダー。オブジェクトの移動・回転・スケールに追従します。`nameTag` が空なら全パーティクルに作用し、設定すると一致するグループだけをブロックします（全体で最大 32 種類のタグ）。
+- **`Collider Mode`**：`Push`（既定）は流体を外へ押し出し貫通させません。`Submerge` は流体が通り抜けてコライダーを覆い、動くと流体を押しのけて水しぶきを上げつつ双方向カップリングを保ちます。浮いたり沈んだりする物体向け。専用設定：`Submerge Coupling`（0.15〜0.4 推奨）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（0.35〜0.45 で空中の孤立した水滴を無視）。
+- **双方向カップリング**：`Rigidbody2D` を持つオブジェクトにコライダーと `Liquid2DRigidbodyBridge` を付けると、流体が剛体を押します。押し流し：`dragCoefficient`、`applyTorque`、`maxSpeedChange`。浮力：`useBuoyancy`、`bodyVolume`（0 = 自動計算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体の密度（質量 / 体積）と流体マテリアルの `Density` の比較で浮き沈みが決まります。
+- **フォースフィールド** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引、< 0 反発）、`swirlStrength` 渦、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` はマウスで流体を吸引 / 反発でき、デバッグに便利です。
+- **デッドゾーン** `Liquid2DDeadZone`：領域に入ったパーティクルを回収します。`boundsMode = true` では領域から出たパーティクルを回収し、活動範囲の境界として使えます。`Liquid2DBounds` は流体を閉じた範囲内に閉じ込めます。
+
+### スポナー（Liquid2DSpawner）
+- 流量と勢い：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。
+- `Liquid Particles`：複数のディスクリプタを重みでランダムに選び、寿命も上書きできます。例えば赤・橙・黄のパーティクルを混ぜてマグマを作れます（`Cutoff` を 0.14 にして `Distort` を有効にすると陽炎のような表現に）。
+- スイングと移動：`swingAngleRange` / `swingSpeed`、`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
+- 範囲内にまとめて生成するには `Liquid2DRegionSpawner` を使います。
+
+### パフォーマンス
+シーンの常駐オブジェクトに `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`）を付けると、`Awake` で全体のソルバー設定を適用します。
+- `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。
+- ⚠ GPU モードでは CPU 側データが古いため、`GetPosition` / `GetVelocity` / デバッグギズモは信頼できません。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。
+- `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
+- `Substeps`（多いほど安定し重い）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きできます。
+- デバッグ：`Liquid2DDebugGizmos` と `Liquid2DDebugParticleDisplay` で描画パイプラインを通さずにパーティクルを確認できます。
+
+### トラブルシューティング
+- **流体が表示されない**：セットアップウィザードで Renderer・Feature・カメラを確認します。物理は Play モードでのみ動くため、Edit モードではパーティクルは表示されません。
+- **流体がオブジェクトの上に描かれる / デモの遮断レイヤーが `Unnamed Layer` と表示される**：レンダリングレイヤーはプラグインと一緒に新しいプロジェクトへ持ち込まれません。セットアップウィザードで作成・割り当てしてください。
+- **流体がオブジェクトをすり抜ける**：レンダリングレイヤーは流れをせき止めません。`Liquid2DCollider` を追加してください。
+- **Volume を追加したら遮断 / 遮蔽が効かなくなった**：Volume のエントリーはレイヤーマスクごと Feature を上書きします。エントリーにも同じマスクを設定してください（セットアップウィザードが該当エントリーを検出します）。
+
+### サポート・謝辞・ライセンス
+- 不具合報告：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 流体ソルバーのコアアルゴリズムは主に [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim) を参考にしました。SebLague に感謝します。
+- MIT ライセンスで公開しています。パッケージ内の `LICENSE.md` を参照してください。サードパーティのライセンスは `Third Party Notices.md` にあります。

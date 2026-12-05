@@ -41,6 +41,13 @@ namespace Fs.Liquid2D
         /// </summary>
         public string NameTag => renderFeatureSettings != null ? renderFeatureSettings.NameTag : null;
 
+        /// <summary>
+        /// 该 Feature 的流体效果设置（供编辑器工具读写；修改后会直接作用于渲染）。
+        /// The fluid effect settings of this feature (read/written by editor tools; changes apply to rendering directly).
+        /// この Feature の流体エフェクト設定（エディタツールが読み書き。変更は描画に直接反映されます）。
+        /// </summary>
+        public Liquid2DRenderFeatureSettings RenderFeatureSettings => renderFeatureSettings;
+
         private Liquid2DPass _liquid2DPass;
         private Material _materialBlur;
         private Material _materialEffect;

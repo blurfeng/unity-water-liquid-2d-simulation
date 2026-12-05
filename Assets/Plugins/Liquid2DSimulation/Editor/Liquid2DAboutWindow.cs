@@ -12,7 +12,7 @@ namespace Fs.Liquid2D.Editor
     /// </summary>
     public class Liquid2DAboutWindow : EditorWindow
     {
-        private const string _githubUrl = "https://github.com/blurfeng/unity-water-liquid-2d-simulation";
+        internal const string GithubUrl = "https://github.com/blurfeng/unity-water-liquid-2d-simulation";
         // Placeholder until the Pro store page is live: empty disables the "Get Pro" button.
         private const string _proStoreUrl = "";
 
@@ -81,9 +81,19 @@ namespace Fs.Liquid2D.Editor
         {
             EditorGUILayout.LabelField("Liquid 2D Simulation", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Version", Version);
-            if (GUILayout.Button("GitHub")) Application.OpenURL(_githubUrl);
+            if (GUILayout.Button("GitHub")) Application.OpenURL(GithubUrl);
 
             EditorGUILayout.Space();
+            DrawProSection();
+        }
+
+        /// <summary>
+        /// 绘制 Pro 状态与 "Get Pro" 入口（About 与欢迎窗口共用）。
+        /// Draws the Pro status and the "Get Pro" entry (shared by the About and Welcome windows).
+        /// Pro の状態と "Get Pro" を描画します（About とウェルカムウィンドウで共用）。
+        /// </summary>
+        internal static void DrawProSection()
+        {
             if (ProVersion != null)
             {
                 EditorGUILayout.HelpBox($"Liquid 2D Simulation Pro {ProVersion} is installed.", MessageType.Info);

@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+#if !UNITY_6000_0_OR_NEWER
+using System.Reflection;
+#endif
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -16,6 +19,25 @@ namespace Fs.Liquid2D.Editor
     /// </summary>
     public static class Liquid2DEditorUtility
     {
+        /// <summary>
+        /// 阻挡层的渲染层名称，用在 Feature 的 Obstructor Rendering Layer Mask 上。
+        /// Rendering layer name for obstructors, used by a Feature's Obstructor Rendering Layer Mask.
+        /// 障害物用レンダリングレイヤー名。Feature の Obstructor Rendering Layer Mask で使います。
+        /// </summary>
+        public const string ObstructorLayerName = "LiquidObstructor";
+
+        /// <summary>
+        /// 遮挡层的渲染层名称，用在 Feature 的 Occluder Rendering Layer Mask 上。
+        /// Rendering layer name for occluders, used by a Feature's Occluder Rendering Layer Mask.
+        /// 遮蔽物用レンダリングレイヤー名。Feature の Occluder Rendering Layer Mask で使います。
+        /// </summary>
+        public const string OccluderLayerName = "LiquidOccluder";
+
+        // The samples' masks use layers 1 and 2 (bits 2 and 4): creating the layers there makes the samples show their names.
+        private const int _obstructorPreferredIndex = 1;
+        private const int _occluderPreferredIndex = 2;
+        private const int _maxRenderingLayers = 32;
+
         /// <summary>
         /// 获取当前生效的 URP 渲染管线资源；非 URP 或未配置时返回 null。
         /// Get the currently active URP pipeline asset; returns null when not using URP or none is configured.
@@ -144,6 +166,212 @@ namespace Fs.Liquid2D.Editor
             AssetDatabase.SaveAssets();
 
             return list.arraySize - 1;
+        }
+
+        /// <summary>
+        /// 读取 URP 资源的 RendererData 列表并保留索引（空槽为 null，与相机的 Renderer 索引一一对应），同时给出默认 Renderer 的索引。
+        /// Reads the URP asset's RendererData list keeping indices (empty slots stay null, matching camera renderer
+        /// indices), and returns the default renderer index.
+        /// URP アセットの RendererData 一覧をインデックスを保ったまま取得し（空きは null、カメラの Renderer インデックスと一致）、
+        /// デフォルト Renderer のインデックスも返します。
+        /// </summary>
+        public static ScriptableRendererData[] GetRendererDataArray(UniversalRenderPipelineAsset urpAsset, out int defaultIndex)
+        {
+            defaultIndex = 0;
+            if (!urpAsset) return new ScriptableRendererData[0];
+
+            var so = new SerializedObject(urpAsset);
+            var defaultProp = so.FindProperty("m_DefaultRendererIndex");
+            if (defaultProp != null) defaultIndex = defaultProp.intValue;
+            var list = so.FindProperty("m_RendererDataList");
+            if (list == null) return new ScriptableRendererData[0];
+
+            var result = new ScriptableRendererData[list.arraySize];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = list.GetArrayElementAtIndex(i).objectReferenceValue as ScriptableRendererData;
+            return result;
+        }
+
+        /// <summary>
+        /// 流体所用 2D Renderer 的索引：默认 Renderer 是 Renderer2DData 就用它，否则用列表中第一个 Renderer2DData；没有则返回 -1。
+        /// Index of the 2D renderer used for liquid: the default renderer if it is a Renderer2DData, else the first
+        /// Renderer2DData in the list; -1 if there is none.
+        /// 流体に使う 2D Renderer のインデックス：デフォルトが Renderer2DData ならそれ、そうでなければ一覧の最初の
+        /// Renderer2DData。無い場合は -1。
+        /// </summary>
+        public static int FindLiquidRendererIndex(ScriptableRendererData[] renderers, int defaultIndex)
+        {
+            if (defaultIndex >= 0 && defaultIndex < renderers.Length && IsRenderer2D(renderers[defaultIndex]))
+                return defaultIndex;
+            return System.Array.FindIndex(renderers, IsRenderer2D);
+        }
+
+        // Matched by name: Renderer2DData is in Unity.RenderPipelines.Universal.2D.Runtime on URP 17 but in the main URP
+        // runtime on URP 14, and an asmdef reference would only resolve on one of them.
+        private static bool IsRenderer2D(ScriptableRendererData rendererData)
+        {
+            return rendererData && rendererData.GetType().Name == "Renderer2DData";
+        }
+
+        /// <summary>
+        /// 给 RendererData 添加一个 Liquid2DFeature（步骤与 URP Inspector 的「Add Renderer Feature」相同）并保存资源。
+        /// Adds a Liquid2DFeature to the RendererData (same steps as the URP inspector's "Add Renderer Feature") and saves the asset.
+        /// RendererData に Liquid2DFeature を追加し（URP Inspector の「Add Renderer Feature」と同じ手順）、アセットを保存します。
+        /// </summary>
+        public static Liquid2DFeature AddLiquid2DFeature(ScriptableRendererData rendererData)
+        {
+            if (!rendererData) return null;
+
+            var feature = ScriptableObject.CreateInstance<Liquid2DFeature>();
+            feature.name = nameof(Liquid2DFeature);
+            Undo.RegisterCreatedObjectUndo(feature, "Add Liquid2DFeature");
+            AssetDatabase.AddObjectToAsset(feature, rendererData);
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out _, out long localId);
+
+            var so = new SerializedObject(rendererData);
+            var features = so.FindProperty("m_RendererFeatures");
+            var map = so.FindProperty("m_RendererFeatureMap");
+            features.arraySize++;
+            features.GetArrayElementAtIndex(features.arraySize - 1).objectReferenceValue = feature;
+            map.arraySize++;
+            map.GetArrayElementAtIndex(map.arraySize - 1).longValue = localId;
+            so.ApplyModifiedProperties();
+
+            EditorUtility.SetDirty(rendererData);
+            AssetDatabase.SaveAssetIfDirty(rendererData);
+            AssetDatabase.ImportAsset(AssetDatabase.GetAssetPath(rendererData));
+            return feature;
+        }
+
+        /// <summary>
+        /// 读取项目的渲染层名称（索引即层号，未命名为空串）。Unity 6 读 Tags and Layers；2022.3 读 URP Global Settings，
+        /// 找不到该资源时返回 null。
+        /// Reads the project's rendering layer names (index = layer, unnamed = empty string). Unity 6 reads Tags and
+        /// Layers; 2022.3 reads URP Global Settings and returns null when that asset is missing.
+        /// プロジェクトのレンダリングレイヤー名を取得します（インデックス＝レイヤー番号、未命名は空文字）。Unity 6 は
+        /// Tags and Layers、2022.3 は URP Global Settings から読み取り、アセットが無い場合は null。
+        /// </summary>
+        public static List<string> GetRenderingLayerNames()
+        {
+#if UNITY_6000_0_OR_NEWER
+            int count = RenderingLayerMask.GetRenderingLayerCount();
+            var names = new List<string>(count);
+            for (int i = 0; i < count; i++) names.Add(RenderingLayerMask.RenderingLayerToName(i));
+            return names;
+#else
+            var list = GetUrpGlobalSettings()?.FindProperty("m_RenderingLayerNames");
+            if (list == null) return null;
+            var names = new List<string>(list.arraySize);
+            for (int i = 0; i < list.arraySize; i++) names.Add(list.GetArrayElementAtIndex(i).stringValue);
+            return names;
+#endif
+        }
+
+        /// <summary>
+        /// 确保渲染层 <see cref="ObstructorLayerName"/>、<see cref="OccluderLayerName"/> 存在，并给出它们的索引（-1 表示无法创建）。
+        /// 同名层已存在就复用；否则优先放在第 1、2 层（与示例一致），被占用时放第一个空位，没有空位就追加。
+        /// <paramref name="apply"/> 为 false 时只计算将会使用的索引，不做任何修改。
+        /// Ensures the <see cref="ObstructorLayerName"/> / <see cref="OccluderLayerName"/> rendering layers exist and
+        /// returns their indices (-1 = cannot create). Same-named layers are reused; otherwise layers 1 and 2 are
+        /// preferred (matching the samples), then the first empty slot, then appending. With <paramref name="apply"/>
+        /// false, only computes the indices that would be used and changes nothing.
+        /// レンダリングレイヤー <see cref="ObstructorLayerName"/> / <see cref="OccluderLayerName"/> を用意し、インデックスを返します
+        /// （-1 は作成不可）。同名レイヤーがあれば再利用し、無ければレイヤー 1・2（サンプルと同じ）、次に最初の空き、最後に末尾へ
+        /// 追加します。<paramref name="apply"/> が false の場合は使うインデックスを計算するだけで、何も変更しません。
+        /// </summary>
+        public static bool EnsureLiquidRenderingLayers(bool apply, out int obstructorIndex, out int occluderIndex)
+        {
+            obstructorIndex = occluderIndex = -1;
+            var names = GetRenderingLayerNames();
+            if (names == null) return false;
+
+            obstructorIndex = EnsureRenderingLayer(names, ObstructorLayerName, _obstructorPreferredIndex, apply);
+            occluderIndex = EnsureRenderingLayer(names, OccluderLayerName, _occluderPreferredIndex, apply);
+            return obstructorIndex >= 0 && occluderIndex >= 0;
+        }
+
+        // names is updated in place so the second layer's slot accounts for the first one (also in a dry run).
+        private static int EnsureRenderingLayer(List<string> names, string name, int preferredIndex, bool apply)
+        {
+            int index = names.IndexOf(name);
+            if (index >= 0) return index;
+
+            if (preferredIndex == names.Count ||
+                (preferredIndex < names.Count && string.IsNullOrEmpty(names[preferredIndex])))
+            {
+                index = preferredIndex;
+            }
+            else
+            {
+                // Layer 0 is "Default" and is never reused.
+                index = Mathf.Max(names.Count, 1);
+                for (int i = 1; i < names.Count; i++)
+                {
+                    if (string.IsNullOrEmpty(names[i])) { index = i; break; }
+                }
+            }
+
+            if (index >= _maxRenderingLayers || (apply && !SetRenderingLayerName(index, name)))
+            {
+                if (apply) Debug.LogError($"[Liquid2D] Could not create rendering layer '{name}'.");
+                return -1;
+            }
+
+            while (names.Count <= index) names.Add(string.Empty);
+            names[index] = name;
+            return index;
+        }
+
+        private static bool SetRenderingLayerName(int index, string name)
+        {
+#if UNITY_6000_0_OR_NEWER
+            return index < RenderingLayerMask.GetRenderingLayerCount()
+                ? UnityEditor.Rendering.RenderPipelineEditorUtility.TrySetRenderingLayerName(index, name)
+                : UnityEditor.Rendering.RenderPipelineEditorUtility.TryAddRenderingLayerName(name);
+#else
+            var so = GetUrpGlobalSettings();
+            var list = so?.FindProperty("m_RenderingLayerNames");
+            if (list == null) return false;
+
+            if (index >= list.arraySize) list.arraySize = index + 1;
+            list.GetArrayElementAtIndex(index).stringValue = name;
+            so.ApplyModifiedProperties();
+            // Same refresh URP's own Global Settings UI runs after editing the list (internal in URP 14).
+            so.targetObject.GetType()
+                .GetMethod("UpdateRenderingLayerNames", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.Invoke(so.targetObject, null);
+            EditorUtility.SetDirty(so.targetObject);
+            return true;
+#endif
+        }
+
+#if !UNITY_6000_0_OR_NEWER
+        // URP 14's UniversalRenderPipelineGlobalSettings class is internal, so it is edited through SerializedObject.
+        private static SerializedObject GetUrpGlobalSettings()
+        {
+            var settings = GraphicsSettings.GetSettingsForRenderPipeline<UniversalRenderPipeline>();
+            return settings ? new SerializedObject(settings) : null;
+        }
+#endif
+
+        /// <summary>
+        /// 按系统语言选择文案（中文 / 日文，其他语言用英文）。
+        /// Picks text by system language (Chinese / Japanese; English for any other language).
+        /// システム言語で文言を選びます（中国語 / 日本語、それ以外は英語）。
+        /// </summary>
+        internal static string L(string zh, string en, string ja)
+        {
+            switch (Application.systemLanguage)
+            {
+                case SystemLanguage.Chinese:
+                case SystemLanguage.ChineseSimplified:
+                case SystemLanguage.ChineseTraditional:
+                    return zh;
+                case SystemLanguage.Japanese:
+                    return ja;
+                default:
+                    return en;
+            }
         }
     }
 }

@@ -44,5 +44,9 @@ git checkout origin/dev -- \
   Assets/Plugins/Liquid2DSimulation/CHANGELOG.md \
   Assets/Plugins/Liquid2DSimulation/CHANGELOG.md.meta \
   Assets/Plugins/Liquid2DSimulation/README.md \
-  Assets/Plugins/Liquid2DSimulation/README.md.meta
+  Assets/Plugins/Liquid2DSimulation/README.md.meta \
+  Assets/Plugins/Liquid2DSimulation/LICENSE.md \
+  Assets/Plugins/Liquid2DSimulation/LICENSE.md.meta \
+  "Assets/Plugins/Liquid2DSimulation/Third Party Notices.md" \
+  "Assets/Plugins/Liquid2DSimulation/Third Party Notices.md.meta"
 ```

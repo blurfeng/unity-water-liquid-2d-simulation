@@ -1,0 +1,134 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
+
+namespace Fs.Liquid2D.Editor
+{
+    /// <summary>
+    /// 欢迎窗口（菜单 Tools/Liquid 2D Simulation/Welcome）：文档链接、示例场景、配置向导入口与 Pro 介绍。
+    /// 勾选"启动时显示"（默认勾选，本机按工程记录）时，每次启动编辑器自动弹出一次。
+    /// Welcome window (menu Tools/Liquid 2D Simulation/Welcome): documentation links, sample scenes, the setup wizard
+    /// and the Pro introduction. Opens once per editor launch while "Show at startup" is on (default on, stored per project on this machine).
+    /// ウェルカムウィンドウ（メニュー Tools/Liquid 2D Simulation/Welcome）：ドキュメントリンク、サンプルシーン、
+    /// セットアップウィザード、Pro の紹介。「起動時に表示」がオンの間（既定オン、プロジェクトごとにこのマシンで記録）、エディタ起動ごとに一度表示します。
+    /// </summary>
+    public class Liquid2DWelcomeWindow : EditorWindow
+    {
+        private List<string> _sampleScenes = new List<string>();
+        private Vector2 _scroll;
+
+        // Per project and per machine: not written into the project, so it never reaches version control.
+        private static string ShowAtStartupKey => "Fs.Liquid2D.WelcomeShowAtStartup." + Application.dataPath;
+        // SessionState survives domain reloads but not an editor restart, so the window opens once per launch.
+        private const string _shownThisSessionKey = "Fs.Liquid2D.WelcomeShownThisSession";
+
+        private static bool ShowAtStartup
+        {
+            get => EditorPrefs.GetBool(ShowAtStartupKey, true);
+            set => EditorPrefs.SetBool(ShowAtStartupKey, value);
+        }
+
+        // Not a static constructor: Unity restores an open window by constructing it, which would run the
+        // static constructor inside the ScriptableObject constructor where Unity APIs are not allowed.
+        [InitializeOnLoadMethod]
+        private static void ShowAtStartupIfEnabled()
+        {
+            if (Application.isBatchMode || SessionState.GetBool(_shownThisSessionKey, false) || !ShowAtStartup) return;
+            SessionState.SetBool(_shownThisSessionKey, true);
+            // Wait until the editor has finished loading; skip if the reload was for entering Play mode.
+            EditorApplication.delayCall += () =>
+            {
+                if (!EditorApplication.isPlayingOrWillChangePlaymode) Open();
+            };
+        }
+
+        /// <summary>
+        /// 打开欢迎窗口。
+        /// Opens the welcome window.
+        /// ウェルカムウィンドウを開きます。
+        /// </summary>
+        [MenuItem("Tools/Liquid 2D Simulation/Welcome")]
+        public static void Open()
+        {
+            GetWindow<Liquid2DWelcomeWindow>(true, "Welcome to Liquid 2D Simulation").minSize = new Vector2(420f, 440f);
+        }
+
+        private void OnEnable() => FindSampleScenes();
+        private void OnFocus() => FindSampleScenes();
+
+        private void FindSampleScenes()
+        {
+            // Store package: <package>/Samples/…; Git URL install: Package Manager imports into Assets/Samples/Liquid 2D Simulation/….
+            _sampleScenes = AssetDatabase.FindAssets("t:Scene", new[] { "Assets" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Where(p => p.Contains("/Liquid2DSimulation/Samples/") || p.StartsWith("Assets/Samples/Liquid 2D Simulation/"))
+                .OrderBy(p => p)
+                .ToList();
+        }
+
+        private void OnGUI()
+        {
+            _scroll = EditorGUILayout.BeginScrollView(_scroll);
+
+            EditorGUILayout.LabelField($"Liquid 2D Simulation {Liquid2DAboutWindow.Version}", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(L(
+                "基于 SPH 的 2D 流体模拟与 URP 2D 渲染。建议按下面的顺序上手：先运行配置向导，再打开示例场景。",
+                "SPH-based 2D liquid simulation with URP 2D rendering. To get started, run the setup wizard first, then open a sample scene.",
+                "SPH ベースの 2D 流体シミュレーションと URP 2D 描画。まずセットアップウィザードを実行し、次にサンプルシーンを開いてください。"),
+                MessageType.None);
+
+            Section(L("1. 配置向导", "1. Setup Wizard", "1. セットアップウィザード"));
+            EditorGUILayout.LabelField(L(
+                "检查并修复 URP 2D Renderer、Liquid2DFeature 和渲染层的配置。导入新工程后渲染层失效的问题也在这里修复。",
+                "Checks and fixes the URP 2D Renderer, Liquid2DFeature and rendering layers, including rendering layers lost after importing into a new project.",
+                "URP 2D Renderer、Liquid2DFeature、レンダリングレイヤーの設定をチェックして修正します。新しいプロジェクトへのインポート後にレンダリングレイヤーが失われる問題もここで修正できます。"),
+                EditorStyles.wordWrappedLabel);
+            if (GUILayout.Button(L("打开配置向导", "Open Setup Wizard", "セットアップウィザードを開く"))) Liquid2DSetupWizard.Open();
+
+            Section(L("2. 示例场景", "2. Sample Scenes", "2. サンプルシーン"));
+            if (_sampleScenes.Count == 0)
+            {
+                EditorGUILayout.HelpBox(L(
+                    "没有找到示例场景。用 Git URL 安装的，请在 Window → Package Manager → Liquid 2D Simulation → Samples 中导入。",
+                    "No sample scenes found. If you installed via Git URL, import them from Window → Package Manager → Liquid 2D Simulation → Samples.",
+                    "サンプルシーンが見つかりません。Git URL でインストールした場合は、Window → Package Manager → Liquid 2D Simulation → Samples からインポートしてください。"),
+                    MessageType.Info);
+            }
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                foreach (var path in _sampleScenes)
+                {
+                    if (GUILayout.Button(System.IO.Path.GetFileNameWithoutExtension(path))
+                        && EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                        EditorSceneManager.OpenScene(path);
+                }
+            }
+
+            Section(L("3. 文档", "3. Documentation", "3. ドキュメント"));
+            if (GUILayout.Button(L("使用文档（GitHub）", "Documentation (GitHub)", "ドキュメント（GitHub）")))
+                Application.OpenURL(Liquid2DAboutWindow.GithubUrl + L("/blob/main/README.md", "/blob/main/README_EN.md", "/blob/main/README_JA.md"));
+
+            Section("Pro");
+            Liquid2DAboutWindow.DrawProSection();
+
+            EditorGUILayout.EndScrollView();
+
+            EditorGUILayout.Space();
+            ShowAtStartup = EditorGUILayout.ToggleLeft(L("启动时显示", "Show at startup", "起動時に表示"), ShowAtStartup);
+            EditorGUILayout.LabelField(L(
+                "随时可从 Tools/Liquid 2D Simulation/Welcome 打开此窗口。",
+                "You can open this window at any time from Tools/Liquid 2D Simulation/Welcome.",
+                "このウィンドウは Tools/Liquid 2D Simulation/Welcome からいつでも開けます。"),
+                EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private static void Section(string title)
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+        }
+    }
+}

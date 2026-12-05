@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- **Setup Wizard** (`Tools/Liquid 2D Simulation/Setup Wizard`). Checks the project's liquid rendering setup and fixes it in one click, listing every change for confirmation first: the URP 2D Renderer, a `Liquid2DFeature` on it, the `LiquidObstructor` / `LiquidOccluder` rendering layers (created at layers 1 / 2 when free, matching the samples; Tags and Layers on Unity 6, URP Global Settings on 2022.3), Feature masks left at Nothing, Base cameras in the open scenes that use a renderer without the Feature, and Liquid2D Volume entries in the open scenes whose masks are Nothing (an active entry overrides the Feature's masks too) or whose NameTag matches no Feature. It never installs packages or switches the render pipeline.
+- **Welcome window** (`Tools/Liquid 2D Simulation/Welcome`): opens at editor startup while "Show at startup" is on (default on), with the setup wizard, the imported sample scenes, documentation links and the Pro introduction. Open it from the menu at any time.
+- `LICENSE.md` (MIT) and `Third Party Notices.md` (SebLague/Fluid-Sim, MIT) now ship in the package root.
+- `Liquid2DFeature.RenderFeatureSettings` exposes the Feature's settings, and `Liquid2DEditorUtility` gains the wizard's building blocks (`GetRendererDataArray`, `FindLiquidRendererIndex`, `AddLiquid2DFeature`, `GetRenderingLayerNames`, `EnsureLiquidRenderingLayers`).
+### Fixed
+- The DevScene sample's Global Volume referenced a Volume Profile outside the package (the dev project's copy), so it lost its profile once imported; it now uses the sample's own `1 WaterAndMagma/Global Volume Profile`.
+### Changed
+- The package `README.md` is now the full offline text-only documentation (trilingual): installation, setup wizard, rendering layers, descriptor, scene interaction, spawner, performance and troubleshooting. The illustrated docs stay on GitHub (offline copy: `Source code (zip)` of any release), and `documentationUrl` in `package.json` now points to the main README.
+- The sample UI `HandlerUI` moved out of the runtime assembly into the DevScene sample (`Samples~/0 DevScene/HandlerUI.cs`) and is now in the `Fs.Liquid2D.Samples` namespace. Its GUID is unchanged, so the sample scene keeps its reference; projects that referenced the class by its old global name must add `using Fs.Liquid2D.Samples;`.
+
 ## [1.3.0] - 2026-08-02
 ### Added
 - **Color Mode (Simple / Gradient).** Each particle descriptor can now choose how its base color is produced. `Simple` keeps the previous flat color; `Gradient` samples an HDR gradient per particle from a physical scalar (speed / density / impact) every frame, driving dynamic looks like flow, foam, and translucent wave crests. See the README "Color Mode" section for the full parameter set.
