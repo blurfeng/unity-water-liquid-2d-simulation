@@ -126,7 +126,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 ### 支持、致谢与许可
 - 问题反馈：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
 - 流体求解器核心算法主要参考 [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim)，感谢 SebLague。
-- 基于 MIT 许可证发行，详见 [LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/LICENSE)。
+- 基于 MIT 许可证发行，详见包内 `LICENSE.md`；第三方许可见 `Third Party Notices.md`。
 
 ---
 
@@ -229,7 +229,7 @@ Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a 
 ### Support, acknowledgements & license
 - Issues: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
 - The fluid solver's core algorithm mainly references [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim). Thanks to SebLague.
-- Released under the MIT License — see [LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/LICENSE).
+- Released under the MIT License — see `LICENSE.md` in this package; third-party licenses are in `Third Party Notices.md`.
 
 ---
 
@@ -332,4 +332,4 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 ### サポート・謝辞・ライセンス
 - 不具合報告：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
 - 流体ソルバーのコアアルゴリズムは主に [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim) を参考にしました。SebLague に感謝します。
-- MIT ライセンスで公開しています。[LICENSE](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/LICENSE) を参照してください。
+- MIT ライセンスで公開しています。パッケージ内の `LICENSE.md` を参照してください。サードパーティのライセンスは `Third Party Notices.md` にあります。
