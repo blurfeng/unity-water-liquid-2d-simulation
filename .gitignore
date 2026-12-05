@@ -111,3 +111,7 @@ InitTestScene*.unity*
 # Temporary auto-generated Android Assets
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# Pro edition (private repo, never commit to the public repo)
+/[Aa]ssets/Plugins/Liquid2DSimulationPro/
+/[Aa]ssets/Plugins/Liquid2DSimulationPro.meta
