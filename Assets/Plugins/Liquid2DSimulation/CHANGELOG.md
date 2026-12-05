@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- The sample UI `HandlerUI` moved out of the runtime assembly into the DevScene sample (`Samples~/0 DevScene/HandlerUI.cs`) and is now in the `Fs.Liquid2D.Samples` namespace. Its GUID is unchanged, so the sample scene keeps its reference; projects that referenced the class by its old global name must add `using Fs.Liquid2D.Samples;`.
+
 ## [1.3.0] - 2026-08-02
 ### Added
 - **Color Mode (Simple / Gradient).** Each particle descriptor can now choose how its base color is produced. `Simple` keeps the previous flat color; `Gradient` samples an HDR gradient per particle from a physical scalar (speed / density / impact) every frame, driving dynamic looks like flow, foam, and translucent wave crests. See the README "Color Mode" section for the full parameter set.
