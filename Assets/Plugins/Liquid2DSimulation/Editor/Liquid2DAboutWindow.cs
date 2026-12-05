@@ -16,7 +16,22 @@ namespace Fs.Liquid2D.Editor
         // Placeholder until the Pro store page is live: empty disables the "Get Pro" button.
         private const string _proStoreUrl = "";
 
-        private string _version;
+        private static string _version;
+
+        /// <summary>
+        /// Free 包的版本号（读取自 package.json）；读取失败时为 "?"。
+        /// The Free package version (read from package.json); "?" if it cannot be read.
+        /// Free パッケージのバージョン（package.json から読み込み）。読み込めない場合は "?"。
+        /// </summary>
+        public static string Version
+        {
+            get
+            {
+                // Failures are not cached: the AssetDatabase may not be ready yet during an early domain reload.
+                if (_version == null) { var v = ReadVersion(); if (v != "?") _version = v; return v; }
+                return _version;
+            }
+        }
 
         /// <summary>
         /// 已注册的 Pro 版本号；未安装 Pro 时为 null。
@@ -47,22 +62,25 @@ namespace Fs.Liquid2D.Editor
             window.minSize = window.maxSize = new Vector2(360f, 170f);
         }
 
-        private void OnEnable()
+        private static string ReadVersion()
         {
             // Package root = parent of this script's Editor/ folder; works for both Assets/ and Packages/ installs.
-            var scriptPath = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(this));
-            var editorIndex = scriptPath.LastIndexOf("/Editor/");
-            var packageJson = editorIndex < 0 ? null : Path.GetFullPath(scriptPath.Substring(0, editorIndex) + "/package.json");
-            var match = packageJson != null && File.Exists(packageJson)
-                ? Regex.Match(File.ReadAllText(packageJson), "\"version\"\\s*:\\s*\"([^\"]+)\"")
-                : Match.Empty;
-            _version = match.Success ? match.Groups[1].Value : "?";
+            foreach (var guid in AssetDatabase.FindAssets("Liquid2DAboutWindow t:MonoScript"))
+            {
+                var scriptPath = AssetDatabase.GUIDToAssetPath(guid);
+                if (!scriptPath.EndsWith("/Editor/Liquid2DAboutWindow.cs")) continue;
+                var packageJson = Path.GetFullPath(scriptPath.Substring(0, scriptPath.LastIndexOf("/Editor/")) + "/package.json");
+                if (!File.Exists(packageJson)) continue;
+                var match = Regex.Match(File.ReadAllText(packageJson), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                if (match.Success) return match.Groups[1].Value;
+            }
+            return "?";
         }
 
         private void OnGUI()
         {
             EditorGUILayout.LabelField("Liquid 2D Simulation", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Version", _version);
+            EditorGUILayout.LabelField("Version", Version);
             if (GUILayout.Button("GitHub")) Application.OpenURL(_githubUrl);
 
             EditorGUILayout.Space();
