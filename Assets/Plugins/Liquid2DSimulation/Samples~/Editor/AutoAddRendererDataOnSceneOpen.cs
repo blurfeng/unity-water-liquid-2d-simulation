@@ -33,7 +33,11 @@ namespace Fs.Liquid2D.Samples.Editor
                 return;
 
             // 查找 Samples 目录下的 Liquid2DRenderer2D.asset。 // Find Liquid2DRenderer2D.asset in Samples directory. // SamplesディレクトリでLiquid2DRenderer2D.assetを検索。
-            var guids = AssetDatabase.FindAssets("Liquid2DRenderer2D t:ScriptableRendererData", _searchPaths);
+            // 只搜存在的目录：FindAssets 遇到不存在的目录会出 Folder not found 警告；全不存在时传空数组会变成搜全工程，所以直接返回。
+            // Search existing folders only: FindAssets warns "Folder not found" otherwise, and an empty array would search the whole project.
+            var folders = _searchPaths.Where(AssetDatabase.IsValidFolder).ToArray();
+            if (folders.Length == 0) return;
+            var guids = AssetDatabase.FindAssets("Liquid2DRenderer2D t:ScriptableRendererData", folders);
             string assetPath = guids.Select(AssetDatabase.GUIDToAssetPath)
                                     .FirstOrDefault(p => p.EndsWith("Liquid2DRenderer2D.asset"));
             if (string.IsNullOrEmpty(assetPath)) return;
