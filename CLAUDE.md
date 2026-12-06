@@ -114,7 +114,9 @@ Scene wiring: add `Liquid2DFeature` to the URP 2D Renderer Data, and configure *
 ## Conventions / gotchas
 
 - **Trilingual docs**: public API XML comments are written in Chinese / English / Japanese, and inspector
-  tooltips use the custom `LocalizationTooltipAttribute(zh, en, ja)` (picks language by system locale).
+  tooltips use the custom `LocalizationTooltipAttribute(zh, en, ja)` (picks language by the editor language setting in the Welcome
+  window — `Liquid2DEditorUtility.EditorLanguage`, default = system locale). Editor UI text goes through
+  `Liquid2DEditorUtility.L(zh, en, ja)`; never add a private copy.
   Match this style when editing existing code.
 - **`[Header]` attributes**: use English only — no trilingual text in `[Header(...)]`.
 - **`nameTag` links particles ↔ feature ↔ volume** (and also groups particles in the sim store). An empty

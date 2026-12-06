@@ -512,9 +512,9 @@ namespace Fs.Liquid2D
                 // 上部ラベル：粒子数 / 平均半径 / 最小間隔 / 状態。
                 string statusStr = status switch
                 {
-                    4 => "≈ Sparse",
-                    3 => "⚠ Overlap",
-                    2 => "~ Tight",
+                    4 => LocalizationTooltipAttribute.Localize("≈ 稀疏", "≈ Sparse", "≈ 疎"),
+                    3 => LocalizationTooltipAttribute.Localize("⚠ 重叠", "⚠ Overlap", "⚠ 重なり"),
+                    2 => LocalizationTooltipAttribute.Localize("~ 偏紧", "~ Tight", "~ 密"),
                     1 => "✓ OK",
                     _ => "",
                 };

@@ -1,6 +1,7 @@
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
+using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 
 namespace Fs.Liquid2D.Editor
 {
@@ -392,28 +393,6 @@ namespace Fs.Liquid2D.Editor
             EditorGUI.DrawRect(lineRect, new Color(0.5f, 0.5f, 0.5f, 0.35f));
             GUILayout.Space(3);
             EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-        }
-
-        private static string L(string zh, string en, string ja)
-        {
-            try
-            {
-                switch (Application.systemLanguage)
-                {
-                    case SystemLanguage.Chinese:
-                    case SystemLanguage.ChineseSimplified:
-                    case SystemLanguage.ChineseTraditional:
-                        return zh;
-                    case SystemLanguage.Japanese:
-                        return ja;
-                    default:
-                        return string.IsNullOrEmpty(en) ? zh : en;
-                }
-            }
-            catch
-            {
-                return string.IsNullOrEmpty(en) ? zh : en;
-            }
         }
 
         // GUI.backgroundColor scope helper

@@ -1,5 +1,6 @@
 using UnityEditor;
 using UnityEngine;
+using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 
 namespace Fs.Liquid2D.Editor
 {
@@ -45,18 +46,20 @@ namespace Fs.Liquid2D.Editor
             // 必需：流体碰撞器。 // Required: fluid collider. // 必須：流体コライダー。
             if (!_hasFluidCollider)
             {
-                EditorGUILayout.HelpBox(
-                    "缺少 Liquid2DCollider（自身或子物体）：流体无法推动此物体。请添加一个 Liquid2D Box/Circle/Capsule/Polygon Collider。\n" +
-                    "Missing Liquid2DCollider (self or children): the fluid cannot push this body. Add a Liquid2D collider.",
+                EditorGUILayout.HelpBox(L(
+                    "缺少 Liquid2DCollider（自身或子物体）：流体无法推动此物体。请添加一个 Liquid2D Box/Circle/Capsule/Polygon Collider。",
+                    "Missing Liquid2DCollider (self or children): the fluid cannot push this body. Add a Liquid2D Box/Circle/Capsule/Polygon Collider.",
+                    "Liquid2DCollider（自身または子）がありません：流体がこの物体を押せません。Liquid2D Box/Circle/Capsule/Polygon Collider を追加してください。"),
                     MessageType.Error);
             }
 
             // 推荐：Unity 碰撞器。 // Recommended: Unity collider. // 推奨：Unity コライダー。
             if (!_hasUnityCollider)
             {
-                EditorGUILayout.HelpBox(
-                    "未找到 Unity Collider2D：物体不会与普通场景碰撞体（地面/墙/其它刚体）交互，会直接穿过。需要落地/挡墙时请添加。\n" +
-                    "No Unity Collider2D: this body won't collide with normal scene colliders (ground/walls) and will pass through. Add one if needed.",
+                EditorGUILayout.HelpBox(L(
+                    "未找到 Unity Collider2D：物体不会与普通场景碰撞体（地面/墙/其它刚体）交互，会直接穿过。需要落地/挡墙时请添加。",
+                    "No Unity Collider2D: this body won't collide with normal scene colliders (ground/walls/other bodies) and will pass through. Add one if it should land or be stopped by walls.",
+                    "Unity の Collider2D がありません：通常のシーンコライダー（地面/壁/他の剛体）と衝突せず、すり抜けます。着地や壁で止める必要がある場合は追加してください。"),
                     MessageType.Info);
             }
 
@@ -81,9 +84,13 @@ namespace Fs.Liquid2D.Editor
             float volume = bridge.EffectiveVolume();
             float mass = rb ? rb.mass : 0f;
             float density = volume > 1e-6f ? mass / volume : 0f;
-            _infoText =
-                $"自动体积(2D面积) Volume ≈ {volume:F3} | 质量 Mass = {mass:F3} | 物体密度 Density ≈ {density:F3}\n" +
-                "物体密度 < 流体密度(描述器 Density) → 上浮；> → 下沉。Body density below the fluid's (descriptor Density) floats; above sinks.";
+            _infoText = L(
+                $"自动体积（2D 面积）≈ {volume:F3} | 质量 = {mass:F3} | 物体密度 ≈ {density:F3}\n" +
+                "物体密度小于流体密度（描述符的 Density）时上浮，大于时下沉。",
+                $"Auto volume (2D area) ≈ {volume:F3} | Mass = {mass:F3} | Body density ≈ {density:F3}\n" +
+                "A body density below the fluid's (the descriptor's Density) floats; above it sinks.",
+                $"自動体積（2D 面積）≈ {volume:F3} | 質量 = {mass:F3} | 物体密度 ≈ {density:F3}\n" +
+                "物体密度が流体の密度（ディスクリプタの Density）より小さいと浮き、大きいと沈みます。");
         }
     }
 }

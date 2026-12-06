@@ -53,10 +53,21 @@ namespace Fs.Liquid2D.Editor
         [MenuItem("Tools/Liquid 2D Simulation/Welcome")]
         public static void Open()
         {
-            GetWindow<Liquid2DWelcomeWindow>(true, "Welcome to Liquid 2D Simulation").minSize = new Vector2(420f, 440f);
+            GetWindow<Liquid2DWelcomeWindow>(true, Title).minSize = new Vector2(420f, 440f);
         }
 
-        private void OnEnable() => FindSampleScenes();
+        private static string Title => L("欢迎使用 Liquid 2D Simulation", "Welcome to Liquid 2D Simulation", "Liquid 2D Simulation へようこそ");
+
+        private static readonly SystemLanguage[] _languages =
+            { SystemLanguage.Unknown, SystemLanguage.Chinese, SystemLanguage.English, SystemLanguage.Japanese };
+
+        private void OnEnable()
+        {
+            // Also runs after the script reload that a language change triggers.
+            titleContent = new GUIContent(Title);
+            FindSampleScenes();
+        }
+
         private void OnFocus() => FindSampleScenes();
 
         private void FindSampleScenes()
@@ -74,6 +85,7 @@ namespace Fs.Liquid2D.Editor
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
 
             EditorGUILayout.LabelField($"Liquid 2D Simulation {Liquid2DAboutWindow.Version}", EditorStyles.boldLabel);
+            DrawLanguagePopup();
             EditorGUILayout.HelpBox(L(
                 "基于 SPH 的 2D 流体模拟与 URP 2D 渲染。建议按下面的顺序上手：先运行配置向导，再打开示例场景。",
                 "SPH-based 2D liquid simulation with URP 2D rendering. To get started, run the setup wizard first, then open a sample scene.",
@@ -123,6 +135,23 @@ namespace Fs.Liquid2D.Editor
                 "You can open this window at any time from Tools/Liquid 2D Simulation/Welcome.",
                 "このウィンドウは Tools/Liquid 2D Simulation/Welcome からいつでも開けます。"),
                 EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private static void DrawLanguagePopup()
+        {
+            string[] names = { L("跟随系统", "Follow System", "システムに従う"), "中文", "English", "日本語" };
+            int current = Mathf.Max(0, System.Array.IndexOf(_languages, EditorLanguage));
+            // A change reloads scripts, which must not happen in the middle of Play mode.
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                // The label stays trilingual so it can be found whatever language is shown.
+                int picked = EditorGUILayout.Popup(new GUIContent("语言 / Language / 言語", L(
+                        "Liquid2D 编辑器界面的语言，本机所有工程共用。切换后会重新加载脚本，Inspector 的 tooltip 随之切换。",
+                        "Language of the Liquid2D editor UI, shared by all projects on this machine. Changing it reloads scripts so that Inspector tooltips switch too.",
+                        "Liquid2D エディタ UI の言語。このマシンの全プロジェクトで共用します。切り替えるとスクリプトを再読み込みし、Inspector のツールチップも切り替わります。")),
+                    current, names);
+                if (picked != current) EditorLanguage = _languages[picked];
+            }
         }
 
         private static void Section(string title)

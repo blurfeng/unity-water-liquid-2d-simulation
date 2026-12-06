@@ -46,10 +46,17 @@ namespace Fs.Liquid2D.Editor
         [MenuItem("Tools/Liquid 2D Simulation/Setup Wizard")]
         public static void Open()
         {
-            GetWindow<Liquid2DSetupWizard>(false, "Liquid 2D Setup").minSize = new Vector2(420f, 320f);
+            GetWindow<Liquid2DSetupWizard>(false, Title).minSize = new Vector2(420f, 320f);
         }
 
-        private void OnEnable() => Scan();
+        private static string Title => L("Liquid 2D 配置向导", "Liquid 2D Setup", "Liquid 2D セットアップ");
+
+        private void OnEnable()
+        {
+            // Also runs after the script reload that a language change triggers.
+            titleContent = new GUIContent(Title);
+            Scan();
+        }
         private void OnFocus() => Scan();
 
         private void OnGUI()
@@ -104,7 +111,7 @@ namespace Fs.Liquid2D.Editor
         private void Apply(List<Check> checks)
         {
             string list = "• " + string.Join("\n• ", checks.Select(c => c.FixLabel));
-            if (!EditorUtility.DisplayDialog("Liquid 2D Setup", string.Format(L(
+            if (!EditorUtility.DisplayDialog(Title, string.Format(L(
                         "将进行以下修改：\n\n{0}\n\n项目设置和资源会立即保存；场景里的修改需要你自己保存。",
                         "The following changes will be made:\n\n{0}\n\nProject settings and assets are saved immediately; save scene changes yourself.",
                         "次の変更を行います：\n\n{0}\n\nプロジェクト設定とアセットはすぐに保存されます。シーンの変更はご自身で保存してください。"), list),
