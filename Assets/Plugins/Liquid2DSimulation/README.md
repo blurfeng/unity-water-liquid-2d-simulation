@@ -101,7 +101,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **碰撞器**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` 为双面薄壁折线，适合复杂地形），以及桥接 Unity 已有形状的 `Edge` / `Custom` / `Mesh` 碰撞器。随物体移动、旋转、缩放。`nameTag` 留空作用于全部粒子，填写后只阻挡匹配的粒子组（全局最多 32 个不同标签）。
 - **交互模式 `Collider Mode`**：`Push`（默认）把流体推出体外，不可穿透；`Submerge` 让流体穿过并覆盖碰撞器，运动时排开流体、产生水花，同时保留双向耦合，适合漂浮 / 沉入的杂物。专属参数：`Submerge Coupling`（建议 0.15~0.4）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（取 0.35~0.45 可忽略空中零散水滴）。
 - **两路耦合**：在带 `Rigidbody2D` 的物体上挂碰撞器和 `Liquid2DRigidbodyBridge`，流体就会推动刚体。冲走：`dragCoefficient`、`applyTorque`、`maxSpeedChange`；浮力：`useBuoyancy`、`bodyVolume`（0 = 自动计算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体密度（质量 / 体积）与流体材质的 `Density` 对比决定浮沉。
-- **力场** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引，< 0 排斥）、`swirlStrength` 旋流、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` 可用鼠标吸引 / 排斥流体，便于调试。
+- **力场** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引，< 0 排斥）、`swirlStrength` 旋流、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` 可用鼠标（左键吸、右键推）或触屏（单指吸、双指推，有触点时触屏优先）吸引 / 排斥流体，便于调试。
 - **死亡区域** `Liquid2DDeadZone`：回收进入区域的粒子；`boundsMode = true` 时回收离开区域的粒子，可作活动边界。`Liquid2DBounds` 可把流体限制在封闭范围内。
 
 ### 粒子生成器（Liquid2DSpawner）
@@ -113,8 +113,11 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 ### 性能
 在场景中常驻对象上挂 `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`），它在 `Awake` 时应用全局求解参数：
 - `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。
+- 参考数据（Win64 Player，i7-10700K + RTX 3080，1920×1080，静止粒子，3 轮中位数）：GPU 模式 2 万粒子约 1089 fps、16 万约 870 fps；CPU 模式 1 万约 337 fps、2 万约 129 fps，4 万约 15 fps（已触发 `MaxStepsPerFrame`，流体变慢动作）。实际帧率请以目标设备实测为准。WebGPU（实验性，Chrome）下 GPU 模式 16 万粒子仍保持 60 fps（浏览器上限）；Web 上 CPU 模式只能单线程，5,000 粒子约 7 fps。
 - ⚠ GPU 模式下 CPU 端数据是陈旧的，`GetPosition` / `GetVelocity` / 调试 Gizmos 不可靠。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
+- `ClearOnSceneLoad`（默认开启）：以 Single 模式加载场景时清空上一个场景的粒子，Additive 加载不清空。在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
+- `MaxStepsPerFrame`（默认 3）：每个渲染帧最多求解几个物理步，超出的跳过，过载时流体变慢动作而不是卡死；0 不限。
 - `Substeps`（越大越稳越慢）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率。
 - 调试：`Liquid2DDebugGizmos`、`Liquid2DDebugParticleDisplay` 可绕过渲染管线直接查看粒子。
 
@@ -205,7 +208,7 @@ A descriptor defines one type of particle:
 - **Colliders** (`Liquid 2D/Colliders/...`): `Box`, `Circle`, `Capsule`, `Polygon` (`closed = false` is a double-sided thin polyline, good for complex terrain), plus `Edge` / `Custom` / `Mesh` colliders that bridge existing Unity shapes. They follow the object's movement, rotation and scale. An empty `nameTag` affects all particles; a set tag blocks only the matching groups (up to 32 distinct tags globally).
 - **`Collider Mode`**: `Push` (default) pushes fluid out, no penetration; `Submerge` lets fluid pass through and cover the collider, displacing fluid and splashing when it moves while keeping two-way coupling — good for floating or sinking debris. Its settings: `Submerge Coupling` (0.15–0.4 recommended), `Submerge Splash Strength` / `Threshold` / `Range`, `Submerge Fluid Density Threshold` (0.35–0.45 ignores stray airborne droplets).
 - **Two-way coupling**: put a collider and `Liquid2DRigidbodyBridge` on an object with a `Rigidbody2D` and the fluid pushes it. Wash-away: `dragCoefficient`, `applyTorque`, `maxSpeedChange`; buoyancy: `useBuoyancy`, `bodyVolume` (0 = auto), `fullSubmersionContacts`, `submergedLinearDrag` / `submergedAngularDrag`. The body's density (mass / volume) versus the fluid material's `Density` decides whether it floats.
-- **Force field** `Liquid2DRadialForceField`: `radius`, `strength` (> 0 attracts, < 0 repels), `swirlStrength`, `velocityDamping`, `gravityAttenuation`, `falloff` / `forceMode`, `nameTag`. `Liquid2DMouseInteractor` attracts / repels fluid with the mouse, handy for debugging.
+- **Force field** `Liquid2DRadialForceField`: `radius`, `strength` (> 0 attracts, < 0 repels), `swirlStrength`, `velocityDamping`, `gravityAttenuation`, `falloff` / `forceMode`, `nameTag`. `Liquid2DMouseInteractor` attracts / repels fluid with the mouse (LMB pulls, RMB pushes) or touch (one finger pulls, two fingers push; touch wins while fingers are down), handy for debugging.
 - **Dead zone** `Liquid2DDeadZone`: recycles particles that enter it; with `boundsMode = true` it recycles particles that leave it, acting as a play-area boundary. `Liquid2DBounds` keeps the fluid inside a closed area.
 
 ### Spawner (Liquid2DSpawner)
@@ -217,8 +220,11 @@ A descriptor defines one type of particle:
 ### Performance
 Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a persistent scene object; it applies the global solver settings on `Awake`:
 - `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data.
+- Reference numbers (Win64 Player, i7-10700K + RTX 3080, 1920×1080, resting particles, median of 3 runs): GPU mode about 1089 fps at 20k particles and 870 fps at 160k; CPU mode about 337 fps at 10k, 129 fps at 20k, and 15 fps at 40k (`MaxStepsPerFrame` kicks in and the fluid moves in slow motion). Measure on your target device. On WebGPU (experimental, Chrome) GPU mode holds the browser's 60 fps cap at 160k particles; CPU mode is single-threaded on the web and drops to about 7 fps at 5,000 particles.
 - ⚠ In GPU mode the CPU-side data is stale, so `GetPosition` / `GetVelocity` / debug gizmos are unreliable. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected.
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
+- `ClearOnSceneLoad` (on by default): loading a scene in Single mode clears the previous scene's particles; Additive loads keep them. Particles spawned in the new scene's `Awake` / `OnEnable` are cleared too, so spawn them in `Start`.
+- `MaxStepsPerFrame` (default 3): max physics steps solved per rendered frame; extra steps are skipped so an overloaded fluid slows down instead of freezing. 0 = unlimited.
 - `Substeps` (more = stabler and slower), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate.
 - Debugging: `Liquid2DDebugGizmos` and `Liquid2DDebugParticleDisplay` show particles without the rendering pipeline.
 
@@ -309,7 +315,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **コライダー**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` は両面の薄いポリライン。複雑な地形向け）に加え、Unity の既存形状を橋渡しする `Edge` / `Custom` / `Mesh` コライダー。オブジェクトの移動・回転・スケールに追従します。`nameTag` が空なら全パーティクルに作用し、設定すると一致するグループだけをブロックします（全体で最大 32 種類のタグ）。
 - **`Collider Mode`**：`Push`（既定）は流体を外へ押し出し貫通させません。`Submerge` は流体が通り抜けてコライダーを覆い、動くと流体を押しのけて水しぶきを上げつつ双方向カップリングを保ちます。浮いたり沈んだりする物体向け。専用設定：`Submerge Coupling`（0.15〜0.4 推奨）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（0.35〜0.45 で空中の孤立した水滴を無視）。
 - **双方向カップリング**：`Rigidbody2D` を持つオブジェクトにコライダーと `Liquid2DRigidbodyBridge` を付けると、流体が剛体を押します。押し流し：`dragCoefficient`、`applyTorque`、`maxSpeedChange`。浮力：`useBuoyancy`、`bodyVolume`（0 = 自動計算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体の密度（質量 / 体積）と流体マテリアルの `Density` の比較で浮き沈みが決まります。
-- **フォースフィールド** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引、< 0 反発）、`swirlStrength` 渦、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` はマウスで流体を吸引 / 反発でき、デバッグに便利です。
+- **フォースフィールド** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引、< 0 反発）、`swirlStrength` 渦、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` はマウス（左ボタンで吸引、右ボタンで反発）またはタッチ（1 本指で吸引、2 本指で反発。指が触れている間はタッチ優先）で流体を吸引 / 反発でき、デバッグに便利です。
 - **デッドゾーン** `Liquid2DDeadZone`：領域に入ったパーティクルを回収します。`boundsMode = true` では領域から出たパーティクルを回収し、活動範囲の境界として使えます。`Liquid2DBounds` は流体を閉じた範囲内に閉じ込めます。
 
 ### スポナー（Liquid2DSpawner）
@@ -321,8 +327,11 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 ### パフォーマンス
 シーンの常駐オブジェクトに `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`）を付けると、`Awake` で全体のソルバー設定を適用します。
 - `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。
+- 参考値（Win64 Player、i7-10700K + RTX 3080、1920×1080、静止パーティクル、3 回の中央値）：GPU モードは 2 万で約 1089 fps、16 万で約 870 fps。CPU モードは 1 万で約 337 fps、2 万で約 129 fps、4 万で約 15 fps（`MaxStepsPerFrame` が働き、流体はスローモーションになります）。実際のフレームレートはターゲット機種で計測してください。WebGPU（実験的、Chrome）では GPU モードが 16 万パーティクルでもブラウザ上限の 60 fps を保ちます。Web の CPU モードはシングルスレッドのため、5,000 パーティクルで約 7 fps です。
 - ⚠ GPU モードでは CPU 側データが古いため、`GetPosition` / `GetVelocity` / デバッグギズモは信頼できません。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
+- `ClearOnSceneLoad`（既定オン）：Single モードでシーンをロードすると前のシーンのパーティクルをクリアし、Additive ロードでは保持します。新シーンの `Awake` / `OnEnable` で生成したパーティクルも消えるため、`Start` で生成してください。
+- `MaxStepsPerFrame`（既定 3）：1 描画フレームあたりに解く物理ステップの上限。超過分はスキップし、過負荷時は止まらずスローモーションになります。0 で無制限。
 - `Substeps`（多いほど安定し重い）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きできます。
 - デバッグ：`Liquid2DDebugGizmos` と `Liquid2DDebugParticleDisplay` で描画パイプラインを通さずにパーティクルを確認できます。
 

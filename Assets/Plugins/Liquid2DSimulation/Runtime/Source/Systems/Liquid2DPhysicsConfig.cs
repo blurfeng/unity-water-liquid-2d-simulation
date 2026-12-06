@@ -185,6 +185,15 @@ namespace Fs.Liquid2D
         private int maxParticlesPerTag;
 
         [SerializeField, LocalizationTooltip(
+             "以 Single 模式加载场景时清空上一个场景的粒子（Additive 加载不清空）。本组件在 Awake 里应用，所以对加载本场景这一次就生效。" +
+             "注意：在新场景 Awake/OnEnable 里生成的粒子也会被清掉，请改到 Start 里生成。",
+             "Clear the previous scene's particles when a scene is loaded in Single mode (Additive loads keep them). This component applies on Awake, " +
+             "so it already takes effect for the load of this scene. Note: particles spawned in the new scene's Awake/OnEnable are cleared too; spawn them in Start.",
+             "Single モードでシーンをロードした時に前のシーンの粒子をクリアします（Additive ロードでは保持）。本コンポーネントは Awake で適用されるため、" +
+             "このシーンのロード時点から有効です。注意：新シーンの Awake/OnEnable で生成した粒子も消えます。Start で生成してください。")]
+        private bool _clearOnSceneLoad = true;
+
+        [SerializeField, LocalizationTooltip(
              "是否覆盖物理固定时间步长（fixedDeltaTime）。",
              "Whether to override the physics fixed timestep (fixedDeltaTime).",
              "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。")]
@@ -196,7 +205,20 @@ namespace Fs.Liquid2D
              "物理の固定タイムステップ（秒）。エンジン既定は 0.02（50Hz）。")]
         private float fixedTimestep = 0.02f;
 
+        [SerializeField, Min(0), LocalizationTooltip(
+             "每个渲染帧最多求解几个物理步（0 表示不限）。帧率太低时 Unity 会在一帧里补跑多个 FixedUpdate，求解耗时一旦超过固定步长就会越补越卡；" +
+             "超出上限的物理步不求解，流体在过载时变成慢动作而不是卡死。默认 3：固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。",
+             "Max physics steps solved per rendered frame (0 = unlimited). At low frame rates Unity runs several FixedUpdates in one frame to catch up; " +
+             "once a solve takes longer than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down " +
+             "instead of freezing. Default 3: with a 0.02 fixed timestep it never kicks in above roughly 17 fps.",
+             "1 描画フレームあたりに解く物理ステップの上限（0 は無制限）。フレームレートが低いと Unity は 1 フレームで複数の FixedUpdate を追いかけ実行し、" +
+             "解算時間が固定ステップを超えると雪だるま式に重くなります。上限を超えたステップは解かず、過負荷時の流体は止まらずスローモーションになります。" +
+             "既定 3：固定ステップ 0.02 なら約 17 fps 以上では発動しません。")]
+        private int _maxStepsPerFrame = 3;
+
         [Header("Editor")]
+        // 只在 #if UNITY_EDITOR 代码里读取：Player 编译时屏蔽 CS0414（字段不能包进 #if，否则序列化布局不一致）。
+#pragma warning disable 0414
         [SerializeField, LocalizationTooltip(
              "仅编辑器：退出 Play 模式时清空渲染内容，避免停止后画面停留在最后一帧流体上。" +
              "（模拟单例是 HideAndDontSave 对象，退出 Play 不会被引擎自动销毁，会带着上一帧粒子残留进编辑模式被反复合成；" +
@@ -208,6 +230,7 @@ namespace Fs.Liquid2D
              "（シミュレーション単例は HideAndDontSave オブジェクトで、Play 終了時にエンジンが自動破棄せず、前フレームの粒子を保持したまま" +
              "編集モードへ残留し合成され続けます。本スイッチは終了時に単例を破棄し Game ビューを更新します。）実行時・ビルドには影響しません。")]
         private bool clearRenderOnExitPlayMode = true;
+#pragma warning restore 0414
 
         private void Awake()
         {
@@ -225,6 +248,8 @@ namespace Fs.Liquid2D
             Liquid2DSimulation.ColorMixMode = colorMixMode;
             Liquid2DSimulation.GpuReadbackToStore = gpuReadbackToStore;
             Liquid2DSimulation.MaxParticlesPerTag = maxParticlesPerTag;
+            Liquid2DSimulation.ClearOnSceneLoad = _clearOnSceneLoad;
+            Liquid2DSimulation.MaxStepsPerFrame = _maxStepsPerFrame;
             Liquid2DSimulation.Params = new SolverParams
             {
                 Gravity = new float2(gravity.x, gravity.y),

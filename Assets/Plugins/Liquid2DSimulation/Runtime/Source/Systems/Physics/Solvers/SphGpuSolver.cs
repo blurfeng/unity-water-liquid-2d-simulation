@@ -140,7 +140,9 @@ namespace Fs.Liquid2D
         private int _capacity;       // 当前容量级缓冲容量。 // current capacity-buffer size.
         private bool _needFullReupload;
         private int _lastCount;
+#pragma warning disable 0414 // 只在 #if UNITY_EDITOR 的诊断里读取，Player 编译时屏蔽 CS0414。 // Read only by editor-only diagnostics.
         private bool _grewThisStep;  // 本步是否发生扩容（供诊断埋点）。 // Whether a grow happened this step (for diagnostics). // 本ステップで扩容したか。
+#pragma warning restore 0414
 
         // WebGPU 不支持同步回读（ComputeBuffer.GetData），每帧回读改用 AsyncGPUReadback；其他平台保持同步、行为不变。
         // WebGPU has no synchronous readback (ComputeBuffer.GetData), so per-frame readbacks use AsyncGPUReadback there; other platforms stay synchronous and unchanged.
@@ -174,7 +176,6 @@ namespace Fs.Liquid2D
         // 托管暂存。 // Managed scratch.
         private float2[] _pos, _vel; private float4[] _col; private float[] _lastMixA;
         private float3[] _rsA; // 渲染平滑标量哨兵的上传暂存 float3 (x=密度, y=速度, z=泡沫F)（建缓冲时整块写哨兵）。 // scratch for the RenderScalars (float3) sentinel upload on buffer creation. // 哨兵アップロード用暂存 float3。
-        private int[] _activeA;
         private Liquid2DGpuCollider[] _colA; private Liquid2DGpuMixData[] _mixA; private float2[] _pointsA;
         private Liquid2DGpuForceField[] _ffA;
         private Liquid2DGpuDeadZone[] _dzA; private float2[] _dzPointsA; private int[] _killA;
@@ -582,10 +583,7 @@ namespace Fs.Liquid2D
 
         private void UploadActiveIndices(in Liquid2DSolveContext ctx, int count)
         {
-            EnsureArray(ref _activeA, count);
-            var ai = ctx.ActiveIndices;
-            for (int k = 0; k < count; k++) _activeA[k] = ai[k];
-            _active.SetData(_activeA, 0, 0, count);
+            _active.SetData(ctx.ActiveIndices, 0, 0, count); // 直接从 NativeArray 上传，免逐个拷贝。 // Upload straight from the NativeArray, no element-wise copy. // NativeArray から直接。
         }
 
         private void UploadAux(in Liquid2DSolveContext ctx, int numTypes, int numColliders, int numPoints, int numForceFields)

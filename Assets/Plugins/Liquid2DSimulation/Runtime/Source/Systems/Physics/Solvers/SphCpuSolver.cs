@@ -58,6 +58,7 @@ namespace Fs.Liquid2D
             // ハッシュグリッドバッファは Step 全体でサイズ一定。ループ外で一度確保し再利用（毎子步 BuildHashGridJob が全量上書き）。
             var cellStart = new NativeArray<int>(tableSize + 1, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var sortedSlots = new NativeArray<int>(count, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            var sortedPositions = new NativeArray<float2>(count, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
 
             // try/finally 确保即使 Job 调度或 h.Complete() 抛异常（编辑器安全系统/NaN）也释放 TempJob 缓冲，避免泄漏。
             // try/finally so all TempJob buffers are freed even if a job schedule or Complete throws (editor safety system / NaN).
@@ -82,18 +83,19 @@ namespace Fs.Liquid2D
                 {
                     Predicted = store.predicted, ActiveIndices = ctx.ActiveIndices, ActiveCount = count,
                     TableSize = tableSize, InvCellSize = invCell, CellStart = cellStart, SortedSlots = sortedSlots,
+                    SortedPositions = sortedPositions,
                 }.Schedule(h);
 
                 h = new DensityJob
                 {
-                    ActiveIndices = ctx.ActiveIndices, Predicted = store.predicted, CellStart = cellStart,
-                    SortedSlots = sortedSlots, TableSize = tableSize, InvCellSize = invCell, H = p.H, Densities = _densities,
+                    CellStart = cellStart, SortedSlots = sortedSlots, SortedPositions = sortedPositions, TableSize = tableSize, InvCellSize = invCell, H = p.H, Densities = _densities,
                 }.Schedule(count, 64, h);
 
                 h = new PressureForceJob
                 {
-                    ActiveIndices = ctx.ActiveIndices, Predicted = store.predicted, Densities = _densities,
+                    Densities = _densities,
                     TypeId = store.typeId, Materials = ctx.Materials, CellStart = cellStart, SortedSlots = sortedSlots,
+                    SortedPositions = sortedPositions,
                     TableSize = tableSize, InvCellSize = invCell, H = p.H, TargetDensity = p.TargetDensity,
                     PressureMultiplier = p.PressureMultiplier, NearPressureMultiplier = p.NearPressureMultiplier,
                     Velocities = store.velocities, DT = subDt,
@@ -101,8 +103,9 @@ namespace Fs.Liquid2D
 
                 h = new SphViscosityJob
                 {
-                    ActiveIndices = ctx.ActiveIndices, Predicted = store.predicted, Velocities = store.velocities,
+                    Velocities = store.velocities,
                     TypeId = store.typeId, Materials = ctx.Materials, CellStart = cellStart, SortedSlots = sortedSlots,
+                    SortedPositions = sortedPositions,
                     TableSize = tableSize, InvCellSize = invCell, H = p.H, ViscosityStrength = p.ViscosityStrength,
                     DT = subDt, VelNext = _velNext,
                 }.Schedule(count, 64, h);
@@ -145,6 +148,7 @@ namespace Fs.Liquid2D
                     {
                         Predicted = store.positions, ActiveIndices = ctx.ActiveIndices, ActiveCount = count,
                         TableSize = tableSize, InvCellSize = invCell, CellStart = cellStart, SortedSlots = sortedSlots,
+                        SortedPositions = sortedPositions,
                     }.Schedule(h);
 
                     h = new MixColorJob
@@ -259,6 +263,7 @@ namespace Fs.Liquid2D
                 // 循环外一次性释放复用的哈希网格缓冲。 // Free the reused hash-grid buffers once after the loop. // 再利用バッファをループ後に解放。
                 if (cellStart.IsCreated) cellStart.Dispose();
                 if (sortedSlots.IsCreated) sortedSlots.Dispose();
+                if (sortedPositions.IsCreated) sortedPositions.Dispose();
             }
         }
 

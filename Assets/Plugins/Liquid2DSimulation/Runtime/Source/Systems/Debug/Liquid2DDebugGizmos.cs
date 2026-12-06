@@ -49,6 +49,8 @@ namespace Fs.Liquid2D
         private bool showGizmos = true;
         public bool ShowGizmos => showGizmos;
 
+        // 这些字段只在 #if UNITY_EDITOR 的绘制代码里读取，Player 编译会报 CS0414；字段本身不能包进 #if，否则编辑器与 Player 的序列化布局不一致。
+#pragma warning disable 0414
         [SerializeField, LocalizationTooltip(
              "绘制粒子的物理半径（实际碰撞/邻居半径）。",
              "Draw the particle's physics radius (actual collision/neighbor radius).",
@@ -78,6 +80,7 @@ namespace Fs.Liquid2D
              "Max particles to draw (0 = unlimited). Cap this when there are many particles to keep the Scene view responsive.",
              "描画する最大粒子数（0 は無制限）。粒子が多い場合は Scene ビューの応答性のため制限します。")]
         private int maxDraw = 2000;
+#pragma warning restore 0414
 
         [SerializeField, LocalizationTooltip(
              "当前帧活跃粒子总数（运行时自动更新，只读，与 showGizmos 无关）。",

@@ -61,6 +61,10 @@ namespace Fs.Liquid2D
 
         [WriteOnly] public NativeArray<int> CellStart;   // tableSize+1
         [WriteOnly] public NativeArray<int> SortedSlots; // activeCount
+        // 按桶顺序连续存放的位置（= Predicted[SortedSlots[s]]），邻居遍历读它而不是按 slot 跳着读，缓存友好。
+        // Positions stored contiguously in bucket order (= Predicted[SortedSlots[s]]); neighbor loops read this instead of
+        // jumping by slot, which is cache-friendly. // バケット順に連続配置した位置（キャッシュ効率のため）。
+        [WriteOnly] public NativeArray<float2> SortedPositions; // activeCount
 
         public void Execute()
         {
@@ -92,7 +96,9 @@ namespace Fs.Liquid2D
                 int b = bucketOfK[k];
                 int pos = cursor[b];
                 cursor[b] = pos + 1;
-                SortedSlots[pos] = ActiveIndices[k];
+                int slot = ActiveIndices[k];
+                SortedSlots[pos] = slot;
+                SortedPositions[pos] = Predicted[slot];
             }
 
             counts.Dispose();
