@@ -36,6 +36,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - [项目特性](#项目特性)
 - [💻 环境要求](#-环境要求)
 - [🌳 分支](#-分支)
+- [🆓 Free 与 Pro](#-free-与-pro)
 - [🌱 快速开始](#-快速开始)
   - [1.安装插件](#1安装插件)
   - [2.添加 Renderer Feature](#2添加-renderer-feature)
@@ -101,6 +102,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - 与着色器兼容的平台
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时会自动回退到 CPU 模式
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
+- WebGL **不正式支持**：WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，只适合极少量粒子。
 
 ### 设备
 用于项目开发的设备信息。  
@@ -112,6 +114,25 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - **渲染方式**：不使用 Render Graph，改用旧的命令式 URP 渲染管线实现，最终效果一致。
   - **Rendering Layer 配置位置不同**：Unity 6 在 `Project Settings → Tags and Layers` 的 `Rendering Layers` 中配置；Unity 2022.3 在 `Project Settings → Graphics → URP Global Settings` 的 `Rendering Layers (3D)` 列表中配置。**配置入口不同，但使用方式完全相同**（详见 [配置 Rendering Layer](#配置-rendering-layer)）。
   - **演示场景（Samples）** 针对 2022.3 做了适配。
+
+## 🆓 Free 与 Pro
+本插件分为 Free 和 Pro 两个版本：
+
+|                                         | Free                                       | Pro                         |
+| --------------------------------------- | ------------------------------------------ | --------------------------- |
+| 价格与许可                              | 免费，MIT 开源                             | 付费（低价，带赞助性质）    |
+| 全部运行时功能（物理、渲染、交互、生成器） | ✓                                          | ✓（内含完整的 Free）        |
+| 配置向导、欢迎窗口                      | ✓                                          | ✓                           |
+| Pro 编辑器工具（液体预设库、调试 / 调参窗口，**开发中**） | —                          | ✓                           |
+| 获取方式                                | GitHub（UPM / Releases）、Asset Store（即将上架） | Asset Store（即将上架） |
+| 支持的引擎版本                          | Unity 6、Unity 2022.3                      | Unity 6、Unity 2022.3       |
+
+- **Free 包含全部运行时功能**，只用 Free 就能在游戏里完整使用流体效果；Pro 是付费的编辑器工具与工作流层，用来提高制作效率，也是对本项目的支持。Pro 的具体功能以上架后的商店页为准。
+- **商店链接**：两个版本都即将上架 Asset Store，上架后会在这里补上链接。
+- Pro 的包**内含完整的 Free**，直接导入即可，不需要另装 Free。
+
+> [!IMPORTANT]
+> **已用 Git URL（UPM）安装了 Free 的项目再导入 Pro 时**，请在导入窗口中**取消勾选** `Plugins/Liquid2DSimulation` 目录，只导入 Pro 自己的目录；否则项目里会出现两个同名程序集 `Liquid2DSimulation`，无法编译。Pro 按程序集名称引用 Free，所以继续使用 Git URL 安装的 Free 也能正常编译。
 
 ## 🌱 快速开始
 按你喜欢的方式安装插件，然后你可以直接查看演示场景学习如何使用此系统。  
@@ -160,9 +181,13 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 > 或者按下面的步骤一步步操作来将流体粒子系统添加到你的场景中。  
 ![](Documents/qs_2_1.png)
 
+> [!TIP]
+> 首次导入后会自动弹出**欢迎窗口**（之后也可以从 `Tools → Liquid 2D Simulation → Welcome` 打开），可以在里面打开演示场景和配置向导。
+
 ### 2.添加 Renderer Feature
 演示场景中已经添加好了 Renderer Feature。  
-如果你想在自己的场景中使用此系统，你需要在当前的 Renderer 2D Data 中添加 Liquid2D Feature。  
+如果你想在自己的场景中使用此系统，推荐使用**配置向导**：打开 `Tools → Liquid 2D Simulation → Setup Wizard`，点「全部修复」。向导会检查 URP 资产与 2D Renderer、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。  
+你也可以手动在当前的 Renderer 2D Data 中添加 Liquid2D Feature。  
 ![](Documents/rf_1.png)
 
 ### 3.创建流体粒子描述符
@@ -219,6 +244,7 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 > 但是在演示场景中，你会发现阻挡物很好地阻挡了流体粒子。这是因为原本已经配置了正确的 Rendering Layer Mask。  
 > 因为引擎的缓存和机制，它们依旧能够正常工作。但是在你的项目中，这些 Rendering Layer 实际上并不存在。  
 > 在演示场景的 Liquid2DRenderer2D 的 Liquid2DFeature 上，Obstructor Rendering Layer Mask 配置显示为 `Unnamed Layer 1`。  
+> **解决方法**：运行配置向导（`Tools → Liquid 2D Simulation → Setup Wizard`），它会创建 `LiquidObstructor` / `LiquidOccluder` 渲染层（与演示场景一样放在第 1 / 2 层）并分配给 Feature，上面的手动步骤也可以由它一键完成。  
 
 > [!IMPORTANT]
 > 这里的 Rendering Layer 只影响**渲染层面的遮挡顺序**（流体画在物体前面还是后面），**并不会真正阻挡流体的流动**。  

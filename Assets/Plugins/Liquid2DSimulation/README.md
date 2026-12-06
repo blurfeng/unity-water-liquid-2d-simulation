@@ -50,6 +50,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - URP 2D 渲染管线（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时自动回退 CPU。
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
+- WebGL **不正式支持**：WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，只适合极少量粒子。
 
 ### 安装
 - **Asset Store / `.unitypackage`**：导入后插件位于 `Assets/Plugins/Liquid2DSimulation/`，演示场景在其下的 `Samples/` 目录。
@@ -57,6 +58,12 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - Unity 6：`https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
   - Unity 2022.3：同上，末尾加 `#2022.3`（只有想要已适配 2022.3 的演示场景时才需要；代码两版通用）。
   - 演示场景在 Package Manager 中选中本包，从 **Samples** 导入。
+
+### Free 与 Pro
+- **Free**（本包）：全部运行时功能，免费，MIT 开源；GitHub 与 Asset Store（即将上架）提供。
+- **Pro**：付费的编辑器工具与工作流层（液体预设库、调试 / 调参窗口，开发中），包内含完整的 Free；Asset Store 即将上架。
+- 两个版本都支持 Unity 6 与 Unity 2022.3。
+- **已用 Git URL（UPM）安装了 Free 的项目再导入 Pro 时**，请在导入窗口中**取消勾选** `Plugins/Liquid2DSimulation` 目录，只导入 Pro 自己的目录；否则项目里会出现两个同名程序集 `Liquid2DSimulation`，无法编译。Pro 按程序集名称引用 Free，所以继续使用 Git URL 安装的 Free 也能正常编译。
 
 ### 快速上手
 1. 首次导入后会弹出**欢迎窗口**（之后可从 `Tools → Liquid 2D Simulation → Welcome` 打开），可以直接打开演示场景。
@@ -157,6 +164,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 - URP 2D rendering pipeline (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU otherwise.
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
+- WebGL is **not officially supported**: WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web and only suits very small particle counts.
 
 ### Installation
 - **Asset Store / `.unitypackage`**: after import the plugin lives in `Assets/Plugins/Liquid2DSimulation/`, with the demo scenes in its `Samples/` folder.
@@ -164,6 +172,12 @@ With its rich set of configuration parameters, you can freely create water, lava
   - Unity 6: `https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
   - Unity 2022.3: the same URL with `#2022.3` appended (only needed for demo scenes adapted to 2022.3; the code works on both).
   - Import the demo scenes from **Samples** after selecting this package in Package Manager.
+
+### Free and Pro
+- **Free** (this package): every runtime feature, free and MIT open source; available on GitHub and the Asset Store (coming soon).
+- **Pro**: a paid layer of editor tools and workflow (liquid preset library, debug / tuning windows, in development); the package includes the full Free. Coming soon to the Asset Store.
+- Both editions support Unity 6 and Unity 2022.3.
+- **Importing Pro into a project that already has Free installed from a Git URL (UPM)**: in the import window, **untick** the `Plugins/Liquid2DSimulation` folder and import only Pro's own folder. Otherwise the project ends up with two assemblies named `Liquid2DSimulation` and fails to compile. Pro references Free by assembly name, so it compiles against the Git URL install just fine.
 
 ### Quick Start
 1. A **Welcome window** pops up after the first import (reopen it from `Tools → Liquid 2D Simulation → Welcome`); you can open the demo scenes from there.
@@ -264,6 +278,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - URP 2D レンダーパイプライン（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要。非対応時は自動的に CPU へフォールバック。
 - WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
+- WebGL は**正式サポート外**です：WebGL 2 には Compute Shader がないため CPU モードへフォールバックし、Web ではシングルスレッドで動作するので、ごく少数のパーティクルにしか向きません。
 
 ### インストール
 - **Asset Store / `.unitypackage`**：インポート後、プラグインは `Assets/Plugins/Liquid2DSimulation/` に、デモシーンはその下の `Samples/` にあります。
@@ -271,6 +286,12 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - Unity 6：`https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plugins/Liquid2DSimulation`
   - Unity 2022.3：上記の末尾に `#2022.3` を付けます（2022.3 向けに調整したデモシーンが必要な場合のみ。コードは両バージョン共通）。
   - デモシーンは Package Manager で本パッケージを選び、**Samples** からインポートします。
+
+### Free と Pro
+- **Free**（本パッケージ）：すべてのランタイム機能、無料、MIT オープンソース。GitHub と Asset Store（近日公開）で入手できます。
+- **Pro**：有料のエディタツール・ワークフロー層（液体プリセットライブラリ、デバッグ / 調整ウィンドウ、開発中）。パッケージに Free 一式を同梱。Asset Store で近日公開。
+- 両エディションとも Unity 6 と Unity 2022.3 に対応します。
+- **Git URL（UPM）で Free をインストール済みのプロジェクトに Pro をインポートする場合**は、インポートウィンドウで `Plugins/Liquid2DSimulation` フォルダの**チェックを外し**、Pro 自身のフォルダだけをインポートしてください。外さないと同名のアセンブリ `Liquid2DSimulation` が 2 つでき、コンパイルできません。Pro はアセンブリ名で Free を参照するため、Git URL でインストールした Free のままで問題なくコンパイルできます。
 
 ### クイックスタート
 1. 初回インポート後に**ウェルカムウィンドウ**が開きます（`Tools → Liquid 2D Simulation → Welcome` からいつでも開けます）。ここからデモシーンを開けます。

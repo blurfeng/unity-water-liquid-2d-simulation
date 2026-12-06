@@ -36,6 +36,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
   - [Features](#features)
 - [💻 Requirements](#-requirements)
 - [🌳 Branches](#-branches)
+- [🆓 Free and Pro](#-free-and-pro)
 - [🌱 Quick Start](#-quick-start)
   - [1. Install the Plugin](#1-install-the-plugin)
   - [2. Add the Renderer Feature](#2-add-the-renderer-feature)
@@ -101,6 +102,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 - A platform compatible with the shaders
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU mode when unsupported
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
+- WebGL is **not officially supported**: WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web and only suits very small particle counts.
 
 ### Devices
 Device information used for project development.  
@@ -112,6 +114,25 @@ Device information used for project development.
   - **Rendering**: does not use Render Graph; it is implemented with the classic imperative URP pipeline, producing the same result.
   - **Rendering Layer configuration location differs**: Unity 6 configures them under `Project Settings → Tags and Layers` → `Rendering Layers`; Unity 2022.3 configures them under `Project Settings → Graphics → URP Global Settings` → the `Rendering Layers (3D)` list. **The entry point differs, but usage is exactly the same** (see [Configure Rendering Layers](#configure-rendering-layers)).
   - **Samples** are adapted for 2022.3.
+
+## 🆓 Free and Pro
+The plugin comes in two editions, Free and Pro:
+
+|                                              | Free                                          | Pro                              |
+| -------------------------------------------- | --------------------------------------------- | -------------------------------- |
+| Price & license                              | Free, MIT open source                         | Paid (low price, partly a way to support the project) |
+| All runtime features (physics, rendering, interaction, spawners) | ✓                         | ✓ (includes the full Free)       |
+| Setup Wizard, Welcome window                 | ✓                                             | ✓                                |
+| Pro editor tools (liquid preset library, debug / tuning windows, **in development**) | — | ✓                          |
+| Where to get it                              | GitHub (UPM / Releases), Asset Store (coming soon) | Asset Store (coming soon)   |
+| Supported Unity versions                     | Unity 6, Unity 2022.3                         | Unity 6, Unity 2022.3            |
+
+- **Free contains every runtime feature**: your game can use the full fluid effect with Free alone. Pro is a paid layer of editor tools and workflow that speeds up production and supports the project. The store page will have the final Pro feature list once it is live.
+- **Store links**: both editions are coming soon to the Asset Store; the links will be added here once they are live.
+- The Pro package **includes the full Free**, so just import it; you don't need to install Free separately.
+
+> [!IMPORTANT]
+> **Importing Pro into a project that already has Free installed from a Git URL (UPM)**: in the import window, **untick** the `Plugins/Liquid2DSimulation` folder and import only Pro's own folder. Otherwise the project ends up with two assemblies named `Liquid2DSimulation` and fails to compile. Pro references Free by assembly name, so it compiles against the Git URL install just fine.
 
 ## 🌱 Quick Start
 Install the plugin in whatever way you prefer, then you can look at the demo scenes to learn how to use the system.  
@@ -160,9 +181,13 @@ Then import the package into your project.
 > Or follow the steps below one by one to add the fluid particle system to your scene.  
 ![](Documents/qs_2_1.png)
 
+> [!TIP]
+> After the first import a **Welcome window** opens (later you can open it from `Tools → Liquid 2D Simulation → Welcome`), where you can open the demo scenes and the Setup Wizard.
+
 ### 2. Add the Renderer Feature
 The Renderer Feature is already added in the demo scenes.  
-If you want to use this system in your own scene, you need to add the Liquid2D Feature to your current Renderer 2D Data.  
+To use this system in your own scene, the recommended way is the **Setup Wizard**: open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and 2D Renderer, adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.  
+You can also add the Liquid2D Feature to your current Renderer 2D Data by hand.  
 ![](Documents/rf_1.png)
 
 ### 3. Create a Fluid Particle Descriptor
@@ -219,6 +244,7 @@ The Liquid Feature uses Rendering Layers to distinguish which objects can block 
 > Still, in the demo scenes you'll find that blockers block the fluid particles nicely. This is because the correct Rendering Layer Masks were already configured.  
 > Due to the engine's caching and mechanics, they still work. But in your project, those Rendering Layers don't actually exist.  
 > On the Liquid2DFeature of the demo scene's Liquid2DRenderer2D, the Obstructor Rendering Layer Mask shows as `Unnamed Layer 1`.  
+> **Fix**: run the Setup Wizard (`Tools → Liquid 2D Simulation → Setup Wizard`). It creates the `LiquidObstructor` / `LiquidOccluder` rendering layers (at layers 1 / 2, as in the demo scenes) and assigns them to the Feature, doing the manual steps above in one click.  
 
 > [!IMPORTANT]
 > The Rendering Layers here only affect the **rendering-level occlusion order** (whether the fluid is drawn in front of or behind objects); they **do not actually block the fluid's flow**.  

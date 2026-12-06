@@ -36,6 +36,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - [プロジェクトの特徴](#プロジェクトの特徴)
 - [💻 動作環境](#-動作環境)
 - [🌳 ブランチ](#-ブランチ)
+- [🆓 Free と Pro](#-free-と-pro)
 - [🌱 クイックスタート](#-クイックスタート)
   - [1. プラグインのインストール](#1-プラグインのインストール)
   - [2. Renderer Feature の追加](#2-renderer-feature-の追加)
@@ -101,6 +102,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - シェーダーと互換性のあるプラットフォーム
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要です。非対応時は自動的に CPU モードへフォールバックします
 - WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
+- WebGL は**正式サポート外**です：WebGL 2 には Compute Shader がないため CPU モードへフォールバックし、Web ではシングルスレッドで動作するので、ごく少数のパーティクルにしか向きません。
 
 ### デバイス
 プロジェクト開発に使用する機器の情報。  
@@ -112,6 +114,25 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - **描画方式**：Render Graph を使用せず、従来の命令型 URP レンダーパイプラインで実装します。最終的な表現は同じです。
   - **Rendering Layer の設定場所が異なる**：Unity 6 は `Project Settings → Tags and Layers` の `Rendering Layers` で設定します。Unity 2022.3 は `Project Settings → Graphics → URP Global Settings` の `Rendering Layers (3D)` リストで設定します。**入口は異なりますが、使い方は完全に同じです**（[Rendering Layer の設定](#rendering-layer-の設定) を参照）。
   - **デモシーン（Samples）** は 2022.3 向けに調整されています。
+
+## 🆓 Free と Pro
+本プラグインには Free と Pro の 2 つのエディションがあります：
+
+|                                              | Free                                          | Pro                              |
+| -------------------------------------------- | --------------------------------------------- | -------------------------------- |
+| 価格とライセンス                             | 無料、MIT オープンソース                      | 有料（低価格、プロジェクト支援の意味も込めて） |
+| すべてのランタイム機能（物理、描画、インタラクション、スポナー） | ✓                          | ✓（Free 一式を同梱）             |
+| セットアップウィザード、ウェルカムウィンドウ | ✓                                             | ✓                                |
+| Pro エディタツール（液体プリセットライブラリ、デバッグ / 調整ウィンドウ、**開発中**） | — | ✓                        |
+| 入手方法                                     | GitHub（UPM / Releases）、Asset Store（近日公開） | Asset Store（近日公開）      |
+| 対応 Unity バージョン                        | Unity 6、Unity 2022.3                         | Unity 6、Unity 2022.3            |
+
+- **Free にはすべてのランタイム機能が含まれます**。Free だけでゲーム内の流体表現をすべて使えます。Pro は制作効率を上げる有料のエディタツール・ワークフロー層で、プロジェクトへの支援にもなります。Pro の機能は公開後のストアページをご確認ください。
+- **ストアリンク**：両エディションとも Asset Store で近日公開予定です。公開後、ここにリンクを追加します。
+- Pro のパッケージには **Free 一式が同梱**されているので、そのままインポートしてください。Free を別途インストールする必要はありません。
+
+> [!IMPORTANT]
+> **Git URL（UPM）で Free をインストール済みのプロジェクトに Pro をインポートする場合**は、インポートウィンドウで `Plugins/Liquid2DSimulation` フォルダの**チェックを外し**、Pro 自身のフォルダだけをインポートしてください。外さないと同名のアセンブリ `Liquid2DSimulation` が 2 つでき、コンパイルできません。Pro はアセンブリ名で Free を参照するため、Git URL でインストールした Free のままで問題なくコンパイルできます。
 
 ## 🌱 クイックスタート
 お好きな方法でプラグインをインストールしたら、デモシーンを見て本システムの使い方を学べます。  
@@ -160,9 +181,13 @@ UPM 経由でプラグインをプロジェクトにインストールします�
 > または、以下の手順を 1 つずつ進めて、流体パーティクルシステムをシーンに追加してください。  
 ![](Documents/qs_2_1.png)
 
+> [!TIP]
+> 初回インポート後に**ウェルカムウィンドウ**が開きます（後から `Tools → Liquid 2D Simulation → Welcome` で開けます）。ここからデモシーンやセットアップウィザードを開けます。
+
 ### 2. Renderer Feature の追加
 デモシーンでは Renderer Feature がすでに追加されています。  
-自分のシーンで本システムを使いたい場合は、現在の Renderer 2D Data に Liquid2D Feature を追加する必要があります。  
+自分のシーンで本システムを使う場合は、**セットアップウィザード**の利用をおすすめします：`Tools → Liquid 2D Simulation → Setup Wizard` を開き、「すべて修正」を押します。URP アセットと 2D Renderer の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。  
+現在の Renderer 2D Data に Liquid2D Feature を手動で追加することもできます。  
 ![](Documents/rf_1.png)
 
 ### 3. 流体パーティクルディスクリプタの作成
@@ -219,6 +244,7 @@ Liquid Feature では、流体パーティクルをブロックまたは遮蔽�
 > それでもデモシーンでは、ブロック対象が流体パーティクルをきちんとブロックしているのが分かります。これは元々正しい Rendering Layer Mask が設定されているためです。  
 > エンジンのキャッシュと仕組みにより、それらは引き続き正常に動作します。しかしあなたのプロジェクトでは、これらの Rendering Layer は実際には存在しません。  
 > デモシーンの Liquid2DRenderer2D の Liquid2DFeature では、Obstructor Rendering Layer Mask の設定が `Unnamed Layer 1` と表示されます。  
+> **解決方法**：セットアップウィザード（`Tools → Liquid 2D Simulation → Setup Wizard`）を実行します。`LiquidObstructor` / `LiquidOccluder` レンダリングレイヤーを（デモシーンと同じ第 1 / 2 レイヤーに）作成して Feature に割り当て、上の手動手順を一括で行います。  
 
 > [!IMPORTANT]
 > ここでの Rendering Layer は**描画上の遮蔽順序**（流体をオブジェクトの前に描くか後ろに描くか）にのみ影響し、**流体の流れを実際にブロックするわけではありません**。  
