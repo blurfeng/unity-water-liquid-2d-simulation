@@ -75,7 +75,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
 ## Introduction
 With this fluid particle system you can quickly simulate 2D fluids, including water, lava, oil, foam, sand, and other media with different textures.  
 The system uses a **custom-built fluid particle solver** (SPH dual-density) and **no longer relies on Unity's physics system**. Particles are pure data with no per-particle GameObject, so it can efficiently simulate large numbers of particles.  
-Solving supports **both CPU and GPU modes**: CPU mode is based on the Job System + Burst; GPU mode uses Compute Shaders with data resident on the GPU, and can **easily reach tens of thousands of particles** while staying efficient (measured at around 20,000 particles still holding roughly 150 FPS in Editor mode; for the test device see the device screenshot under [💻 Requirements](#-requirements) below).  
+Solving supports **both CPU and GPU modes**: CPU mode is based on the Job System + Burst; GPU mode uses Compute Shaders with data resident on the GPU, and can **easily reach tens of thousands of particles** while staying efficient (measured at about 870 fps with 160,000 particles in a Win64 Player; see [Benchmarks](#benchmarks)).  
 For rendering, Unity 6 uses the `Render Graph` framework and renders the fluid particles via `GPU Instancing`; `Unity 2022.3` **does not use Render Graph** and instead renders with the classic imperative URP pipeline, producing the same result.  
 The rendering approach produces a fusion effect similar to SDF, expressing the natural look of fluids.  
 In practice, the particle fusion effect is achieved by stacking and clipping the alpha of the particle textures. Compared to a strict SDF method, this achieves a better balance between performance and visual quality, and performance does not degrade as the particle count grows.  
@@ -525,6 +525,24 @@ The component's `Mode` field decides the solve platform. **Unless you have a cle
 > In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**, so functions based on CPU data such as `GetPosition` / `GetVelocity` / debug Gizmos are unreliable.  
 > If you really need to read this data in GPU mode, you can enable `GpuReadbackToStore`, but this incurs a **synchronous GPU→CPU stall** with significant overhead, so **keep it off in production**.  
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.
+
+### Benchmarks
+Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window, VSync off with no frame cap, Unity 6000.3. The scene uses DevScene's render settings, with N particles resting in a filled container; fixed step 0.02 s, 3 substeps. Each tier warms up for 3 seconds and is timed for 5 seconds; the table shows the median of 3 runs.
+
+| Particles | GPU mode | CPU mode |
+| ---: | ---: | ---: |
+| 2,000 | 1141 fps | 917 fps |
+| 5,000 | 1130 fps | 652 fps |
+| 10,000 | 1130 fps | 337 fps |
+| 20,000 | 1089 fps | 129 fps |
+| 40,000 | 1060 fps | 15 fps (slow motion) |
+| 80,000 | 983 fps | — |
+| 160,000 | 870 fps | — |
+
+- In GPU mode the main thread still takes only about 0.45 ms per frame at 160,000 particles.
+- CPU mode's cost is mostly the SPH solve and rises quickly with particle count. At 40,000 particles the frame rate is already below about 17 fps, so `MaxStepsPerFrame` starts skipping physics steps and the fluid moves in slow motion. Higher tiers are not run once the frame rate drops below 15 fps (shown as "—").
+- These numbers are for resting particles on a high-end desktop and only indicate the order of magnitude. Real frame rates depend on your scene and target hardware, so measure on the target device.
+- WebGPU (experimental, Chrome on the same machine, 960×600 canvas, browser capped at 60 fps, for reference only): GPU mode holds 60 fps from 2,000 to 160,000 particles, with the main thread at about 2.3 ms per frame. CPU mode runs at about 47 fps with 2,000 particles and about 7 fps with 5,000, because jobs run on a single thread on the web. WebGL without WebGPU falls back to CPU mode and is only suitable for a few thousand particles.
 
 ### Particle Count and Key Tuning
 - **`MaxParticlesPerTag` (the alive cap per nameTag)**: In GPU mode there is virtually no limit on particle count (constrained only by VRAM); only when you find performance insufficient while testing on the target hardware do you need to consider limiting the alive count via this parameter (0 means no limit). When the cap is exceeded, the oldest particles in that group are automatically recycled. It's recommended to combine this with [dead zones](#-dead-zones-and-boundaries) to recycle escaping particles and keep the scene clean.
