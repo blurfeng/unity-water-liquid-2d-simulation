@@ -197,6 +197,8 @@ namespace Fs.Liquid2D
         private float fixedTimestep = 0.02f;
 
         [Header("Editor")]
+        // 只在 #if UNITY_EDITOR 代码里读取：Player 编译时屏蔽 CS0414（字段不能包进 #if，否则序列化布局不一致）。
+#pragma warning disable 0414
         [SerializeField, LocalizationTooltip(
              "仅编辑器：退出 Play 模式时清空渲染内容，避免停止后画面停留在最后一帧流体上。" +
              "（模拟单例是 HideAndDontSave 对象，退出 Play 不会被引擎自动销毁，会带着上一帧粒子残留进编辑模式被反复合成；" +
@@ -208,6 +210,7 @@ namespace Fs.Liquid2D
              "（シミュレーション単例は HideAndDontSave オブジェクトで、Play 終了時にエンジンが自動破棄せず、前フレームの粒子を保持したまま" +
              "編集モードへ残留し合成され続けます。本スイッチは終了時に単例を破棄し Game ビューを更新します。）実行時・ビルドには影響しません。")]
         private bool clearRenderOnExitPlayMode = true;
+#pragma warning restore 0414
 
         private void Awake()
         {

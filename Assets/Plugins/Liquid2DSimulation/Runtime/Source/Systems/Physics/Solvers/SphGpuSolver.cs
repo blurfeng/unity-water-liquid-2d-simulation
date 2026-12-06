@@ -140,7 +140,9 @@ namespace Fs.Liquid2D
         private int _capacity;       // 当前容量级缓冲容量。 // current capacity-buffer size.
         private bool _needFullReupload;
         private int _lastCount;
+#pragma warning disable 0414 // 只在 #if UNITY_EDITOR 的诊断里读取，Player 编译时屏蔽 CS0414。 // Read only by editor-only diagnostics.
         private bool _grewThisStep;  // 本步是否发生扩容（供诊断埋点）。 // Whether a grow happened this step (for diagnostics). // 本ステップで扩容したか。
+#pragma warning restore 0414
 
         // WebGPU 不支持同步回读（ComputeBuffer.GetData），每帧回读改用 AsyncGPUReadback；其他平台保持同步、行为不变。
         // WebGPU has no synchronous readback (ComputeBuffer.GetData), so per-frame readbacks use AsyncGPUReadback there; other platforms stay synchronous and unchanged.
