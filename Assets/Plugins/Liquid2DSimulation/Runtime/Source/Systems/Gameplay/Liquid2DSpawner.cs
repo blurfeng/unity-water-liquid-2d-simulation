@@ -172,6 +172,13 @@ namespace Fs.Liquid2D
         // エディタ用の読み取り専用ウェイポイントアクセス。実行時はリスト構造を変更しないでください。
         public System.Collections.Generic.IReadOnlyList<Liquid2DWaypoint> Waypoints => waypoints;
 
+        /// <summary>
+        /// 喷射用的粒子配置列表（每次喷射按权重随机选一项），可直接增删改。编辑器工具修改前后请调用 Undo.RecordObject / EditorUtility.SetDirty。
+        /// The particle configs to spawn from (one is picked by weight per spawn); edit the list in place. Editor tools should call Undo.RecordObject / EditorUtility.SetDirty around changes.
+        /// 噴射に使うパーティクル設定のリスト（噴射ごとに重みで 1 つ選択）。直接編集できます。エディタツールは変更時に Undo.RecordObject / EditorUtility.SetDirty を呼んでください。
+        /// </summary>
+        public List<Liquid2DParticleConfig> LiquidParticles => liquidParticles;
+
         public Transform TransformGet
         {
             get

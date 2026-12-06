@@ -359,7 +359,7 @@ namespace Fs.Liquid2D.Editor
         /// Picks text by system language (Chinese / Japanese; English for any other language).
         /// システム言語で文言を選びます（中国語 / 日本語、それ以外は英語）。
         /// </summary>
-        internal static string L(string zh, string en, string ja)
+        public static string L(string zh, string en, string ja)
         {
             switch (Application.systemLanguage)
             {

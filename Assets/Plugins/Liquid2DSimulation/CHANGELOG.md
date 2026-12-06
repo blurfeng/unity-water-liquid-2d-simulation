@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Liquid2DSpawner.LiquidParticles` exposes the spawner's particle config list for editing in place, and `Liquid2DEditorUtility.L` (picks Chinese / English / Japanese text by system language) is now public, so editor tools such as the Pro preset library can use them.
+
 ## [1.4.0] - 2026-12-06
 ### Added
 - **Setup Wizard** (`Tools/Liquid 2D Simulation/Setup Wizard`). Checks the project's liquid rendering setup and fixes it in one click, listing every change for confirmation first: the URP 2D Renderer, a `Liquid2DFeature` on it, the `LiquidObstructor` / `LiquidOccluder` rendering layers (created at layers 1 / 2 when free, matching the samples; Tags and Layers on Unity 6, URP Global Settings on 2022.3), Feature masks left at Nothing, Base cameras in the open scenes that use a renderer without the Feature, and Liquid2D Volume entries in the open scenes whose masks are Nothing (an active entry overrides the Feature's masks too) or whose NameTag matches no Feature. It never installs packages or switches the render pipeline.
