@@ -115,3 +115,6 @@ InitTestScene*.unity*
 # Pro edition (private repo, never commit to the public repo)
 /[Aa]ssets/Plugins/Liquid2DSimulationPro/
 /[Aa]ssets/Plugins/Liquid2DSimulationPro.meta
+
+# Release/export tool output (unitypackages + logs)
+/[Ee]xports/
