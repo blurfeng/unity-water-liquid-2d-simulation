@@ -49,6 +49,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `Unity 6000.2` 或更新版本；**`Unity 2022.3` 也已完整支持**（同一套代码通过版本宏支持两个引擎版本）。
 - URP 2D 渲染管线（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时自动回退 CPU。
+- WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
 
 ### 安装
 - **Asset Store / `.unitypackage`**：导入后插件位于 `Assets/Plugins/Liquid2DSimulation/`，演示场景在其下的 `Samples/` 目录。
@@ -152,6 +153,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 - `Unity 6000.2` or newer; **`Unity 2022.3` is also fully supported** (one codebase supports both engine versions via version macros).
 - URP 2D rendering pipeline (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU otherwise.
+- WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
 
 ### Installation
 - **Asset Store / `.unitypackage`**: after import the plugin lives in `Assets/Plugins/Liquid2DSimulation/`, with the demo scenes in its `Samples/` folder.
@@ -255,6 +257,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `Unity 6000.2` 以降；**`Unity 2022.3` も完全対応**（同一コードがバージョンマクロで両エンジンに対応）。
 - URP 2D レンダーパイプライン（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要。非対応時は自動的に CPU へフォールバック。
+- WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
 
 ### インストール
 - **Asset Store / `.unitypackage`**：インポート後、プラグインは `Assets/Plugins/Liquid2DSimulation/` に、デモシーンはその下の `Samples/` にあります。

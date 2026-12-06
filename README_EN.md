@@ -100,6 +100,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 - URP 2D rendering pipeline. Unity 6 uses the Render Graph framework; Unity 2022.3 uses the classic imperative URP 14 rendering (no Render Graph), with the same result
 - A platform compatible with the shaders
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU mode when unsupported
+- WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
 
 ### Devices
 Device information used for project development.  

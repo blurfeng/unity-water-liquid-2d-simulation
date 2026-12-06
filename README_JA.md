@@ -100,6 +100,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - URP 2D レンダーパイプライン。Unity 6 は Render Graph フレームワークで描画し、Unity 2022.3 は命令型 URP 14 で描画します（Render Graph なし）。最終的な表現は同じです
 - シェーダーと互換性のあるプラットフォーム
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要です。非対応時は自動的に CPU モードへフォールバックします
+- WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
 
 ### デバイス
 プロジェクト開発に使用する機器の情報。  

@@ -121,11 +121,16 @@ Scene wiring: add `Liquid2DFeature` to the URP 2D Renderer Data, and configure *
   `nameTag` is rendered by every feature; a set tag restricts it to the matching feature/volume.
 - **Physics is play-mode only.** `Liquid2DSimulation.Instance` returns `null` in edit mode / on quit, and
   the sim runs on `FixedUpdate`. Particles no longer appear in the Scene view via `[ExecuteAlways]`.
-- **GPU mode keeps particle data on the GPU.** Under `Mode == Gpu` the CPU `store` is **stale** except on
-  buffer-grow frames, so `GetPosition`/`GetVelocity`/`Liquid2DDebugGizmos` are unreliable. Set
+- **GPU mode keeps particle data on the GPU.** Under `Mode == Gpu` the CPU `store` is **stale** (buffer
+  grow copies old→new on the GPU via the `CopyGrow*` kernels, never through the store), so
+  `GetPosition`/`GetVelocity`/`Liquid2DDebugGizmos` are unreliable. Set
   `gpuReadbackToStore` (on `Liquid2DPhysicsConfig` / `Liquid2DSimulation.GpuReadbackToStore`) to force a
   per-frame readback — but it's a **synchronous GPU→CPU stall**; keep it off for production. The Feature and
   `Liquid2DParticleDisplay` read GPU buffers directly and are unaffected.
+- **WebGPU (experimental, Unity 6 only) has no synchronous readback** (`ComputeBuffer.GetData` fails). There
+  `SphGpuSolver` reads impulse and kill flags via `AsyncGPUReadback` (1–3 frames late; kill flags carry
+  `slot+1` and are filtered by spawn step so a reused slot isn't killed) and skips `ReadbackToStore`. Any new
+  per-frame `GetData` in GPU code needs the same `_asyncReadback` branch.
 - **Burst/native cleanup**: `NativeArray`/`ComputeBuffer` allocations must be disposed (see the `try/finally`
   around `_solver.Step` and `OnDestroy` in `Liquid2DSimulation.cs`). TempJob buffers are freed each frame.
 - **Rendering Layer Mask caveat**: layer-mask config doesn't survive importing the plugin into a fresh
