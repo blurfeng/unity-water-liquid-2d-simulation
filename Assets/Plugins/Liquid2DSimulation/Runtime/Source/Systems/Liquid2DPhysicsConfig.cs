@@ -185,6 +185,15 @@ namespace Fs.Liquid2D
         private int maxParticlesPerTag;
 
         [SerializeField, LocalizationTooltip(
+             "以 Single 模式加载场景时清空上一个场景的粒子（Additive 加载不清空）。本组件在 Awake 里应用，所以对加载本场景这一次就生效。" +
+             "注意：在新场景 Awake/OnEnable 里生成的粒子也会被清掉，请改到 Start 里生成。",
+             "Clear the previous scene's particles when a scene is loaded in Single mode (Additive loads keep them). This component applies on Awake, " +
+             "so it already takes effect for the load of this scene. Note: particles spawned in the new scene's Awake/OnEnable are cleared too; spawn them in Start.",
+             "Single モードでシーンをロードした時に前のシーンの粒子をクリアします（Additive ロードでは保持）。本コンポーネントは Awake で適用されるため、" +
+             "このシーンのロード時点から有効です。注意：新シーンの Awake/OnEnable で生成した粒子も消えます。Start で生成してください。")]
+        private bool _clearOnSceneLoad = true;
+
+        [SerializeField, LocalizationTooltip(
              "是否覆盖物理固定时间步长（fixedDeltaTime）。",
              "Whether to override the physics fixed timestep (fixedDeltaTime).",
              "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。")]
@@ -228,6 +237,7 @@ namespace Fs.Liquid2D
             Liquid2DSimulation.ColorMixMode = colorMixMode;
             Liquid2DSimulation.GpuReadbackToStore = gpuReadbackToStore;
             Liquid2DSimulation.MaxParticlesPerTag = maxParticlesPerTag;
+            Liquid2DSimulation.ClearOnSceneLoad = _clearOnSceneLoad;
             Liquid2DSimulation.Params = new SolverParams
             {
                 Gravity = new float2(gravity.x, gravity.y),

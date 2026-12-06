@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Fs.Liquid2D
 {
@@ -39,6 +40,21 @@ namespace Fs.Liquid2D
 
         /// <summary>每个 nameTag 组的最大存活粒子数（&lt;=0 不限）。超出回收最旧。 // Max alive particles per nameTag group (&lt;=0 = unlimited). // nameTag グループごとの最大生存数。</summary>
         public static int MaxParticlesPerTag { get; set; }
+
+        /// <summary>
+        /// 以 <see cref="LoadSceneMode.Single"/> 加载场景时自动清空所有粒子（默认开启）；Additive 加载不清空。
+        /// 单例跨场景常驻，关闭后上一个场景的粒子会留在新场景里。清空发生在 sceneLoaded 回调，即新场景对象的
+        /// Awake/OnEnable 之后、Start 之前：在新场景 Awake/OnEnable 里生成的粒子也会被清掉，请改到 Start 里生成。
+        /// Automatically clears all particles when a scene is loaded with <see cref="LoadSceneMode.Single"/> (on by default);
+        /// Additive loads keep them. The singleton persists across scenes, so with this off the previous scene's particles stay
+        /// in the new one. Clearing runs in the sceneLoaded callback, i.e. after the new scene's Awake/OnEnable and before
+        /// Start: particles spawned in the new scene's Awake/OnEnable are cleared too, so spawn them in Start instead.
+        /// <see cref="LoadSceneMode.Single"/> でシーンをロードした時に全粒子を自動クリアします（既定オン）。Additive ロードでは
+        /// 保持します。単例はシーンをまたいで常駐するため、オフにすると前のシーンの粒子が新しいシーンに残ります。クリアは
+        /// sceneLoaded コールバック（新シーンの Awake/OnEnable の後、Start の前）で行われるため、新シーンの Awake/OnEnable で
+        /// 生成した粒子も消えます。Start で生成してください。
+        /// </summary>
+        public static bool ClearOnSceneLoad { get; set; } = true;
 
         /// <summary>全局求解参数（由 Liquid2DPhysicsConfig 配置）。 // Global solver params (configured by Liquid2DPhysicsConfig). // グローバル解法パラメータ。</summary>
         public static SolverParams Params = SolverParams.Default;
@@ -124,6 +140,19 @@ namespace Fs.Liquid2D
             _activeIndices = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
             CreateSolver();
             _nameTagToGroup[string.Empty] = 0;
+            _createdFrame = Time.frameCount;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        // 单例创建的帧。同一帧内的 sceneLoaded 说明单例是被这个场景的 Awake 创建的，不存在上一个场景的粒子，跳过清空。
+        // Frame the singleton was created. A sceneLoaded in that same frame means this scene's Awake created it, so there are
+        // no previous-scene particles to clear. // 単例の作成フレーム。同フレームの sceneLoaded は前シーンの粒子がないためスキップ。
+        private int _createdFrame;
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode loadMode)
+        {
+            if (loadMode == LoadSceneMode.Single && ClearOnSceneLoad && Time.frameCount != _createdFrame)
+                ClearAll();
         }
 
         // 上次创建求解器所依据的目标模式（用于运行时切换检测）。 // Desired mode the solver was last created for (runtime-switch detection). // ソルバー作成時の目標モード。
@@ -746,6 +775,7 @@ namespace Fs.Liquid2D
         private void OnDestroy()
         {
             if (_instance == this) _instance = null;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             _solver?.Dispose();
             _store?.Dispose();
             if (_activeIndices.IsCreated) _activeIndices.Dispose();
