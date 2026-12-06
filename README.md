@@ -471,7 +471,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 - `nameTag`：留空作用全部粒子，填写则只作用匹配的粒子组。
 
 > [!TIP]
-> 插件还提供了 `Liquid2DMouseInteractor`，它是力场的一个子类，可以用鼠标实时吸引 / 排斥流体，方便调试与互动。
+> 插件还提供了 `Liquid2DMouseInteractor`，它是力场的一个子类，可以用鼠标（左键吸、右键推）或触屏（单指吸、双指推，有触点时触屏优先）实时吸引 / 排斥流体，方便调试与互动。
 
 ## 💀 死亡区域与边界
 用 `Liquid 2D/Gameplay/Liquid 2D Dead Zone` 组件（`Liquid2DDeadZone`）在场景中划定一块区域来**回收粒子**，取代旧的 Unity 物理触发器方案，避免流出屏幕的粒子无限堆积。  

@@ -471,7 +471,7 @@ Main parameters:
 - `nameTag`: When empty it acts on all particles; when filled in it only acts on the matching particle group.
 
 > [!TIP]
-> The plugin also provides `Liquid2DMouseInteractor`, a subclass of the force field that can attract / repel fluid in real time with the mouse, convenient for debugging and interaction.
+> The plugin also provides `Liquid2DMouseInteractor`, a subclass of the force field that can attract / repel fluid in real time with the mouse (LMB pulls, RMB pushes) or touch (one finger pulls, two fingers push; touch wins while fingers are down), convenient for debugging and interaction.
 
 ## 💀 Dead Zones and Boundaries
 Use the `Liquid 2D/Gameplay/Liquid 2D Dead Zone` component (`Liquid2DDeadZone`) to mark out a region in the scene to **recycle particles**, replacing the old Unity physics trigger approach and preventing particles that flow off-screen from piling up indefinitely.  

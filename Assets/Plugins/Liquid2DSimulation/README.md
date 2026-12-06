@@ -101,7 +101,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **碰撞器**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` 为双面薄壁折线，适合复杂地形），以及桥接 Unity 已有形状的 `Edge` / `Custom` / `Mesh` 碰撞器。随物体移动、旋转、缩放。`nameTag` 留空作用于全部粒子，填写后只阻挡匹配的粒子组（全局最多 32 个不同标签）。
 - **交互模式 `Collider Mode`**：`Push`（默认）把流体推出体外，不可穿透；`Submerge` 让流体穿过并覆盖碰撞器，运动时排开流体、产生水花，同时保留双向耦合，适合漂浮 / 沉入的杂物。专属参数：`Submerge Coupling`（建议 0.15~0.4）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（取 0.35~0.45 可忽略空中零散水滴）。
 - **两路耦合**：在带 `Rigidbody2D` 的物体上挂碰撞器和 `Liquid2DRigidbodyBridge`，流体就会推动刚体。冲走：`dragCoefficient`、`applyTorque`、`maxSpeedChange`；浮力：`useBuoyancy`、`bodyVolume`（0 = 自动计算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体密度（质量 / 体积）与流体材质的 `Density` 对比决定浮沉。
-- **力场** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引，< 0 排斥）、`swirlStrength` 旋流、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` 可用鼠标吸引 / 排斥流体，便于调试。
+- **力场** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引，< 0 排斥）、`swirlStrength` 旋流、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` 可用鼠标（左键吸、右键推）或触屏（单指吸、双指推，有触点时触屏优先）吸引 / 排斥流体，便于调试。
 - **死亡区域** `Liquid2DDeadZone`：回收进入区域的粒子；`boundsMode = true` 时回收离开区域的粒子，可作活动边界。`Liquid2DBounds` 可把流体限制在封闭范围内。
 
 ### 粒子生成器（Liquid2DSpawner）
@@ -205,7 +205,7 @@ A descriptor defines one type of particle:
 - **Colliders** (`Liquid 2D/Colliders/...`): `Box`, `Circle`, `Capsule`, `Polygon` (`closed = false` is a double-sided thin polyline, good for complex terrain), plus `Edge` / `Custom` / `Mesh` colliders that bridge existing Unity shapes. They follow the object's movement, rotation and scale. An empty `nameTag` affects all particles; a set tag blocks only the matching groups (up to 32 distinct tags globally).
 - **`Collider Mode`**: `Push` (default) pushes fluid out, no penetration; `Submerge` lets fluid pass through and cover the collider, displacing fluid and splashing when it moves while keeping two-way coupling — good for floating or sinking debris. Its settings: `Submerge Coupling` (0.15–0.4 recommended), `Submerge Splash Strength` / `Threshold` / `Range`, `Submerge Fluid Density Threshold` (0.35–0.45 ignores stray airborne droplets).
 - **Two-way coupling**: put a collider and `Liquid2DRigidbodyBridge` on an object with a `Rigidbody2D` and the fluid pushes it. Wash-away: `dragCoefficient`, `applyTorque`, `maxSpeedChange`; buoyancy: `useBuoyancy`, `bodyVolume` (0 = auto), `fullSubmersionContacts`, `submergedLinearDrag` / `submergedAngularDrag`. The body's density (mass / volume) versus the fluid material's `Density` decides whether it floats.
-- **Force field** `Liquid2DRadialForceField`: `radius`, `strength` (> 0 attracts, < 0 repels), `swirlStrength`, `velocityDamping`, `gravityAttenuation`, `falloff` / `forceMode`, `nameTag`. `Liquid2DMouseInteractor` attracts / repels fluid with the mouse, handy for debugging.
+- **Force field** `Liquid2DRadialForceField`: `radius`, `strength` (> 0 attracts, < 0 repels), `swirlStrength`, `velocityDamping`, `gravityAttenuation`, `falloff` / `forceMode`, `nameTag`. `Liquid2DMouseInteractor` attracts / repels fluid with the mouse (LMB pulls, RMB pushes) or touch (one finger pulls, two fingers push; touch wins while fingers are down), handy for debugging.
 - **Dead zone** `Liquid2DDeadZone`: recycles particles that enter it; with `boundsMode = true` it recycles particles that leave it, acting as a play-area boundary. `Liquid2DBounds` keeps the fluid inside a closed area.
 
 ### Spawner (Liquid2DSpawner)
@@ -309,7 +309,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **コライダー**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` は両面の薄いポリライン。複雑な地形向け）に加え、Unity の既存形状を橋渡しする `Edge` / `Custom` / `Mesh` コライダー。オブジェクトの移動・回転・スケールに追従します。`nameTag` が空なら全パーティクルに作用し、設定すると一致するグループだけをブロックします（全体で最大 32 種類のタグ）。
 - **`Collider Mode`**：`Push`（既定）は流体を外へ押し出し貫通させません。`Submerge` は流体が通り抜けてコライダーを覆い、動くと流体を押しのけて水しぶきを上げつつ双方向カップリングを保ちます。浮いたり沈んだりする物体向け。専用設定：`Submerge Coupling`（0.15〜0.4 推奨）、`Submerge Splash Strength` / `Threshold` / `Range`、`Submerge Fluid Density Threshold`（0.35〜0.45 で空中の孤立した水滴を無視）。
 - **双方向カップリング**：`Rigidbody2D` を持つオブジェクトにコライダーと `Liquid2DRigidbodyBridge` を付けると、流体が剛体を押します。押し流し：`dragCoefficient`、`applyTorque`、`maxSpeedChange`。浮力：`useBuoyancy`、`bodyVolume`（0 = 自動計算）、`fullSubmersionContacts`、`submergedLinearDrag` / `submergedAngularDrag`。物体の密度（質量 / 体積）と流体マテリアルの `Density` の比較で浮き沈みが決まります。
-- **フォースフィールド** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引、< 0 反発）、`swirlStrength` 渦、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` はマウスで流体を吸引 / 反発でき、デバッグに便利です。
+- **フォースフィールド** `Liquid2DRadialForceField`：`radius`、`strength`（> 0 吸引、< 0 反発）、`swirlStrength` 渦、`velocityDamping`、`gravityAttenuation`、`falloff` / `forceMode`、`nameTag`。`Liquid2DMouseInteractor` はマウス（左ボタンで吸引、右ボタンで反発）またはタッチ（1 本指で吸引、2 本指で反発。指が触れている間はタッチ優先）で流体を吸引 / 反発でき、デバッグに便利です。
 - **デッドゾーン** `Liquid2DDeadZone`：領域に入ったパーティクルを回収します。`boundsMode = true` では領域から出たパーティクルを回収し、活動範囲の境界として使えます。`Liquid2DBounds` は流体を閉じた範囲内に閉じ込めます。
 
 ### スポナー（Liquid2DSpawner）

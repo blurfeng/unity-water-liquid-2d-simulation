@@ -12,21 +12,23 @@ using UnityEngine.InputSystem;
 namespace Fs.Liquid2D
 {
     /// <summary>
-    /// 鼠标流体交互器：作为 <see cref="Liquid2DForceFieldSource"/> 的使用范例 / 正式玩法的输入驱动。每帧判断鼠标按键，
-    /// 按住左键时把范围内粒子吸向鼠标、按住右键时推开。鼠标位置经相机
-    /// 转为世界坐标作为力场中心；未按下任何键时本帧不施力（被注册表跳过）。
+    /// 鼠标 / 触屏流体交互器：作为 <see cref="Liquid2DForceFieldSource"/> 的使用范例 / 正式玩法的输入驱动。每帧读取输入，
+    /// 按住左键或单指触摸时把范围内粒子吸向指针、按住右键或双指触摸时推开；有触点时触屏优先于鼠标，位置取第一根手指。
+    /// 指针位置经相机转为世界坐标作为力场中心；没有输入时本帧不施力（被注册表跳过）。
     /// 同时兼容 Unity 新版 InputSystem（<c>ENABLE_INPUT_SYSTEM</c>）与旧版 Input Manager
     /// （<c>ENABLE_LEGACY_INPUT_MANAGER</c>），在 "Both" 模式下优先使用新版。
     /// <br/>
-    /// Mouse fluid interactor: a usage example of <see cref="Liquid2DForceFieldSource"/> / input driver for real gameplay.
-    /// Each frame it reads mouse buttons — hold LMB to pull particles toward the cursor, hold RMB to push them away.
-    /// The cursor is converted to world space via the camera as the field center; when no button is held it applies
-    /// no force this frame (skipped by the registry).
+    /// Mouse / touch fluid interactor: a usage example of <see cref="Liquid2DForceFieldSource"/> / input driver for real gameplay.
+    /// Each frame it reads input — hold LMB or touch with one finger to pull particles toward the pointer, hold RMB or
+    /// touch with two fingers to push them away; touch takes priority over the mouse while fingers are down, positioned
+    /// at the first finger. The pointer is converted to world space via the camera as the field center; with no input
+    /// it applies no force this frame (skipped by the registry).
     /// Compatible with both the new InputSystem (<c>ENABLE_INPUT_SYSTEM</c>) and the legacy Input Manager
     /// (<c>ENABLE_LEGACY_INPUT_MANAGER</c>); when running in "Both" mode the new InputSystem takes priority.
     /// <br/>
-    /// マウス流体インタラクター：<see cref="Liquid2DForceFieldSource"/> の使用例 / 本番ゲームプレイの入力ドライバー。
-    /// 左ボタンで粒子をカーソルへ引き寄せ、右ボタンで押し出します。
+    /// マウス / タッチ流体インタラクター：<see cref="Liquid2DForceFieldSource"/> の使用例 / 本番ゲームプレイの入力ドライバー。
+    /// 左ボタンまたは 1 本指タッチで粒子をポインターへ引き寄せ、右ボタンまたは 2 本指タッチで押し出します。
+    /// 指が触れている間はマウスよりタッチが優先され、位置は最初の指になります。
     /// 新しい InputSystem（<c>ENABLE_INPUT_SYSTEM</c>）と旧来の Input Manager（<c>ENABLE_LEGACY_INPUT_MANAGER</c>）
     /// の両方に対応しており、"Both" モードでは新しい InputSystem が優先されます。
     /// </summary>
@@ -41,67 +43,76 @@ namespace Fs.Liquid2D
         private Camera interactionCamera;
 
         [SerializeField, LocalizationTooltip(
-             "是否启用左键吸引（把粒子吸向鼠标）。",
-             "Whether to enable left-button attraction (pull particles toward the cursor).",
-             "左ボタンの引き寄せ（粒子をカーソルへ）を有効にするかどうか。")]
+             "是否启用吸引（左键或单指触摸，把粒子吸向指针）。",
+             "Whether to enable attraction (left button or one-finger touch pulls particles toward the pointer).",
+             "引き寄せ（左ボタンまたは 1 本指タッチで粒子をポインターへ）を有効にするかどうか。")]
         private bool enablePull = true;
 
         [SerializeField, LocalizationTooltip(
-             "是否启用右键排斥（把粒子从鼠标推开）。",
-             "Whether to enable right-button repulsion (push particles away from the cursor).",
-             "右ボタンの押し出し（粒子をカーソルから）を有効にするかどうか。")]
+             "是否启用排斥（右键或双指触摸，把粒子从指针推开）。",
+             "Whether to enable repulsion (right button or two-finger touch pushes particles away from the pointer).",
+             "押し出し（右ボタンまたは 2 本指タッチで粒子をポインターから）を有効にするかどうか。")]
         private bool enablePush = true;
 
         // ── 输入读取辅助方法 ────────────────────────────────────────────────
         // Input helper methods / 入力ヘルパーメソッド
 
         /// <summary>
-        /// 读取左键（吸引）是否按下。
-        /// Returns true when the primary (left) mouse button is held.
-        /// 主ボタン（左）が押されているかを返します。
+        /// 读取本帧的吸引 / 排斥输入与屏幕坐标。触屏优先：有手指按着时，单指=吸、双指及以上=推，位置取第一根手指；
+        /// 没有触点时读鼠标（左键吸、右键推）。
+        /// <br/>
+        /// Reads this frame's pull / push input and screen position. Touch takes priority: while fingers are down,
+        /// one finger pulls and two or more push, positioned at the first finger; with no touches the mouse is read
+        /// (LMB pulls, RMB pushes).
+        /// <br/>
+        /// 今フレームの引き寄せ / 押し出し入力とスクリーン座標を読み取ります。タッチ優先：指が触れている間は
+        /// 1 本指で引き寄せ、2 本指以上で押し出し、位置は最初の指。タッチがなければマウス（左で引き寄せ、右で押し出し）。
         /// </summary>
-        private bool IsPullPressed()
+        private static void ReadInput(out bool pull, out bool push, out Vector2 screenPos)
         {
+            pull = false;
+            push = false;
+            screenPos = Vector2.zero;
 #if ENABLE_INPUT_SYSTEM
-            return Mouse.current != null && Mouse.current.leftButton.isPressed;
-#elif ENABLE_LEGACY_INPUT_MANAGER
-            return Input.GetMouseButton(0);
-#else
-            return false;
-#endif
-        }
+            var touchscreen = Touchscreen.current;
+            if (touchscreen != null)
+            {
+                int fingers = 0;
+                var touches = touchscreen.touches;
+                for (int i = 0; i < touches.Count; i++)
+                {
+                    if (!touches[i].press.isPressed) continue;
+                    if (fingers++ == 0) screenPos = touches[i].position.ReadValue();
+                }
+                if (fingers > 0)
+                {
+                    pull = fingers == 1;
+                    push = fingers >= 2;
+                    return;
+                }
+            }
 
-        /// <summary>
-        /// 读取右键（排斥）是否按下。
-        /// Returns true when the secondary (right) mouse button is held.
-        /// 副ボタン（右）が押されているかを返します。
-        /// </summary>
-        private bool IsPushPressed()
-        {
-#if ENABLE_INPUT_SYSTEM
-            return Mouse.current != null && Mouse.current.rightButton.isPressed;
+            var mouse = Mouse.current;
+            if (mouse == null) return;
+            pull = mouse.leftButton.isPressed;
+            push = mouse.rightButton.isPressed;
+            screenPos = mouse.position.ReadValue();
 #elif ENABLE_LEGACY_INPUT_MANAGER
-            return Input.GetMouseButton(1);
-#else
-            return false;
-#endif
-        }
+            // 旧版输入默认 simulateMouseWithTouches，触屏时鼠标左键也会被模拟按下，所以必须先看触点。
+            // Legacy input simulates the mouse from touches by default, so touches must be checked first.
+            // 旧入力は既定でタッチからマウスを模擬するため、先にタッチを確認する必要があります。
+            int fingers = Input.touchCount;
+            if (fingers > 0)
+            {
+                pull = fingers == 1;
+                push = fingers >= 2;
+                screenPos = Input.GetTouch(0).position;
+                return;
+            }
 
-        /// <summary>
-        /// 读取当前鼠标屏幕坐标。
-        /// Returns the current mouse position in screen space.
-        /// 現在のマウス位置をスクリーン座標で返します。
-        /// </summary>
-        private Vector2 GetMouseScreenPosition()
-        {
-#if ENABLE_INPUT_SYSTEM
-            return Mouse.current != null
-                ? Mouse.current.position.ReadValue()
-                : Vector2.zero;
-#elif ENABLE_LEGACY_INPUT_MANAGER
-            return Input.mousePosition;
-#else
-            return Vector2.zero;
+            pull = Input.GetMouseButton(0);
+            push = Input.GetMouseButton(1);
+            screenPos = Input.mousePosition;
 #endif
         }
 
@@ -136,8 +147,9 @@ namespace Fs.Liquid2D
             _gizmosActive = false; // 默认本帧无 Gizmos / reset each frame / 毎フレームリセット
 #endif
 
-            bool pull = enablePull && IsPullPressed();
-            bool push = enablePush && IsPushPressed();
+            ReadInput(out bool pull, out bool push, out Vector2 screenPos);
+            pull &= enablePull;
+            push &= enablePush;
             if (!pull && !push) return false;
 
             var cam = interactionCamera ? interactionCamera : Camera.main;
@@ -146,7 +158,6 @@ namespace Fs.Liquid2D
             // 将屏幕坐标转换为世界坐标（z 轴使用相机近截面距离）。
             // Convert screen position to world space (z uses the camera near clip distance).
             // スクリーン座標をワールド座標に変換します（z はカメラのニアクリップ面）。
-            Vector2 screenPos = GetMouseScreenPosition();
             Vector3 screenPoint = new Vector3(screenPos.x, screenPos.y, cam.nearClipPlane);
             Vector3 world = cam.ScreenToWorldPoint(screenPoint);
 
@@ -159,9 +170,9 @@ namespace Fs.Liquid2D
             _gizmosWorldPos = new Vector3(world.x, world.y, 0f);
 #endif
 
-            // 左键吸引取正强度，右键排斥取负强度（与 Strength 的符号约定一致）。
-            // LMB attracts with positive strength, RMB repels with negative strength (matching the Strength sign convention).
-            // 左ボタンは正の強度で引力、右ボタンは負の強度で斥力。
+            // 吸引取正强度，排斥取负强度（与 Strength 的符号约定一致）。
+            // Pull uses positive strength, push uses negative strength (matching the Strength sign convention).
+            // 引き寄せは正の強度、押し出しは負の強度。
             float s = Mathf.Abs(Strength) * (push ? -1f : 1f);
 
             data = new Liquid2DForceFieldData
