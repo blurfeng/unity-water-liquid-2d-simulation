@@ -7,6 +7,7 @@
 ### Fixed
 - Particles that ended up exactly on top of each other (typically pressed into the inner corner where two box colliders meet) all got the same fixed pressure direction, so the stack never separated and could shoot off upwards at the speed limit once it slipped past an obstacle. Coincident particles now get a per-pair direction that is opposite for the two particles, so they separate (CPU and GPU solvers).
 - The GPU solver's compute shader no longer logs a `pow(f, e) will not work for negative f` warning (foam persistence curve) when it is imported; behavior is unchanged.
+- CPU mode: a Gradient descriptor with a non-constant Gradient Opacity curve (e.g. the water in the WaterAndMagma sample) rendered almost fully transparent when another `Liquid2DFeature` drew after it. Every Feature switched the opacity-field keyword directly on the descriptor's material, which is usually the shared `Liquid2DParticle` material, and the draws only read it when the frame executed, so the last Feature's setting applied to all of them. The keyword is now recorded into the command buffer, so each Feature's draws use its own setting. GPU mode was not affected.
 ### Changed
 - Documentation: new trilingual Pro guide (`README_Pro.md` / `README_Pro_EN.md` / `README_Pro_JA.md` in the repository root) covering the Liquid Preset Library, the Debugger window and the Pro showcase scene; the Free and Pro sections of the READMEs link to it instead of marking the Pro tools as in development.
 ### Removed
