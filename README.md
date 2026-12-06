@@ -529,6 +529,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 ### 粒子数量与关键调参
 - **`MaxParticlesPerTag`（每 nameTag 存活上限）**：GPU 模式下粒子数量几乎没有上限（仅受显存约束）；只有在目标机型上测试时感到性能不足，才需要考虑通过此参数限制存活数量（0 表示不限制）。超出上限时自动回收该组下最旧的粒子。建议配合 [死亡区域](#-死亡区域与边界) 回收逃逸粒子来保持场景干净。
 - **`ClearOnSceneLoad`（切场景清空粒子，默认开启）**：模拟单例跨场景常驻，以 Single 模式加载场景时会自动清空上一个场景的粒子；Additive 加载不清空。需要把粒子带进下一个场景时关掉它（也可在代码里设 `Liquid2DSimulation.ClearOnSceneLoad`）。清空发生在新场景对象的 `Awake` / `OnEnable` 之后、`Start` 之前，所以在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
+- **`MaxStepsPerFrame`（每帧最多求解步数，默认 3）**：帧率太低时 Unity 会在一帧里补跑多个 `FixedUpdate`，求解一旦慢于固定步长就会越补越卡。超出上限的物理步不求解，过载时流体变成慢动作而不是卡死；跳过的步里粒子不动，也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。设为 0 不限（也可在代码里设 `Liquid2DSimulation.MaxStepsPerFrame`）。
 - **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。
 - **`MaxSpeed`（最大速度）**：限制粒子速度上限，防止压力爆炸导致速度失控（0 = 不限制，建议为喷射力的 3–5 倍）。
 - **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。

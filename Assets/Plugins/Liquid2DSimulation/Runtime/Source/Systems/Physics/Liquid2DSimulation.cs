@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -55,6 +57,22 @@ namespace Fs.Liquid2D
         /// 生成した粒子も消えます。Start で生成してください。
         /// </summary>
         public static bool ClearOnSceneLoad { get; set; } = true;
+
+        /// <summary>
+        /// 每个渲染帧最多求解几个物理步（&lt;=0 不限，默认 3）。帧率太低时 Unity 会在一帧里补跑多个 FixedUpdate，求解耗时超过
+        /// 固定步长后会越补越卡（帧率断崖式下跌）；超出上限的物理步直接跳过，流体在过载时变成慢动作而不是卡死。
+        /// 跳过的步里粒子不动、也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。
+        /// Max physics steps solved per rendered frame (&lt;=0 = unlimited, default 3). At low frame rates Unity runs several
+        /// FixedUpdates per frame to catch up, and once a solve exceeds the fixed timestep this snowballs (the frame rate
+        /// collapses). Steps beyond the cap are skipped, so an overloaded fluid slows down instead of freezing. Particles don't
+        /// move and apply no fluid forces to rigidbodies in a skipped step. With a 0.02 fixed timestep it never kicks in above ~17 fps.
+        /// 1 描画フレームあたりに解く物理ステップの上限（&lt;=0 は無制限、既定 3）。超過分はスキップし、過負荷時は止まらずスローモーションに
+        /// なります。スキップしたステップでは粒子は動かず、剛体に流体力も与えません。固定ステップ 0.02 なら約 17 fps 以上では発動しません。
+        /// </summary>
+        public static int MaxStepsPerFrame { get; set; } = 3;
+
+        // 本渲染帧已求解的物理步数（按 Time.frameCount 归零）。 // Steps solved in the current rendered frame (reset per Time.frameCount). // 当フレームの解算ステップ数。
+        private int _stepFrame = -1, _stepsThisFrame;
 
         /// <summary>全局求解参数（由 Liquid2DPhysicsConfig 配置）。 // Global solver params (configured by Liquid2DPhysicsConfig). // グローバル解法パラメータ。</summary>
         public static SolverParams Params = SolverParams.Default;
@@ -121,6 +139,11 @@ namespace Fs.Liquid2D
         private readonly Dictionary<int, GroupSlots> _groupSlots = new Dictionary<int, GroupSlots>();
 
         private NativeArray<int> _activeIndices;
+        // 本步到期的 slot（CollectActiveJob 写，主线程随后逐个 FreeSlot）与 Job 输出的两个计数（[0]=活动数，[1]=到期数）。
+        // Slots expired this step (written by CollectActiveJob, freed one by one on the main thread) and the job's two output counts ([0]=active, [1]=expired).
+        // 本ステップで期限切れの slot と Job 出力の計数（[0]=活動数、[1]=期限切れ数）。
+        private NativeArray<int> _expiredSlots;
+        private NativeArray<int> _collectCounts;
         private int _activeCount;
         private bool _activeDirty;
 
@@ -138,6 +161,8 @@ namespace Fs.Liquid2D
             
             _store = new Liquid2DParticleStore(2048);
             _activeIndices = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
+            _expiredSlots = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
+            _collectCounts = new NativeArray<int>(2, Allocator.Persistent);
             CreateSolver();
             _nameTagToGroup[string.Empty] = 0;
             _createdFrame = Time.frameCount;
@@ -484,16 +509,22 @@ namespace Fs.Liquid2D
         {
             if (_store == null) return;
 
+            // 补帧上限：同一渲染帧里超出 MaxStepsPerFrame 的物理步不求解。 // Catch-up cap: skip steps beyond MaxStepsPerFrame in one rendered frame. // 追い付き上限。
+            if (MaxStepsPerFrame > 0)
+            {
+                if (Time.frameCount != _stepFrame) { _stepFrame = Time.frameCount; _stepsThisFrame = 0; }
+                if (++_stepsThisFrame > MaxStepsPerFrame) return;
+            }
+
             // 运行时切换 CPU/GPU 模式：目标模式变化时重建求解器。 // Runtime CPU/GPU switch: recreate solver when the desired mode changes. // 実行時の CPU/GPU 切替。
             if (_createdMode != Mode || _solver == null) CreateSolver();
 
             float now = Time.time;
 
-            ExpireLifetimes(now);
-
             EnsureMaterials();
             EnsureActiveCapacity();
-            int count = RebuildActiveIndices();
+            // 重建活动下标表并回收寿命到期的粒子（同一遍扫描）。 // Rebuild the active list and recycle expired particles (one pass). // 活動索引の再構築と期限切れ回収（一回の走査）。
+            int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
             if (count == 0) { _gpuPendingSpawns.Clear(); _solver?.ResetRenderCount(); return; }
@@ -588,36 +619,62 @@ namespace Fs.Liquid2D
             }
         }
 
-        private void ExpireLifetimes(float now)
-        {
-            int hw = _store.HighWater;
-            var alive = _store.alive;
-            var lifeEnd = _store.lifetimeEnd;
-            for (int i = 0; i < hw; i++)
-            {
-                if (alive[i] == 0) continue;
-                float end = lifeEnd[i];
-                if (end > 0f && now >= end) FreeSlot(i);
-            }
-        }
-
         private void EnsureActiveCapacity()
         {
             if (_activeIndices.IsCreated && _activeIndices.Length >= _store.Capacity) return;
             if (_activeIndices.IsCreated) _activeIndices.Dispose();
+            if (_expiredSlots.IsCreated) _expiredSlots.Dispose();
             _activeIndices = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
+            _expiredSlots = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
         }
 
-        private int RebuildActiveIndices()
+        /// <summary>
+        /// 重建紧凑活动下标表。now ≥ 0 时同时回收寿命到期的粒子（它们不进活动表）；渲染期按需重建时传 -1，不做回收。
+        /// 扫描 [0, HighWater) 在 Burst Job 里完成，到期粒子（通常很少）随后在主线程逐个 FreeSlot（要维护分组簿记）。
+        /// Rebuilds the compact active-index list. With now ≥ 0 it also recycles lifetime-expired particles (kept out of the
+        /// list); the render-time rebuild passes -1 and recycles nothing. The [0, HighWater) scan runs in a Burst job; the
+        /// (usually few) expired particles are then freed one by one on the main thread (group bookkeeping is managed).
+        /// 活動索引表を再構築。now ≥ 0 なら寿命切れ粒子も回収。走査は Burst Job、期限切れの解放はメインスレッド。
+        /// </summary>
+        private int RebuildActiveIndices(float now = -1f)
         {
-            int hw = _store.HighWater;
-            var alive = _store.alive;
-            int c = 0;
-            for (int i = 0; i < hw; i++)
-                if (alive[i] == 1) _activeIndices[c++] = i;
-            _activeCount = c;
-            _activeDirty = false;
-            return c;
+            new CollectActiveJob
+            {
+                Alive = _store.alive, LifetimeEnd = _store.lifetimeEnd, HighWater = _store.HighWater, Now = now,
+                ActiveIndices = _activeIndices, ExpiredSlots = _expiredSlots, Counts = _collectCounts,
+            }.Run();
+            int expired = _collectCounts[1];
+            // 按 slot 升序回收，与旧的逐个扫描回收顺序一致（空闲 slot 的复用顺序不变）。 // Free in ascending slot order, same as the old scan (free-slot reuse order unchanged). // slot 昇順で解放。
+            for (int e = 0; e < expired; e++) FreeSlot(_expiredSlots[e]);
+            _activeCount = _collectCounts[0];
+            _activeDirty = false; // FreeSlot 会置脏，但被回收的粒子本来就不在表里。 // FreeSlot dirties, but the freed ones were never added. // 解放分は表に無い。
+            return _activeCount;
+        }
+
+        [BurstCompile]
+        internal struct CollectActiveJob : IJob
+        {
+            [ReadOnly] public NativeArray<byte> Alive;
+            [ReadOnly] public NativeArray<float> LifetimeEnd;
+            public int HighWater;
+            public float Now; // <0：不回收。 // <0: no expiry. // <0：回収なし。
+            [WriteOnly] public NativeArray<int> ActiveIndices;
+            [WriteOnly] public NativeArray<int> ExpiredSlots;
+            [WriteOnly] public NativeArray<int> Counts;
+
+            public void Execute()
+            {
+                int c = 0, e = 0;
+                for (int i = 0; i < HighWater; i++)
+                {
+                    if (Alive[i] == 0) continue;
+                    float end = LifetimeEnd[i];
+                    if (Now >= 0f && end > 0f && Now >= end) ExpiredSlots[e++] = i;
+                    else ActiveIndices[c++] = i;
+                }
+                Counts[0] = c;
+                Counts[1] = e;
+            }
         }
 
         // 把本帧累积的接触采样（流体速度之和 + 接触位置/数/密度 + 浮力专用下方接触）打包成 Liquid2DBodyForce 派发给各动态体的力接收者（双向耦合）。
@@ -779,6 +836,8 @@ namespace Fs.Liquid2D
             _solver?.Dispose();
             _store?.Dispose();
             if (_activeIndices.IsCreated) _activeIndices.Dispose();
+            if (_expiredSlots.IsCreated) _expiredSlots.Dispose();
+            if (_collectCounts.IsCreated) _collectCounts.Dispose();
             if (_materials.IsCreated) _materials.Dispose();
             if (_mixData.IsCreated) _mixData.Dispose();
             if (_renderGradientK.IsCreated) _renderGradientK.Dispose();

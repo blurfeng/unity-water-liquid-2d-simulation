@@ -205,6 +205,17 @@ namespace Fs.Liquid2D
              "物理の固定タイムステップ（秒）。エンジン既定は 0.02（50Hz）。")]
         private float fixedTimestep = 0.02f;
 
+        [SerializeField, Min(0), LocalizationTooltip(
+             "每个渲染帧最多求解几个物理步（0 表示不限）。帧率太低时 Unity 会在一帧里补跑多个 FixedUpdate，求解耗时一旦超过固定步长就会越补越卡；" +
+             "超出上限的物理步不求解，流体在过载时变成慢动作而不是卡死。默认 3：固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。",
+             "Max physics steps solved per rendered frame (0 = unlimited). At low frame rates Unity runs several FixedUpdates in one frame to catch up; " +
+             "once a solve takes longer than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down " +
+             "instead of freezing. Default 3: with a 0.02 fixed timestep it never kicks in above roughly 17 fps.",
+             "1 描画フレームあたりに解く物理ステップの上限（0 は無制限）。フレームレートが低いと Unity は 1 フレームで複数の FixedUpdate を追いかけ実行し、" +
+             "解算時間が固定ステップを超えると雪だるま式に重くなります。上限を超えたステップは解かず、過負荷時の流体は止まらずスローモーションになります。" +
+             "既定 3：固定ステップ 0.02 なら約 17 fps 以上では発動しません。")]
+        private int _maxStepsPerFrame = 3;
+
         [Header("Editor")]
         // 只在 #if UNITY_EDITOR 代码里读取：Player 编译时屏蔽 CS0414（字段不能包进 #if，否则序列化布局不一致）。
 #pragma warning disable 0414
@@ -238,6 +249,7 @@ namespace Fs.Liquid2D
             Liquid2DSimulation.GpuReadbackToStore = gpuReadbackToStore;
             Liquid2DSimulation.MaxParticlesPerTag = maxParticlesPerTag;
             Liquid2DSimulation.ClearOnSceneLoad = _clearOnSceneLoad;
+            Liquid2DSimulation.MaxStepsPerFrame = _maxStepsPerFrame;
             Liquid2DSimulation.Params = new SolverParams
             {
                 Gravity = new float2(gravity.x, gravity.y),

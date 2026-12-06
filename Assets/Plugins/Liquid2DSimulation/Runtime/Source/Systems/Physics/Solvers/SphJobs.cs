@@ -163,19 +163,21 @@ namespace Fs.Liquid2D
     [BurstCompile]
     public struct DensityJob : IJobParallelFor
     {
-        [ReadOnly] public NativeArray<int> ActiveIndices;
-        [ReadOnly] public NativeArray<float2> Predicted;
         [ReadOnly] public NativeArray<int> CellStart;
         [ReadOnly] public NativeArray<int> SortedSlots;
+        [ReadOnly] public NativeArray<float2> SortedPositions;
         public int TableSize;
         public float InvCellSize;
         public float H;
         [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<float2> Densities;
 
+        // 外层按 SortedSlots 顺序遍历（相邻工作项在同一格子、邻居数据留在缓存里），每个粒子只写自己的 slot，结果与遍历顺序无关。
+        // The outer loop walks SortedSlots order (neighbouring work items share a cell, so neighbour data stays in cache); each
+        // particle writes only its own slot, so the result does not depend on the order. // SortedSlots 順に走査（キャッシュ効率）。
         public void Execute(int k)
         {
-            int i = ActiveIndices[k];
-            float2 pi = Predicted[i];
+            int i = SortedSlots[k];
+            float2 pi = SortedPositions[k];
             float h2 = H * H;
             float c2 = KernelMath.SpikyPow2Coef(H);
             float c3 = KernelMath.SpikyPow3Coef(H);
@@ -193,9 +195,9 @@ namespace Fs.Liquid2D
                 int end = CellStart[b + 1];
                 for (int s = start; s < end; s++)
                 {
-                    int j = SortedSlots[s];
-                    if (!Liquid2DHashGrid.CellCoord(Predicted[j], InvCellSize).Equals(qc)) continue;
-                    float r2 = lengthsq(pi - Predicted[j]);
+                    float2 pj = SortedPositions[s];
+                    if (!Liquid2DHashGrid.CellCoord(pj, InvCellSize).Equals(qc)) continue;
+                    float r2 = lengthsq(pi - pj);
                     if (r2 >= h2) continue;
                     float r = sqrt(r2);
                     density += KernelMath.SpikyPow2(r, H, c2);
@@ -308,13 +310,12 @@ namespace Fs.Liquid2D
     [BurstCompile]
     public struct PressureForceJob : IJobParallelFor
     {
-        [ReadOnly] public NativeArray<int> ActiveIndices;
-        [ReadOnly] public NativeArray<float2> Predicted;
         [ReadOnly] public NativeArray<float2> Densities;
         [ReadOnly] public NativeArray<int> TypeId;
         [ReadOnly] public NativeArray<Liquid2DMaterialData> Materials;
         [ReadOnly] public NativeArray<int> CellStart;
         [ReadOnly] public NativeArray<int> SortedSlots;
+        [ReadOnly] public NativeArray<float2> SortedPositions;
         public int TableSize;
         public float InvCellSize;
         public float H;
@@ -337,10 +338,13 @@ namespace Fs.Liquid2D
             return nearDensity * NearPressureMultiplier * mat.NearPressureMultiplierScale * (0.5f + mat.Cohesion);
         }
 
+        // 外层按 SortedSlots 顺序遍历（相邻工作项在同一格子、邻居数据留在缓存里），每个粒子只写自己的 slot，结果与遍历顺序无关。
+        // The outer loop walks SortedSlots order (neighbouring work items share a cell, so neighbour data stays in cache); each
+        // particle writes only its own slot, so the result does not depend on the order. // SortedSlots 順に走査（キャッシュ効率）。
         public void Execute(int k)
         {
-            int i = ActiveIndices[k];
-            float2 pi = Predicted[i];
+            int i = SortedSlots[k];
+            float2 pi = SortedPositions[k];
             float densityI = Densities[i].x;
             float nearI = Densities[i].y;
             if (densityI <= 1e-8f) return;
@@ -366,8 +370,9 @@ namespace Fs.Liquid2D
                 {
                     int j = SortedSlots[s];
                     if (j == i) continue;
-                    if (!Liquid2DHashGrid.CellCoord(Predicted[j], InvCellSize).Equals(qc)) continue;
-                    float2 offset = Predicted[j] - pi;
+                    float2 pj = SortedPositions[s];
+                    if (!Liquid2DHashGrid.CellCoord(pj, InvCellSize).Equals(qc)) continue;
+                    float2 offset = pj - pi;
                     float r2 = lengthsq(offset);
                     if (r2 >= h2) continue;
                     float r = sqrt(r2);
@@ -401,13 +406,12 @@ namespace Fs.Liquid2D
     [BurstCompile]
     public struct SphViscosityJob : IJobParallelFor
     {
-        [ReadOnly] public NativeArray<int> ActiveIndices;
-        [ReadOnly] public NativeArray<float2> Predicted;
         [ReadOnly] public NativeArray<float2> Velocities;
         [ReadOnly] public NativeArray<int> TypeId;
         [ReadOnly] public NativeArray<Liquid2DMaterialData> Materials;
         [ReadOnly] public NativeArray<int> CellStart;
         [ReadOnly] public NativeArray<int> SortedSlots;
+        [ReadOnly] public NativeArray<float2> SortedPositions;
         public int TableSize;
         public float InvCellSize;
         public float H;
@@ -415,10 +419,13 @@ namespace Fs.Liquid2D
         public float DT;
         [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<float2> VelNext;
 
+        // 外层按 SortedSlots 顺序遍历（相邻工作项在同一格子、邻居数据留在缓存里），每个粒子只写自己的 slot，结果与遍历顺序无关。
+        // The outer loop walks SortedSlots order (neighbouring work items share a cell, so neighbour data stays in cache); each
+        // particle writes only its own slot, so the result does not depend on the order. // SortedSlots 順に走査（キャッシュ効率）。
         public void Execute(int k)
         {
-            int i = ActiveIndices[k];
-            float2 pi = Predicted[i];
+            int i = SortedSlots[k];
+            float2 pi = SortedPositions[k];
             float2 vi = Velocities[i];
             float h2 = H * H;
             float c6 = KernelMath.Poly6Coef(H);
@@ -437,8 +444,9 @@ namespace Fs.Liquid2D
                 {
                     int j = SortedSlots[s];
                     if (j == i) continue;
-                    if (!Liquid2DHashGrid.CellCoord(Predicted[j], InvCellSize).Equals(qc)) continue;
-                    float r2 = lengthsq(pi - Predicted[j]);
+                    float2 pj = SortedPositions[s];
+                    if (!Liquid2DHashGrid.CellCoord(pj, InvCellSize).Equals(qc)) continue;
+                    float r2 = lengthsq(pi - pj);
                     if (r2 >= h2) continue;
                     float r = sqrt(r2);
                     force += (Velocities[j] - vi) * KernelMath.Poly6(r, H, c6);
