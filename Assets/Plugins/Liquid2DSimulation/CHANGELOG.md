@@ -4,6 +4,8 @@
 ### Added
 - `Liquid2DSpawner.LiquidParticles` exposes the spawner's particle config list for editing in place, and `Liquid2DEditorUtility.L` (picks Chinese / English / Japanese text by system language) is now public, so editor tools such as the Pro preset library can use them.
 - Runtime statistics on `Liquid2DSimulation`, for debugging tools such as the Pro debugger window: `ActiveMode` (the solver actually in use, `Cpu` after a GPU fallback), `LastStepMilliseconds` / `SolvedStepCount` / `SolveMillisecondsTotal` (main-thread time per physics step; under GPU mode this excludes GPU execution), `SkippedStepCount` (steps skipped by `MaxStepsPerFrame`), `DynamicBodyCount`, `GetAliveCountsByTag` (alive particles per nameTag) and `GetAliveCountsByDescriptor` (alive particles per descriptor; scans every slot, meant for low-frequency calls), the last two filling a caller-supplied list.
+### Removed
+- `AutoRotator` (a generic constant-speed rotation script) is removed from the runtime assembly; nothing in the package used it. If your project used it, replace it with your own one-line script calling `transform.Rotate(0f, 0f, speed * Time.deltaTime)` in `Update`.
 
 ## [1.4.0] - 2026-12-06
 ### Added
