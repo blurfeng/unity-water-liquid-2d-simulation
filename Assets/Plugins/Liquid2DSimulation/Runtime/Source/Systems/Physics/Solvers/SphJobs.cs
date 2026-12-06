@@ -43,6 +43,22 @@ namespace Fs.Liquid2D
         public static float DerivSpikyPow2Coef(float h) => 12f / (PI * pow(h, 4f));
         public static float DerivSpikyPow3Coef(float h) => 30f / (PI * pow(h, 5f));
 
+        /// <summary>
+        /// 两个粒子完全重合时的压力方向（从 i 指向 j）：按粒子对取一个伪随机方向，i、j 两边互为反向，重合的粒子因此会分开。
+        /// 固定方向会让重合的一团粒子朝同一方向加速、永远分不开（例如被压在容器内角的粒子以速度上限飞走）。
+        /// Pressure direction (from i towards j) when two particles coincide: a pseudo-random direction per pair, opposite for
+        /// i and j, so coincident particles separate. A fixed direction pushed a stacked cluster all the same way, so it never
+        /// split (e.g. particles pressed into a container's inner corner flew off at the speed limit).
+        /// 2 粒子が完全に重なった場合の圧力方向（i から j へ）：ペアごとの擬似乱数方向で、i と j で逆向きになるため重なった粒子は離れます。
+        /// 固定方向だと重なった粒子の塊が同じ向きに加速し続けて離れません（容器の内角に押し込まれた粒子が速度上限で飛び去るなど）。
+        /// </summary>
+        public static float2 CoincidentDir(int i, int j)
+        {
+            float angle = hash(new int2(min(i, j), max(i, j))) * (2f * PI / 4294967296f);
+            float2 d = new float2(cos(angle), sin(angle));
+            return i < j ? d : -d;
+        }
+
         /// <summary>Poly6 核值（粘性）。 // Poly6 value (viscosity). // Poly6 値（粘性）。</summary>
         public static float Poly6(float dst, float h, float coef)
         {
@@ -376,7 +392,7 @@ namespace Fs.Liquid2D
                     float r2 = lengthsq(offset);
                     if (r2 >= h2) continue;
                     float r = sqrt(r2);
-                    float2 dir = r > 1e-6f ? offset / r : new float2(0f, 1f);
+                    float2 dir = r > 1e-6f ? offset / r : KernelMath.CoincidentDir(i, j);
 
                     float densityJ = Densities[j].x;
                     float nearJ = Densities[j].y;

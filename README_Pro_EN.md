@@ -1,0 +1,175 @@
+<p align="center">
+  🌍
+  <a href="./README_Pro.md">中文</a> |
+  <a href="./README_Pro_EN.md">English</a> |
+  <a href="./README_Pro_JA.md">日本語</a>
+</p>
+
+# Liquid 2D Simulation Pro Guide
+
+Pro is the paid editor-tools and workflow layer of [Liquid 2D Simulation](./README_EN.md), and it **includes the full Free edition**. Every runtime feature lives in Free, so Free alone gives you the complete liquid effect in your game. Pro makes authoring faster and supports the project. For the Free / Pro comparison, see [Free and Pro](./README_EN.md#-free-and-pro) in the main docs.
+
+This guide covers the Pro tools only. For the plugin itself (Renderer Feature, particle descriptors, colliders, spawners, …) see the [main docs](./README_EN.md).
+
+## 📜 Contents
+
+- [📦 Installation](#-installation)
+- [🎬 Showcase scene](#-showcase-scene)
+- [🧪 Liquid Preset Library](#-liquid-preset-library)
+  - [Generate assets and apply to the scene](#generate-assets-and-apply-to-the-scene)
+  - [Bundled presets](#bundled-presets)
+  - [Thumbnails](#thumbnails)
+  - [Making your own presets](#making-your-own-presets)
+- [🩺 Debugger window](#-debugger-window)
+  - [Stats tab](#stats-tab)
+  - [Tuning tab](#tuning-tab)
+  - [Write-Back tab: keep what you changed in Play mode](#write-back-tab-keep-what-you-changed-in-play-mode)
+- [❓ FAQ](#-faq)
+- [📄 Support and license](#-support-and-license)
+
+## 📦 Installation
+
+- Import the Pro package from the Asset Store; there is no need to install Free separately. Free lives in `Assets/Plugins/Liquid2DSimulation/`, Pro in `Assets/Plugins/Liquid2DSimulationPro/`.
+- Supports Unity 6 (URP 17) and Unity 2022.3 (URP 14); the render pipeline requirement is the same as Free (URP 2D Renderer).
+- On first use, run the **Setup Wizard** from Free's welcome window to set up the Renderer Feature and rendering layers.
+
+> [!IMPORTANT]
+> **If the project already has Free installed via Git URL (UPM)**, **untick** the `Plugins/Liquid2DSimulation` folder in the import window and import only Pro's own folder. Otherwise the project ends up with two assemblies named `Liquid2DSimulation` and will not compile.
+>
+> Pro relies on Free's public API. If the Free version in the project is older than Pro requires, an error in the Console tells you so; re-import the Free bundled with Pro, or update Free.
+
+All Pro tools are under the `Tools/Liquid 2D Simulation/` menu:
+
+| Menu | Purpose |
+| --- | --- |
+| `Preset Library` | Liquid Preset Library: generate the descriptors and Feature a liquid needs in one click, or apply it straight to the open scene |
+| `Debugger` | Debug window: live stats and live tuning in Play mode, and writing Play-mode changes back to the scene and assets |
+
+## 🎬 Showcase scene
+
+<!-- Screenshot: Documents/pro_showcase_1.gif (showcase: every preset flowing at once, tuning in the Debugger) -->
+
+Pro ships no ready-made scene file; instead the Preset Library builds a showcase scene in one click. Open `Tools/Liquid 2D Simulation/Preset Library` and click **Generate Showcase** near the bottom of the window. After you confirm, it:
+
+- Copies every preset's descriptors into "output folder/Showcase/<preset name>/" (`Assets/Liquid2D Presets/Showcase/` by default), reusing copies that already exist.
+- Adds a Liquid2DFeature to the 2D Renderer used for liquids for each NameTag that has none yet (creating missing rendering layers too).
+- Creates and opens the scene `Liquid2D Preset Showcase.unity`: one container per liquid (each spawns at most 700 particles), a floating box in the water, a last cell holding `PresetSpawner` with an empty particle list, plus a `Liquid2DPhysicsConfig`, mouse interaction and a dead zone. Clicking again overwrites this scene.
+
+The scene is built in code inside your project, so every liquid shows as soon as you enter Play mode, and the result is the same on Unity 6 and 2022.3. Try the Pro workflow in this order:
+
+1. Enter Play mode. Each liquid fills its own container, and the box floats on the water.
+2. Open `Tools/Liquid 2D Simulation/Debugger` and check the per-nameTag particle counts, solve time and diagnostics on the **Stats** tab.
+3. Switch to the **Tuning** tab and drag sliders such as viscosity or cohesion; every liquid changes immediately. The Feature section tunes each liquid's look on its own.
+4. Switch to the **Write-Back** tab, tick the changes to keep, then exit Play mode: ticked changes are written into the scene's `Liquid2DPhysicsConfig` and the matching Features, the rest go back to their Play-start values. A single Ctrl+Z undoes it all.
+5. After exiting Play mode, select `PresetSpawner`, pick a preset in the Preset Library, click **Apply to Scene**, and enter Play mode again.
+
+**Deleting the showcase**: click **Delete Showcase** to delete the Showcase folder (the scene and descriptor copies), and the output folder too if that leaves it empty. If generating it added Liquid2DFeatures, you choose between **Delete and Remove Features** and **Delete Scene and Assets Only**; pick the latter if other scenes use liquids with those NameTags. Deleting cannot be undone.
+
+> [!NOTE]
+> Every preset runs at once, with one Feature render pass per liquid, so it may be slow on low-end hardware. The showcase is for trying and comparing looks, not a performance benchmark.
+
+## 🧪 Liquid Preset Library
+
+<!-- Screenshot: Documents/pro_preset_library.png (Preset Library window: thumbnail grid + details) -->
+
+Menu `Tools/Liquid 2D Simulation/Preset Library`. From top to bottom, the window shows the output folder, a thumbnail grid of presets (a strip in the descriptor colors when there is no thumbnail), the selected preset's details and actions, and a Setup Wizard button. Click a preset to see its details; double-click to ping it in the Project window. Names and descriptions follow the system language (Chinese, English or Japanese).
+
+### Generate assets and apply to the scene
+
+Both actions first show a dialog listing every change they will make, and run only after you confirm. They are unavailable in Play mode.
+
+- **Generate Assets**: copies the preset's descriptors into "output folder/preset name" (a number is appended if that folder exists) and sets the copies' NameTag to the preset's. If the current URP asset has no Liquid2DFeature with that NameTag, a new one is added to the 2D Renderer used for liquids, with the look taken from the preset, the obstructor / occluder layers set to `LiquidObstructor` / `LiquidOccluder` (created if missing), and named `Liquid2DFeature <NameTag>`. An existing Feature is reused as-is.
+- **Apply to Scene**: does the same, then puts the particle list into the scene. If a `Liquid2DSpawner` in the scene is selected, its particle list is replaced (Ctrl+Z works); otherwise a new Spawner is created at the centre of the Scene view. Copies already in "output folder/preset name" are reused, not copied again.
+- **Output Folder**: `Assets/Liquid2D Presets/` by default; change it in the window (only folders under Assets are accepted). Remembered per project on this machine.
+
+The generated descriptors and Features reference only Free's assets, never Pro's folder, so they ship with your project and can be edited like any other descriptor. Problems such as the camera not using the liquid's Renderer are checked by the window's Setup Wizard button.
+
+### Bundled presets
+
+| Preset | NameTag | Description |
+| --- | --- | --- |
+| Water | `Water` | Clear blue water. Fast-moving spots foam white, and crests are semi-transparent. |
+| Seawater | `Seawater` | Deep teal seawater. Impacts whip up white foam near the surface, which fades once it settles. |
+| Magma | `Magma` | A mix of three HDR red-orange particles. Thick and heavy, it creeps along slowly. |
+| Milk | `Milk` | Opaque milky white liquid with a slightly brighter surface. |
+| Oil | `Oil` | Semi-transparent golden oil, a little thicker than water. Fluid density 0.9 (used for rigidbody buoyancy). |
+| Slime | `Slime` | Gooey fluorescent green liquid with strong cohesion that clumps together. |
+| Honey | `Honey` | Amber honey. Very thick and slow, with a lighter sheen on the surface. |
+| Blood | `Blood` | Opaque dark red liquid, slightly thicker than water. |
+| Pixel Water | `PixelWater` | Pixelated blue water with a lighter surface band, for pixel-art games. |
+| Foam | `Foam` | Light white foam with very low gravity. It drifts down slowly and clumps together, and floats to the top when mixed into a liquid. |
+| Beer | `Beer` | Amber beer with creamy foam (spawned 3:1). The foam floats up and forms a head on top. |
+
+The presets are tuned for the default solver parameters. The solver parameters on `Liquid2DPhysicsConfig` are global and affect every liquid in the scene; different liquids in one scene get their feel from their descriptors' physics materials.
+
+### Thumbnails
+
+In Play mode, frame the shot in the Game view, select the preset and click **Capture Thumbnail**. The centre square of the Game view is scaled to 256×256, saved next to the preset as `<preset name>_Thumbnail.png` and assigned to the preset.
+
+### Making your own presets
+
+1. Get a liquid looking right in a scene: its descriptors (material, colors, color mixing) and its Feature look (blur, edge, pixelation, …).
+2. Create a preset asset with `Create → Liquid2D → Liquid Preset (Pro)`. Fill in the name and description in three languages and the NameTag (empty = asset name), and put the descriptor templates, weights and lifetimes into the particle list.
+3. In the preset's Inspector, click **Read Look from Feature** to store the look of the Feature with the same NameTag in the current URP asset (undoable). The NameTag and the two rendering-layer masks are decided at generation time and are not stored in the preset.
+4. Capture a thumbnail. The Preset Library lists preset assets from anywhere under Assets.
+
+Note: descriptor templates should reference only Free's assets (textures, materials) so that the generated results do not depend on Pro's folder; template file names within one preset must be unique.
+
+## 🩺 Debugger window
+
+Menu `Tools/Liquid 2D Simulation/Debugger`. The window has three tabs, **Stats / Tuning / Write-Back**; the status bar at the top and the diagnostics bar at the bottom stay put across tabs. The window only works in Play mode, and opening it never creates the simulation early.
+
+### Stats tab
+
+<!-- Screenshot: Documents/pro_debugger_stats.png (Stats tab: status bar, graphs, nameTag table, diagnostics) -->
+
+- **Status bar**: solver mode, total particles, solve time (average over the last 0.5 s), physics steps per second. The color bar on the left grades each value green / yellow / red.
+- **Solver**: the mode actually in use (falls back to CPU when GPU is unavailable), whether GPU readback is on, last / average / 10-second peak solve time, physics steps and skipped steps per second, plus bar charts of solve time (the red line is the fixed timestep) and particle count over the last 10 seconds.
+- **Particles**: alive / allocated, the cap per nameTag, and the nameTag table: a bar for how close each tag is to its cap and whether a matching Feature exists. Expand a tag to see the particle count and share of each descriptor; click a name to ping it in the Project window.
+- **Scene Objects**: counts of colliders, dynamic bodies, force fields and dead zones.
+- **Diagnostics bar**: pinned to the bottom of the window with three rows (solver mode, performance, Feature) that read a green "OK" when all is well. GPU fallback, overloaded step skipping, or a nameTag with no Feature show as a warning on the same row (full text in the tooltip); a missing Feature lets you open the Setup Wizard directly.
+- **Toolbar**: Pause (freezes the numbers, the game keeps running), Copy Stats (plain English text to paste into a bug report), and a button that selects the scene's `Liquid2DPhysicsConfig`.
+
+Grading: solve time turns yellow at half the fixed timestep and red at the full timestep; a nameTag turns yellow at 80 % of its cap and red at 98 % (at the cap the oldest particles are recycled); any skipped step is red.
+
+### Tuning tab
+
+<!-- Screenshot: Documents/pro_debugger_tuning.png (Tuning tab: solver sliders, Feature and Volume status) -->
+
+In Play mode, sliders take effect immediately:
+
+- **Solver**: the solver parameters, max steps per frame and fixed timestep of the scene's `Liquid2DPhysicsConfig`, plus the runtime switches (CPU / GPU mode, GPU readback, …). A value beyond a slider's range widens the slider instead of being clamped. With several Physics Configs in the scene you can pick which one to tune (at runtime the one whose Awake runs last wins); with none, you can still tune, and one is created on exit if needed (see the Write-Back tab).
+- **Feature**: the look settings of every Liquid2DFeature in the current URP asset, each marked In use, overridden by a Volume, or Disabled.
+- **Volume**: the Liquid2D entries used by Volumes in the scene, each marked In use, Not in use, or Entry off. The status is worked out the same way as at render time, from the Volume stack of the camera that rendered last.
+- **Descriptors**: the Inspectors of the particle descriptors in use; viscosity, colors and so on take effect immediately. Descriptors are assets, so their changes are kept anyway and are not on the write-back list.
+
+Sections and entries with changes get a blue bar on their left edge.
+
+### Write-Back tab: keep what you changed in Play mode
+
+<!-- Screenshot: Documents/pro_debugger_writeback.png (Write-Back tab: change list, ticks and Restore) -->
+
+Unity throws away changes to scene objects when you exit Play mode. The Debugger lets you keep them selectively:
+
+- The Write-Back tab lists every change made in this Play session (Play start → now), with the count on the tab. All are ticked by default; each has its own **Restore**, and there are **Keep All**, **Keep None** and **Restore All** buttons.
+- Recording starts the first time the Tuning or Write-Back tab is opened during Play; after that, changes made in the Inspector to the Physics Config, Features and Volumes are recorded too. With only the Stats tab open nothing is recorded, and Unity's default behavior applies.
+- **On exiting Play mode**: ticked items are written into the scene's `Liquid2DPhysicsConfig` (the scene is marked dirty, remember to save). If the scene had none, a "Liquid2D Physics Config" is created in the current scene with only the ticked items; nothing is created when nothing is ticked. Features and Volumes are assets: ticked changes stay, the rest go back to their Play-start values.
+- The whole write-back is a single undo step: one Ctrl+Z returns the Physics Config, Features and Volumes to their Play-start state. The result is shown on the Write-Back tab and summarized in one Console line.
+
+Notes:
+
+- Tuning any solver parameter makes `Liquid2DPhysicsConfig` push all of its settings to the simulation, so a mode or GPU-readback setting changed by a script at runtime is set back to the component's value (editing the component in the Inspector does the same).
+- If Volume entries are added or removed during Play, the list matches them by their original order and may get out of step.
+- Recompiling scripts during Play discards the current recording.
+
+## ❓ FAQ
+
+- **The liquid does not show after applying a preset**: run the Setup Wizard to check that the camera uses a Renderer with a Liquid2DFeature and that the obstructor / occluder rendering layers exist.
+- **Using a preset on an existing Spawner**: select that `Liquid2DSpawner` in the scene before clicking **Apply to Scene**. `Liquid2DRegionSpawner` is not replaced; a new Spawner is created instead.
+- **The Debugger reports a missing Feature**: particles with that nameTag have no matching enabled Liquid2DFeature. Open the Setup Wizard from the diagnostics bar, or click **Generate Assets** for that preset.
+- **Solve time looks very low in GPU mode**: solve time measures the main thread only and does not include GPU execution time.
+
+## 📄 Support and license
+
+- Questions and suggestions: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues). For Debugger-related reports, include the output of **Copy Stats**.
+- Pro's own folder (`Assets/Plugins/Liquid2DSimulationPro/`) is covered by the Asset Store EULA; the Free edition bundled in the Pro package (`Assets/Plugins/Liquid2DSimulation/`) remains under the MIT license.

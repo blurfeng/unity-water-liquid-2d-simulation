@@ -4,6 +4,11 @@
 ### Added
 - `Liquid2DSpawner.LiquidParticles` exposes the spawner's particle config list for editing in place, and `Liquid2DEditorUtility.L` (picks Chinese / English / Japanese text by system language) is now public, so editor tools such as the Pro preset library can use them.
 - Runtime statistics on `Liquid2DSimulation`, for debugging tools such as the Pro debugger window: `ActiveMode` (the solver actually in use, `Cpu` after a GPU fallback), `LastStepMilliseconds` / `SolvedStepCount` / `SolveMillisecondsTotal` (main-thread time per physics step; under GPU mode this excludes GPU execution), `SkippedStepCount` (steps skipped by `MaxStepsPerFrame`), `DynamicBodyCount`, `GetAliveCountsByTag` (alive particles per nameTag) and `GetAliveCountsByDescriptor` (alive particles per descriptor; scans every slot, meant for low-frequency calls), the last two filling a caller-supplied list.
+### Fixed
+- Particles that ended up exactly on top of each other (typically pressed into the inner corner where two box colliders meet) all got the same fixed pressure direction, so the stack never separated and could shoot off upwards at the speed limit once it slipped past an obstacle. Coincident particles now get a per-pair direction that is opposite for the two particles, so they separate (CPU and GPU solvers).
+- The GPU solver's compute shader no longer logs a `pow(f, e) will not work for negative f` warning (foam persistence curve) when it is imported; behavior is unchanged.
+### Changed
+- Documentation: new trilingual Pro guide (`README_Pro.md` / `README_Pro_EN.md` / `README_Pro_JA.md` in the repository root) covering the Liquid Preset Library, the Debugger window and the Pro showcase scene; the Free and Pro sections of the READMEs link to it instead of marking the Pro tools as in development.
 ### Removed
 - `AutoRotator` (a generic constant-speed rotation script) is removed from the runtime assembly; nothing in the package used it. If your project used it, replace it with your own one-line script calling `transform.Rotate(0f, 0f, speed * Time.deltaTime)` in `Update`.
 

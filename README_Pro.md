@@ -1,0 +1,175 @@
+<p align="center">
+  🌍
+  <a href="./README_Pro.md">中文</a> |
+  <a href="./README_Pro_EN.md">English</a> |
+  <a href="./README_Pro_JA.md">日本語</a>
+</p>
+
+# Liquid 2D Simulation Pro 使用指南
+
+Pro 是 [Liquid 2D Simulation](./README.md) 的付费编辑器工具与工作流层，**内含完整的 Free**。全部运行时功能都在 Free 里，只用 Free 就能在游戏里完整使用流体效果；Pro 用来提高制作效率，也是对本项目的支持。Free 与 Pro 的对比见主文档的 [Free 与 Pro](./README.md#-free-与-pro)。
+
+本文只讲 Pro 的工具。插件本身的用法（Renderer Feature、粒子描述符、碰撞器、生成器等）以 [主文档](./README.md) 为准。
+
+## 📜 目录
+
+- [📦 安装](#-安装)
+- [🎬 展示场景](#-展示场景)
+- [🧪 液体预设库](#-液体预设库)
+  - [生成资产与应用到场景](#生成资产与应用到场景)
+  - [首发预设](#首发预设)
+  - [缩略图](#缩略图)
+  - [制作自己的预设](#制作自己的预设)
+- [🩺 Debugger 窗口](#-debugger-窗口)
+  - [统计页](#统计页)
+  - [调参页](#调参页)
+  - [回写页：把 Play 中的修改留下来](#回写页把-play-中的修改留下来)
+- [❓ 常见问题](#-常见问题)
+- [📄 支持与许可](#-支持与许可)
+
+## 📦 安装
+
+- 从 Asset Store 导入 Pro 包即可，不需要另装 Free。Free 在 `Assets/Plugins/Liquid2DSimulation/`，Pro 在 `Assets/Plugins/Liquid2DSimulationPro/`。
+- 支持 Unity 6（URP 17）与 Unity 2022.3（URP 14）；渲染管线要求与 Free 相同（URP 2D Renderer）。
+- 首次使用先按 Free 的欢迎窗口运行**配置向导**，把 Renderer Feature 与渲染层配好。
+
+> [!IMPORTANT]
+> **已用 Git URL（UPM）安装了 Free 的项目再导入 Pro 时**，请在导入窗口中**取消勾选** `Plugins/Liquid2DSimulation` 目录，只导入 Pro 自己的目录；否则项目里会出现两个同名程序集 `Liquid2DSimulation`，无法编译。
+>
+> Pro 依赖 Free 的公开接口。如果项目里的 Free 版本低于 Pro 的要求，Console 会报错提示，重新导入 Pro 包里附带的 Free 或更新 Free 即可。
+
+Pro 的工具都在菜单 `Tools/Liquid 2D Simulation/` 下：
+
+| 菜单 | 用途 |
+| --- | --- |
+| `Preset Library` | 液体预设库：一键生成一种液体需要的描述符与 Feature，或直接应用到当前场景 |
+| `Debugger` | 调试窗口：Play 中的实时统计、实时调参，以及把 Play 中的修改写回场景和资产 |
+
+## 🎬 展示场景
+
+<!-- 截图：Documents/pro_showcase_1.gif（展示场景：全部预设同时流动、Debugger 调参） -->
+
+Pro 不附带现成的场景文件，而是在预设库里一键生成展示场景：打开 `Tools/Liquid 2D Simulation/Preset Library`，点窗口下方的「生成展示场景」。确认后它会：
+
+- 把全部预设的描述符复制到「生成目录/Showcase/<预设名>/」（默认 `Assets/Liquid2D Presets/Showcase/`），已有的副本直接沿用。
+- 为还没有对应 Feature 的 NameTag，在流体用的 2D Renderer 上新建 Liquid2DFeature（缺渲染层时一并创建）。
+- 新建并打开场景 `Liquid2D Preset Showcase.unity`：每种液体一个容器（每个最多喷 700 个粒子），水里放一个漂浮物，最后一格是粒子列表为空的 `PresetSpawner`，另有 `Liquid2DPhysicsConfig`、鼠标交互和销毁区域。再点一次会覆盖这个场景。
+
+场景是在你的工程里用代码搭的，生成后直接进 Play 就能看到全部液体，Unity 6 与 2022.3 的结果相同。按下面的顺序体验 Pro 的工作流：
+
+1. 进入 Play，各种液体落进各自的容器，漂浮物浮在水面上。
+2. 打开 `Tools/Liquid 2D Simulation/Debugger`，在**统计**页看各 nameTag 的粒子数、求解耗时和诊断。
+3. 切到**调参**页，拖动粘度、内聚力等滑条，所有液体实时变化；Feature 分区里可以单独调每种液体的外观。
+4. 切到**回写**页，勾选要保留的修改，然后退出 Play：勾选的修改写进场景里的 `Liquid2DPhysicsConfig` 和对应的 Feature，没勾的回到 Play 前。按一次 Ctrl+Z 就能整体撤销。
+5. 退出 Play 后选中 `PresetSpawner`，在预设库里挑一个预设点「应用到当前场景」，再进 Play。
+
+**删除展示场景**：点「删除展示场景」，删除 Showcase 目录（场景与描述符副本），生成目录因此空了的话也一并删除。如果生成时新建过 Liquid2DFeature，会让你选「删除并移除 Feature」或「只删除场景与资产」；别的场景里也用了这些 NameTag 的液体时，选后者。删除不可撤销。
+
+> [!NOTE]
+> 全部预设同时运行，每种液体一个 Feature 的渲染 Pass，低端设备上可能较卡。展示场景用来体验和对比效果，不作为性能基准。
+
+## 🧪 液体预设库
+
+<!-- 截图：Documents/pro_preset_library.png（预设库窗口：缩略图网格 + 详情） -->
+
+菜单 `Tools/Liquid 2D Simulation/Preset Library`。窗口从上到下是生成目录、预设的缩略图网格（没有缩略图时显示描述符颜色的色带）、选中预设的详情与操作按钮，最下面是配置向导入口。单击预设查看详情，双击在 Project 窗口定位。名称与简介按系统语言显示中文、英文或日文。
+
+### 生成资产与应用到场景
+
+两个操作都会先弹框列出将要做的全部修改，确认后才执行；Play 模式中不可用。
+
+- **生成资产**：把预设的描述符复制到「生成目录/预设名」下（目录已存在时加序号），副本的 NameTag 设为预设的 NameTag。当前 URP 资产里没有同 NameTag 的 Liquid2DFeature 时，在流体用的 2D Renderer 上新建一个，外观取自预设，阻挡 / 遮挡层指向 `LiquidObstructor` / `LiquidOccluder`（缺层时一并创建），名为 `Liquid2DFeature <NameTag>`；已有就沿用，不改它的设置。
+- **应用到当前场景**：在「生成资产」的基础上，把粒子列表放进场景。选中了场景里的 `Liquid2DSpawner` 就替换它的粒子列表（可 Ctrl+Z 撤销），否则在 Scene 视图中心新建一个 Spawner。「生成目录/预设名」下已有副本时直接复用，不重复复制。
+- **生成目录**：默认 `Assets/Liquid2D Presets/`，可以在窗口里改（只接受 Assets 下的文件夹），按工程记在本机。
+
+生成出来的描述符与 Feature 只引用 Free 的资源，不依赖 Pro 的目录，可以随项目发布，也可以像普通描述符一样继续修改。相机没用流体所在的 Renderer 这类问题，交给窗口里的「配置向导」按钮检查。
+
+### 首发预设
+
+| 预设 | NameTag | 说明 |
+| --- | --- | --- |
+| 水 | `Water` | 清澈的蓝色水体，快速流动处泛起白色水花，浪尖半透明。 |
+| 海水 | `Seawater` | 深蓝绿色的海水，受到冲击时在表面卷起白色泡沫，静止后慢慢消退。 |
+| 岩浆 | `Magma` | 三种亮度的 HDR 红橙色粒子混合，粘稠、沉重，缓慢流淌。 |
+| 牛奶 | `Milk` | 不透明的乳白色液体，表面略亮。 |
+| 油 | `Oil` | 半透明的金黄色油，比水稍稠，流体密度 0.9（刚体浮力按此计算）。 |
+| 史莱姆 | `Slime` | 黏糊糊的荧光绿液体，内聚力强，容易抱成团。 |
+| 蜂蜜 | `Honey` | 琥珀色的蜂蜜，非常粘稠，流动缓慢，在表面留下浅色高光。 |
+| 血液 | `Blood` | 不透明的暗红色液体，比水略稠。 |
+| 像素风水 | `PixelWater` | 像素化的蓝色水，表面一圈浅色，适合像素风游戏。 |
+| 泡沫 | `Foam` | 轻盈的白色泡沫，重力很小，缓慢飘落、容易抱团；混进液体时会浮到液面上。 |
+| 啤酒 | `Beer` | 琥珀色的啤酒加奶白色泡沫（按 3:1 喷射），泡沫会浮到液面上形成一层。 |
+
+预设按默认求解参数调校。`Liquid2DPhysicsConfig` 的求解参数是全局的，会影响场景里所有液体；同一场景里的不同液体靠各自描述符的物理材质区分手感。
+
+### 缩略图
+
+Play 模式中，在 Game 视图里摆好要拍的画面，选中预设点「截取缩略图」：截取 Game 视图中心的正方形，缩成 256×256，存为预设旁的 `<预设名>_Thumbnail.png` 并指定给预设。
+
+### 制作自己的预设
+
+1. 在场景里把一种液体调到满意：描述符（材质、颜色、混色）和 Feature 外观（模糊、边缘、像素化等）。
+2. `Create → Liquid2D → Liquid Preset (Pro)` 新建预设资产，填写三语名称与简介、NameTag（留空则用资产名），在粒子列表里放描述符模板、权重和寿命。
+3. 在预设的 Inspector 里点「从 Feature 读取外观」，把当前 URP 资产里同 NameTag 的 Feature 外观存进预设（可撤销）。NameTag 和两个渲染层掩码在生成时决定，预设里不保存。
+4. 截一张缩略图。预设资产放在 Assets 下任意位置，预设库都会列出来。
+
+注意：描述符模板只引用 Free 的资源（贴图、材质），生成结果才不会依赖 Pro 的目录；同一预设里的模板文件名不要重复。
+
+## 🩺 Debugger 窗口
+
+菜单 `Tools/Liquid 2D Simulation/Debugger`。窗口有「统计 / 调参 / 回写」三个页签，顶部状态栏和底部诊断栏在三个页签间保持不变。窗口只在 Play 模式中工作，打开它不会提前创建仿真。
+
+### 统计页
+
+<!-- 截图：Documents/pro_debugger_stats.png（统计页：状态栏、曲线、nameTag 表、诊断栏） -->
+
+- **状态栏**：求解模式、粒子总数、求解耗时（近 0.5 秒平均）、物理步 / 秒。左侧色条按绿 / 黄 / 红分级。
+- **求解器**：实际在用的模式（GPU 不可用时回退 CPU）、GPU 回读是否开启、上一步 / 平均 / 10 秒最高耗时、物理步与每秒跳步，近 10 秒的耗时柱状图（红线是固定步长）和粒子数柱状图。
+- **粒子**：存活 / 已分配、每个 nameTag 的上限，以及 nameTag 表：占上限的比例条、是否有匹配的 Feature；展开可以看各描述符的粒子数与占比，点名字在 Project 窗口定位。
+- **场景对象**：碰撞体、动态刚体、力场、销毁区域的数量。
+- **诊断栏**：钉在窗口底部，分求解模式、性能、Feature 三行，没问题显示绿色「正常」；有 GPU 回退、跳步过载、缺 Feature 的 nameTag 时在同一行警告（完整说明见 tooltip），缺 Feature 时可以直接打开配置向导。
+- **工具栏**：暂停刷新（冻结数字，不影响游戏）、复制统计（英文纯文本，报问题时贴上）、选中场景里的 `Liquid2DPhysicsConfig`。
+
+分级规则：耗时达到固定步长一半变黄、达到固定步长变红；nameTag 占上限 80% 变黄、98% 变红（到上限会回收最旧的粒子）；出现跳步即红。
+
+### 调参页
+
+<!-- 截图：Documents/pro_debugger_tuning.png（调参页：求解参数滑条、Feature 与 Volume 生效状态） -->
+
+Play 中用滑条实时调节，改动立即生效：
+
+- **求解器**：场景里 `Liquid2DPhysicsConfig` 的求解参数、每帧最多步数、固定步长，以及运行开关（CPU / GPU 模式、GPU 回读等）。超出滑条范围的值会撑大滑条，不会被截断。场景里有多个 Physics Config 时可以选调哪一个（运行时以最后执行 Awake 的为准）；场景里没有时照样能调，退出 Play 时按需新建一个（见回写页）。
+- **Feature**：当前 URP 资产里所有 Liquid2DFeature 的外观设置，并标出生效状态：生效中、被某个 Volume 覆盖、已停用。
+- **Volume**：场景里 Volume 用到的 Liquid2D 条目，标出生效中、未生效、条目未启用。生效判断与渲染时一致，以最近渲染的相机的 Volume 栈为准。
+- **描述符**：正在用的粒子描述符的 Inspector，改粘度、颜色等实时生效。描述符是资产，改动本来就会保留，不进回写清单。
+
+有改动的分区和条目，左侧会画一条蓝色竖条。
+
+### 回写页：把 Play 中的修改留下来
+
+<!-- 截图：Documents/pro_debugger_writeback.png（回写页：改动清单、勾选与还原） -->
+
+Unity 默认在退出 Play 时丢掉场景物体上的修改，Debugger 可以有选择地留下来：
+
+- 回写页逐项列出本次 Play 的改动（Play 前 → 现在），页签上显示件数。默认全部勾选，每项可以单独「还原」，另有「全部保留」「全部不保留」「全部还原」。
+- 从 Play 中第一次打开调参页或回写页开始记录；之后在 Inspector 里对 Physics Config、Feature、Volume 的修改也会记进来。只开统计页时不记录，行为与 Unity 默认相同。
+- **退出 Play 时**：勾选的项写进场景里的 `Liquid2DPhysicsConfig`（场景标为已修改，记得保存）；场景里原本没有时，在当前场景新建一个「Liquid2D Physics Config」，只写入勾选的项，一项都不勾时不新建。Feature 与 Volume 是资产，勾选的保留，没勾的回到 Play 前。
+- 全部写回合成一步撤销：按一次 Ctrl+Z，Physics Config、Feature、Volume 全部回到 Play 前。结果显示在回写页，Console 也会打一行总结。
+
+注意事项：
+
+- 调任何一项求解参数时，`Liquid2DPhysicsConfig` 会把它的全部设置一起推给仿真；脚本在运行时改过的模式、GPU 回读等会被改回组件里的值（在 Inspector 里改组件也是如此）。
+- Play 中增删 Volume 条目后，清单按原来的顺序对应，可能对不上。
+- Play 中重新编译脚本会丢掉本次的记录。
+
+## ❓ 常见问题
+
+- **预设应用后流体不显示**：运行配置向导，检查相机是否用了带 Liquid2DFeature 的 Renderer，以及阻挡 / 遮挡渲染层是否存在。
+- **想把预设用在已有的 Spawner 上**：先在场景里选中那个 `Liquid2DSpawner` 再点「应用到当前场景」。`Liquid2DRegionSpawner` 不支持替换，会新建一个 Spawner。
+- **Debugger 显示缺 Feature**：对应 nameTag 的粒子没有匹配的启用中的 Liquid2DFeature，用诊断栏的按钮打开配置向导，或对该预设点一次「生成资产」。
+- **GPU 模式下耗时看起来很低**：求解耗时只统计主线程，GPU 模式不含 GPU 执行时间。
+
+## 📄 支持与许可
+
+- 问题与建议：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。报告 Debugger 相关的问题时，附上「复制统计」的内容。
+- Pro 自己的目录（`Assets/Plugins/Liquid2DSimulationPro/`）适用 Asset Store EULA；Pro 包内含的 Free（`Assets/Plugins/Liquid2DSimulation/`）仍为 MIT 许可。

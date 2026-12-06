@@ -123,11 +123,11 @@ The plugin comes in two editions, Free and Pro:
 | Price & license                              | Free, MIT open source                         | Paid (low price, partly a way to support the project) |
 | All runtime features (physics, rendering, interaction, spawners) | ✓                         | ✓ (includes the full Free)       |
 | Setup Wizard, Welcome window                 | ✓                                             | ✓                                |
-| Pro editor tools (liquid preset library, debug / tuning windows, **in development**) | — | ✓                          |
+| Pro editor tools (liquid preset library, debug / tuning windows; see the [Pro Guide](./README_Pro_EN.md)) | — | ✓                          |
 | Where to get it                              | GitHub (UPM / Releases), Asset Store (coming soon) | Asset Store (coming soon)   |
 | Supported Unity versions                     | Unity 6, Unity 2022.3                         | Unity 6, Unity 2022.3            |
 
-- **Free contains every runtime feature**: your game can use the full fluid effect with Free alone. Pro is a paid layer of editor tools and workflow that speeds up production and supports the project. The store page will have the final Pro feature list once it is live.
+- **Free contains every runtime feature**: your game can use the full fluid effect with Free alone. Pro is a paid layer of editor tools and workflow that speeds up production and supports the project. See the [Pro Guide](./README_Pro_EN.md) for how to use Pro.
 - **Store links**: both editions are coming soon to the Asset Store; the links will be added here once they are live.
 - The Pro package **includes the full Free**, so just import it; you don't need to install Free separately.
 
