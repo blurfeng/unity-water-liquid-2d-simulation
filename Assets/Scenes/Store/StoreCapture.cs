@@ -11,10 +11,13 @@ namespace Fs.Liquid2D.Dev
     /// <summary>
     /// 商店素材出图（开发工程专用，不随包发布）。Play 模式下按 F9 把每个条目用指定相机按精确尺寸渲染成 PNG，
     /// 存到 Pro 的 Documents~/Store/Raw/；按 P 冻结／恢复画面（timeScale），方便挑时机。不受 Game 视图尺寸影响。
+    /// 示例场景的开发副本里也挂着它，但组件默认关闭，平时 Play 不受影响；出图时勾选组件再 Play。
     /// Store art capture (dev project only, not shipped). In Play mode, F9 renders each entry with its camera at an exact size
     /// into Pro's Documents~/Store/Raw/ as PNG; P freezes/resumes time to pick the moment. Independent of the Game view size.
+    /// The dev copies of the sample scenes carry one too, disabled by default so normal Play is unaffected; enable it to capture.
     /// ストア素材の撮影（開発プロジェクト専用、同梱しない）。Play モードで F9 を押すと各エントリを指定カメラで正確なサイズの PNG として
     /// Pro の Documents~/Store/Raw/ に保存します。P で時間を停止／再開できます。Game ビューのサイズに依存しません。
+    /// サンプルシーンの開発用コピーにも付いていますが、既定では無効なので通常の Play には影響しません。撮影時は有効にしてから Play します。
     /// </summary>
     public class StoreCapture : MonoBehaviour
     {

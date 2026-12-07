@@ -16,8 +16,3 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation
 When the demo scene is launched, `Renderer2D` will be automatically added to the Renderer List of the UniversalRP Asset. The demo scene camera will use this Renderer2D, but the default Renderer2D remains unchanged. You need to add the Liquid 2D Feature to the current default Renderer2D or click the Set Default button of the UniversalRP Asset to make the scene use this Renderer2D.
 
 デモシーンが起動されると、`Renderer2D` が UniversalRP Asset の Renderer List に自動的に追加されます。デモシーンのカメラはこの Renderer2D を使用しますが、デフォルトの Renderer2D は変更されません。現在のデフォルトの Renderer2D に Liquid 2D Feature を追加するか、UniversalRP Asset の Set Default ボタンをクリックして、シーンがこの Renderer2D を使用するようにする必要があります。
-
-### 3 Milk
-请将 Game 窗口分辨率设置为 1920x1080 或 16:9 比例，否则完美像素相机可能无法正确工作。\
-Please set the Game window resolution to 1920x1080 or a 16:9 ratio, otherwise the Perfect Pixel Camera may not work correctly.\
-Game ウィンドウの解像度を 1920x1080 または 16:9 の比率に設定してください。そうしないと、Perfect Pixel Camera が正しく動作しない場合があります。
