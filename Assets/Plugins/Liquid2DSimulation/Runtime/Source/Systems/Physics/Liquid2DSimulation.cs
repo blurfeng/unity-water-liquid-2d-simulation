@@ -155,6 +155,106 @@ namespace Fs.Liquid2D
         public Liquid2DParticleStore Store => _store;
         public IReadOnlyList<Liquid2DParticleDescriptor> Descriptors => _descriptors;
 
+        /// <summary>
+        /// 实际在用的求解器模式。<see cref="Mode"/> 是设定值：GPU 不可用而回退 CPU 时这里是 Cpu；运行时切换模式在下一个物理步生效。
+        /// The solver mode actually in use. <see cref="Mode"/> is the requested one: this reads Cpu when GPU was unavailable and
+        /// fell back; a runtime mode switch takes effect on the next physics step.
+        /// 実際に使用中のソルバーモード。<see cref="Mode"/> は設定値で、GPU が使えず CPU にフォールバックした場合はここが Cpu になります。
+        /// </summary>
+        public Liquid2DSimulationMode ActiveMode => _solver is SphGpuSolver ? Liquid2DSimulationMode.Gpu : Liquid2DSimulationMode.Cpu;
+
+        /// <summary>
+        /// 上一个物理步在主线程上的耗时（毫秒），包括碰撞体缓冲构建、求解、回读与刚体受力；没有活动粒子的步为 0。
+        /// GPU 模式下只含 CPU 侧的派发与同步回读，不含 GPU 执行时间。
+        /// Main-thread time of the last physics step (ms): collider buffer build, solve, readback and rigidbody forces; 0 for a
+        /// step with no active particles. Under GPU mode it covers only the CPU-side dispatch and synchronous readback, not GPU execution.
+        /// 直前の物理ステップのメインスレッド所要時間（ミリ秒）。GPU モードでは CPU 側のディスパッチと同期回読のみで、GPU 実行時間は含みません。
+        /// </summary>
+        public float LastStepMilliseconds { get; private set; }
+
+        /// <summary>
+        /// 累计求解的物理步数（被 <see cref="MaxStepsPerFrame"/> 跳过的不计）。与 <see cref="SolveMillisecondsTotal"/> 取差值可得一段时间内的平均耗时。
+        /// Physics steps solved so far (steps skipped by <see cref="MaxStepsPerFrame"/> are not counted). Diff it together with
+        /// <see cref="SolveMillisecondsTotal"/> to get the average step time over a period.
+        /// これまでに解いた物理ステップ数（<see cref="MaxStepsPerFrame"/> でスキップした分は含みません）。
+        /// </summary>
+        public long SolvedStepCount { get; private set; }
+
+        /// <summary>
+        /// <see cref="LastStepMilliseconds"/> 的累计值（毫秒）。 // Running total of <see cref="LastStepMilliseconds"/> (ms). // <see cref="LastStepMilliseconds"/> の累計（ミリ秒）。
+        /// </summary>
+        public double SolveMillisecondsTotal { get; private set; }
+
+        /// <summary>
+        /// 累计被 <see cref="MaxStepsPerFrame"/> 跳过的物理步数。持续增长说明过载，流体在变慢动作。
+        /// Physics steps skipped by <see cref="MaxStepsPerFrame"/> so far. Steady growth means overload: the fluid is running in slow motion.
+        /// <see cref="MaxStepsPerFrame"/> でスキップした物理ステップの累計。増え続ける場合は過負荷でスローモーションになっています。
+        /// </summary>
+        public long SkippedStepCount { get; private set; }
+
+        /// <summary>
+        /// 上一个物理步参与双向耦合的动态刚体数（带 <see cref="ILiquid2DForceReceiver"/> 的碰撞体所属的刚体）。
+        /// Dynamic bodies in two-way coupling at the last physics step (bodies of colliders with an <see cref="ILiquid2DForceReceiver"/>).
+        /// 直前の物理ステップで双方向連成した動的剛体の数（<see cref="ILiquid2DForceReceiver"/> を持つコライダーの剛体）。
+        /// </summary>
+        public int DynamicBodyCount => _dynamicReceivers.Count;
+
+        /// <summary>
+        /// 按 typeId 统计存活粒子数填进 <paramref name="result"/>（先清空；下标与 <see cref="Descriptors"/> 一一对应）。
+        /// 每次调用都扫描全部 slot（Burst），供调试工具低频调用。
+        /// Fills <paramref name="result"/> (cleared first) with the alive particle count per typeId (indices match <see cref="Descriptors"/>).
+        /// Each call scans every slot (Burst); meant for low-frequency use by debugging tools.
+        /// typeId ごとの生存粒子数を <paramref name="result"/> に格納します（先にクリア、添字は <see cref="Descriptors"/> と対応）。毎回全 slot を走査します。
+        /// </summary>
+        public void GetAliveCountsByDescriptor(List<int> result)
+        {
+            result.Clear();
+            if (_store == null || _descriptors.Count == 0) return;
+            var counts = new NativeArray<int>(_descriptors.Count, Allocator.TempJob);
+            try
+            {
+                new CountByTypeJob { Alive = _store.alive, TypeId = _store.typeId, HighWater = _store.HighWater, Counts = counts }.Run();
+                for (int i = 0; i < counts.Length; i++) result.Add(counts[i]);
+            }
+            finally
+            {
+                counts.Dispose();
+            }
+        }
+
+        [BurstCompile]
+        internal struct CountByTypeJob : IJob
+        {
+            [ReadOnly] public NativeArray<byte> Alive;
+            [ReadOnly] public NativeArray<int> TypeId;
+            public int HighWater;
+            public NativeArray<int> Counts;
+
+            public void Execute()
+            {
+                for (int i = 0; i < HighWater; i++)
+                {
+                    if (Alive[i] == 0) continue;
+                    int t = TypeId[i];
+                    if ((uint)t < (uint)Counts.Length) Counts[t]++;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 把每个已出现过的 nameTag 及其存活粒子数填进 <paramref name="result"/>（先清空；空标签为 ""）。调用方复用列表，不产生 GC。
+        /// GPU 模式下被 GPU 侧销毁区域回收的粒子在回读后才扣除（WebGPU 上晚 1～3 帧）。
+        /// Fills <paramref name="result"/> (cleared first) with every nameTag seen so far and its alive particle count (the empty tag is "").
+        /// Reuse the list to avoid GC. Under GPU mode, particles killed by GPU-side dead zones are subtracted after readback (1–3 frames late on WebGPU).
+        /// これまでに現れた各 nameTag とその生存粒子数を <paramref name="result"/> に格納します（先にクリア、空タグは ""）。
+        /// </summary>
+        public void GetAliveCountsByTag(List<KeyValuePair<string, int>> result)
+        {
+            result.Clear();
+            foreach (var kv in _nameTagToGroup)
+                result.Add(new KeyValuePair<string, int>(kv.Key, _groupSlots.TryGetValue(kv.Value, out var g) ? g.AliveCount : 0));
+        }
+
         private void Awake()
         {
             _instance = this;
@@ -513,13 +613,14 @@ namespace Fs.Liquid2D
             if (MaxStepsPerFrame > 0)
             {
                 if (Time.frameCount != _stepFrame) { _stepFrame = Time.frameCount; _stepsThisFrame = 0; }
-                if (++_stepsThisFrame > MaxStepsPerFrame) return;
+                if (++_stepsThisFrame > MaxStepsPerFrame) { SkippedStepCount++; return; }
             }
 
             // 运行时切换 CPU/GPU 模式：目标模式变化时重建求解器。 // Runtime CPU/GPU switch: recreate solver when the desired mode changes. // 実行時の CPU/GPU 切替。
             if (_createdMode != Mode || _solver == null) CreateSolver();
 
             float now = Time.time;
+            long stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
 
             EnsureMaterials();
             EnsureActiveCapacity();
@@ -527,7 +628,7 @@ namespace Fs.Liquid2D
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _solver?.ResetRenderCount(); return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
@@ -616,6 +717,10 @@ namespace Fs.Liquid2D
                 if (deadZones.Zones.IsCreated) deadZones.Zones.Dispose();
                 if (deadZones.Points.IsCreated) deadZones.Points.Dispose();
                 if (killFlags.IsCreated) killFlags.Dispose();
+
+                LastStepMilliseconds = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - stepStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                SolveMillisecondsTotal += LastStepMilliseconds;
+                SolvedStepCount++;
             }
         }
 

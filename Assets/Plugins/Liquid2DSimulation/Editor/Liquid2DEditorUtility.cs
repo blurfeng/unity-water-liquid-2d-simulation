@@ -2,6 +2,7 @@ using System.Collections.Generic;
 #if !UNITY_6000_0_OR_NEWER
 using System.Reflection;
 #endif
+using Fs.Liquid2D.Localization;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -354,24 +355,43 @@ namespace Fs.Liquid2D.Editor
         }
 #endif
 
-        /// <summary>
-        /// 按系统语言选择文案（中文 / 日文，其他语言用英文）。
-        /// Picks text by system language (Chinese / Japanese; English for any other language).
-        /// システム言語で文言を選びます（中国語 / 日本語、それ以外は英語）。
-        /// </summary>
-        internal static string L(string zh, string en, string ja)
+        // Machine-wide (not per project): the language is the person's preference. Shared by Free and Pro.
+        private const string _editorLanguageKey = "Fs.Liquid2D.EditorLanguage";
+
+        [InitializeOnLoadMethod]
+        private static void LoadEditorLanguage()
         {
-            switch (Application.systemLanguage)
+            LocalizationTooltipAttribute.LanguageOverride =
+                (SystemLanguage)EditorPrefs.GetInt(_editorLanguageKey, (int)SystemLanguage.Unknown);
+        }
+
+        /// <summary>
+        /// Liquid2D 编辑器界面的语言：<see cref="SystemLanguage.Unknown"/> 跟随系统，或 Chinese / English / Japanese。
+        /// 本机所有工程共用，Free 与 Pro 共用。修改后会重新加载脚本域，使 Inspector 的 tooltip 与窗口标题一并切换。
+        /// Language of the Liquid2D editor UI: <see cref="SystemLanguage.Unknown"/> follows the system, or Chinese / English /
+        /// Japanese. Shared by all projects on this machine and by Free and Pro. Changing it reloads scripts so that
+        /// Inspector tooltips and window titles switch as well.
+        /// Liquid2D エディタ UI の言語：<see cref="SystemLanguage.Unknown"/> はシステムに従い、または Chinese / English / Japanese。
+        /// このマシンの全プロジェクト、および Free と Pro で共用します。変更するとスクリプトを再読み込みし、Inspector のツールチップとウィンドウタイトルも切り替えます。
+        /// </summary>
+        public static SystemLanguage EditorLanguage
+        {
+            get => LocalizationTooltipAttribute.LanguageOverride;
+            set
             {
-                case SystemLanguage.Chinese:
-                case SystemLanguage.ChineseSimplified:
-                case SystemLanguage.ChineseTraditional:
-                    return zh;
-                case SystemLanguage.Japanese:
-                    return ja;
-                default:
-                    return en;
+                if (value == EditorLanguage) return;
+                EditorPrefs.SetInt(_editorLanguageKey, (int)value);
+                LocalizationTooltipAttribute.LanguageOverride = value;
+                // Tooltip attributes bake their text when constructed; a reload rebuilds them (and window titles via OnEnable).
+                EditorUtility.RequestScriptReload();
             }
         }
+
+        /// <summary>
+        /// 按 <see cref="EditorLanguage"/> 选择文案（跟随系统时：中文 / 日文，其他语言用英文）。
+        /// Picks text by <see cref="EditorLanguage"/> (when following the system: Chinese / Japanese, English for any other language).
+        /// <see cref="EditorLanguage"/> で文言を選びます（システムに従う場合：中国語 / 日本語、それ以外は英語）。
+        /// </summary>
+        public static string L(string zh, string en, string ja) => LocalizationTooltipAttribute.Localize(zh, en, ja);
     }
 }

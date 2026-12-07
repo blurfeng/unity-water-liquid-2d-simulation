@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
+using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 
 namespace Fs.Liquid2D.Editor
 {
@@ -58,9 +59,14 @@ namespace Fs.Liquid2D.Editor
         [MenuItem("Tools/Liquid 2D Simulation/About")]
         private static void Open()
         {
-            var window = GetWindow<Liquid2DAboutWindow>(true, "About Liquid 2D Simulation");
+            var window = GetWindow<Liquid2DAboutWindow>(true, Title);
             window.minSize = window.maxSize = new Vector2(360f, 170f);
         }
+
+        private static string Title => L("关于 Liquid 2D Simulation", "About Liquid 2D Simulation", "Liquid 2D Simulation について");
+
+        // Also runs after the script reload that a language change triggers.
+        private void OnEnable() => titleContent = new GUIContent(Title);
 
         private static string ReadVersion()
         {
@@ -80,7 +86,7 @@ namespace Fs.Liquid2D.Editor
         private void OnGUI()
         {
             EditorGUILayout.LabelField("Liquid 2D Simulation", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Version", Version);
+            EditorGUILayout.LabelField(L("版本", "Version", "バージョン"), Version);
             if (GUILayout.Button("GitHub")) Application.OpenURL(GithubUrl);
 
             EditorGUILayout.Space();
@@ -96,15 +102,22 @@ namespace Fs.Liquid2D.Editor
         {
             if (ProVersion != null)
             {
-                EditorGUILayout.HelpBox($"Liquid 2D Simulation Pro {ProVersion} is installed.", MessageType.Info);
+                EditorGUILayout.HelpBox(string.Format(L("已安装 Liquid 2D Simulation Pro {0}。",
+                    "Liquid 2D Simulation Pro {0} is installed.", "Liquid 2D Simulation Pro {0} がインストールされています。"),
+                    ProVersion), MessageType.Info);
                 return;
             }
 
-            EditorGUILayout.HelpBox("Liquid 2D Simulation Pro adds editor workflow tools.", MessageType.None);
+            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工作流工具。",
+                "Liquid 2D Simulation Pro adds editor workflow tools.",
+                "Liquid 2D Simulation Pro はエディタのワークフローツールを追加します。"), MessageType.None);
             var hasStoreUrl = !string.IsNullOrEmpty(_proStoreUrl);
             using (new EditorGUI.DisabledScope(!hasStoreUrl))
             {
-                if (GUILayout.Button(hasStoreUrl ? "Get Pro" : "Get Pro (coming soon)")) Application.OpenURL(_proStoreUrl);
+                if (GUILayout.Button(hasStoreUrl
+                        ? L("获取 Pro", "Get Pro", "Pro を入手")
+                        : L("获取 Pro（即将推出）", "Get Pro (coming soon)", "Pro を入手（近日公開）")))
+                    Application.OpenURL(_proStoreUrl);
             }
         }
     }

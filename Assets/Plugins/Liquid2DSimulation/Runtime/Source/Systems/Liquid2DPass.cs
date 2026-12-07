@@ -455,6 +455,9 @@ namespace Fs.Liquid2D
                 if (useOpacityField)
                     builder.SetRenderAttachment(liquidOpacityTh, 1, AccessFlags.Write);
 
+                // CPU 路径经 cmd 设置描述符材质的 _OPACITY_FIELD（材质关键字属全局状态），须声明允许。 // The CPU path sets the descriptor material's _OPACITY_FIELD via cmd (global state), so allow it. // CPU パスは cmd で材質キーワードを設定するため許可。
+                builder.AllowGlobalStateModification(!passData.GPUMode);
+
                 // 设置绘制方法。 // Set drawing method. // 描画メソッドを設定します。
                 builder.SetRenderFunc((PassData data, RasterGraphContext context) => ExecutePassParticle(data, context));
             }
@@ -894,7 +897,13 @@ namespace Fs.Liquid2D
                 // 独立透明度场：切换本描述符材质的 _OPACITY_FIELD，须与 Pass 绑定的渲染目标数一致（否则 shader 输出与附件不匹配）。
                 // Toggle _OPACITY_FIELD on this descriptor's material; must match the render-target count the Pass bound (else the
                 // shader's output count and the attachments mismatch). // 独立透明度場：材質の _OPACITY_FIELD を切替（附件数と一致必須）。
-                if (settings.Material) SetKeyword(settings.Material, OpacityFieldKeyword, data.OpacityFieldActive);
+                // 描述符材质多为各 Feature 共用的资源材质，且绘制在命令缓冲执行时才读关键字，故须经 cmd 记录（按命令顺序生效），
+                // 直接改材质会被后执行的 Feature 覆盖（CPU 模式下水体透明的根因）。
+                // The descriptor material is usually an asset shared by every Feature and draws read keywords at execution time, so record
+                // it via cmd (applied in command order); setting it on the material directly gets overwritten by later Features.
+                // 記述子材質は Feature 間で共有され描画は実行時にキーワードを読むため、cmd 経由で記録（直接設定は後続 Feature に上書きされる）。
+                if (settings.Material)
+                    cmd.SetKeyword(settings.Material, new LocalKeyword(settings.Material.shader, OpacityFieldKeyword), data.OpacityFieldActive);
 
                 // 渐变颜色映射参数（逐描述符预算，循环内每粒子按 t 采 CPU LUT 得色）。 // Gradient params (per descriptor; each particle samples the CPU LUT by t). // 渐変パラメータ。
                 bool gradient = settings.ColorMode == EParticleColorMode.Gradient;

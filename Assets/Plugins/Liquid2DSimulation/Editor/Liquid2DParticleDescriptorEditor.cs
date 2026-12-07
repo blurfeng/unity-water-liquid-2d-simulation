@@ -1,5 +1,6 @@
 using UnityEditor;
 using UnityEngine;
+using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 
 namespace Fs.Liquid2D.Editor
 {
@@ -171,7 +172,7 @@ namespace Fs.Liquid2D.Editor
 
                 using (new EditorGUI.DisabledScope(!matched || !locatedData))
                 {
-                    if (GUILayout.Button(new GUIContent("Locate RendererData",
+                    if (GUILayout.Button(new GUIContent(L("定位 RendererData", "Locate RendererData", "RendererData を表示"),
                             L("在 Project 中选中并高亮对应的 RendererData 资源。",
                                 "Select and ping the matching RendererData asset in the Project window.",
                                 "対応する RendererData アセットを Project で選択・ハイライトします。")),
@@ -193,7 +194,7 @@ namespace Fs.Liquid2D.Editor
                 {
                     int current = tags.IndexOf(tag);
                     int picked = EditorGUILayout.Popup(new GUIContent(
-                            "Available",
+                            L("可选标签", "Available", "選択可能"),
                             L("当前 URP 中所有 Liquid2DFeature 的 NameTag，选择即写入上方字段。",
                                 "All Liquid2DFeature NameTags in the current URP; selecting one writes it into the field above.",
                                 "現在の URP の全 Liquid2DFeature の NameTag。選択すると上のフィールドに反映されます。")),
@@ -500,11 +501,12 @@ namespace Fs.Liquid2D.Editor
             bool canPaste = TryParseGradientFromClipboard(out _);
 
             GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent("Copy"), false, () => CopyGradientToClipboard(propertyPath));
+            var paste = new GUIContent(L("粘贴", "Paste", "貼り付け"));
+            menu.AddItem(new GUIContent(L("复制", "Copy", "コピー")), false, () => CopyGradientToClipboard(propertyPath));
             if (canPaste)
-                menu.AddItem(new GUIContent("Paste"), false, () => PasteGradientFromClipboard(propertyPath));
+                menu.AddItem(paste, false, () => PasteGradientFromClipboard(propertyPath));
             else
-                menu.AddDisabledItem(new GUIContent("Paste"));
+                menu.AddDisabledItem(paste);
             menu.ShowAsContext();
 
             evt.Use();
@@ -606,24 +608,6 @@ namespace Fs.Liquid2D.Editor
                 var gradient = new Gradient { mode = (GradientMode)Mode };
                 gradient.SetKeys(colorKeys, alphaKeys);
                 return gradient;
-            }
-        }
-
-        /// <summary>
-        /// 按系统语言选择文案（中/英/日）。 // Pick text by system language (zh/en/ja).
-        /// </summary>
-        private static string L(string zh, string en, string ja)
-        {
-            switch (Application.systemLanguage)
-            {
-                case SystemLanguage.Chinese:
-                case SystemLanguage.ChineseSimplified:
-                case SystemLanguage.ChineseTraditional:
-                    return zh;
-                case SystemLanguage.Japanese:
-                    return ja;
-                default:
-                    return en;
             }
         }
 

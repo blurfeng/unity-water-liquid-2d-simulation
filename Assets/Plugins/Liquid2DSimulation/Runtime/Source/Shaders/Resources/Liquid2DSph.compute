@@ -578,6 +578,17 @@ void Density(uint3 id : SV_DispatchThreadID)
 
 float PressureFor(int slot) { float rho0 = targetDensity * Materials[TypeId[slot]].targetDensityScale; return (Densities[slot].x - rho0) * pressureMultiplier; }
 float NearPressureFor(int slot) { MaterialData mat = Materials[TypeId[slot]]; return Densities[slot].y * nearPressureMultiplier * mat.nearPressureMultiplierScale * (0.5f + mat.cohesion); }
+// 两个粒子完全重合时的压力方向（从 i 指向 j）：按粒子对取伪随机方向，i、j 互为反向，重合的粒子因此会分开（同 CPU 的 KernelMath.CoincidentDir）。
+// Pressure direction (i towards j) for coincident particles: pseudo-random per pair, opposite for i and j, so they separate (see CPU KernelMath.CoincidentDir).
+// 完全に重なった 2 粒子の圧力方向（i から j へ）：ペアごとの擬似乱数方向で i と j が逆向き、重なった粒子は離れる（CPU の KernelMath.CoincidentDir と同じ）。
+float2 CoincidentDir(int i, int j)
+{
+    uint hsh = (uint)min(i, j) * 0x9E3779B1u ^ (uint)max(i, j) * 0x85EBCA77u;
+    hsh ^= hsh >> 16; hsh *= 0x7FEB352Du; hsh ^= hsh >> 15; hsh *= 0x846CA68Bu; hsh ^= hsh >> 16;
+    float angle = (float)hsh * (6.28318531f / 4294967296.0f);
+    float2 d = float2(cos(angle), sin(angle));
+    return i < j ? d : -d;
+}
 
 [numthreads(NumThreads,1,1)]
 void Pressure(uint3 id : SV_DispatchThreadID)
@@ -607,7 +618,7 @@ void Pressure(uint3 id : SV_DispatchThreadID)
             float2 offset = Predicted[j] - pi; float r2 = dot(offset, offset);
             if (r2 >= h2) continue;
             float r = sqrt(r2);
-            float2 dir = r > 1e-6f ? offset / r : float2(0, 1);
+            float2 dir = r > 1e-6f ? offset / r : CoincidentDir(i, j);
             float densityJ = Densities[j].x; float nearJ = Densities[j].y;
             if (densityJ <= 1e-8f || nearJ <= 1e-8f) continue;
             float sharedP = (pressureI + PressureFor(j)) * 0.5f;
@@ -1040,7 +1051,8 @@ void CopyColor(uint3 id : SV_DispatchThreadID)
     {
         int xi = clamp((int)(densityGate * (persistenceLutSize - 1) + 0.5), 0, persistenceLutSize - 1);
         float mul = RenderPersistenceLut[type * persistenceLutSize + xi];
-        decay = mul > 1e-4 ? pow(decay, 1.0 / mul) : 0.0;
+        // decay > 0 here; abs() only tells the compiler so (pow warns on a possibly negative base).
+        decay = mul > 1e-4 ? pow(abs(decay), 1.0 / mul) : 0.0;
     }
     rs.z = firstFrame ? 0.0 : max(rs.z * decay, generation);
     RenderScalars[i] = rs;

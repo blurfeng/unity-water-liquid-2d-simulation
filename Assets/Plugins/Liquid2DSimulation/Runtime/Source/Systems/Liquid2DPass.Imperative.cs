@@ -491,7 +491,11 @@ namespace Fs.Liquid2D
 
                 // 独立透明度场：切换本描述符材质的 _OPACITY_FIELD，须与 Pass 绑定的渲染目标数一致（否则 shader 输出与附件不匹配）。
                 // Toggle _OPACITY_FIELD on this descriptor's material; must match the render-target count the Pass bound. // 材質の _OPACITY_FIELD を切替。
-                if (settings.Material) SetKeyword(settings.Material, OpacityFieldKeyword, useOpacityField);
+                // 描述符材质多为各 Feature 共用，且命令缓冲执行时才读关键字，故经 cmd 记录（按命令顺序生效），直接改材质会被后执行的 Feature 覆盖。
+                // Shared across Features and read at execution time, so record via cmd; setting the material directly gets overwritten by later Features.
+                // 共有材質かつ実行時に読まれるため cmd 経由で記録。
+                if (settings.Material)
+                    cmd.SetKeyword(settings.Material, new LocalKeyword(settings.Material.shader, OpacityFieldKeyword), useOpacityField);
 
                 // 渐变颜色映射参数（逐描述符预算，循环内每粒子按 t 采 CPU LUT 得色）。 // Gradient params (per descriptor; each particle samples the CPU LUT by t). // 渐変パラメータ。
                 bool gradient = settings.ColorMode == EParticleColorMode.Gradient;
