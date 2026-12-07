@@ -8,12 +8,12 @@ using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 namespace Fs.Liquid2D.Editor
 {
     /// <summary>
-    /// 欢迎窗口（菜单 Tools/Liquid 2D Simulation/Welcome）：文档链接、示例场景、配置向导入口与 Pro 介绍。
+    /// 欢迎窗口（菜单 Tools/Liquid 2D Simulation/Welcome）：文档链接、示例场景、配置向导入口、支持渠道与 Pro 介绍。
     /// 勾选"启动时显示"（默认勾选，本机按工程记录）时，每次启动编辑器自动弹出一次。
-    /// Welcome window (menu Tools/Liquid 2D Simulation/Welcome): documentation links, sample scenes, the setup wizard
+    /// Welcome window (menu Tools/Liquid 2D Simulation/Welcome): documentation links, sample scenes, the setup wizard, support channels
     /// and the Pro introduction. Opens once per editor launch while "Show at startup" is on (default on, stored per project on this machine).
     /// ウェルカムウィンドウ（メニュー Tools/Liquid 2D Simulation/Welcome）：ドキュメントリンク、サンプルシーン、
-    /// セットアップウィザード、Pro の紹介。「起動時に表示」がオンの間（既定オン、プロジェクトごとにこのマシンで記録）、エディタ起動ごとに一度表示します。
+    /// セットアップウィザード、サポート窓口、Pro の紹介。「起動時に表示」がオンの間（既定オン、プロジェクトごとにこのマシンで記録）、エディタ起動ごとに一度表示します。
     /// </summary>
     public class Liquid2DWelcomeWindow : EditorWindow
     {
@@ -24,6 +24,8 @@ namespace Fs.Liquid2D.Editor
         private static string ShowAtStartupKey => "Fs.Liquid2D.WelcomeShowAtStartup." + Application.dataPath;
         // SessionState survives domain reloads but not an editor restart, so the window opens once per launch.
         private const string _shownThisSessionKey = "Fs.Liquid2D.WelcomeShownThisSession";
+        // Private matters only (purchases, licenses); bug reports go to GitHub Issues.
+        private const string _supportEmail = "ablegamesstudio@gmail.com";
 
         private static bool ShowAtStartup
         {
@@ -122,6 +124,22 @@ namespace Fs.Liquid2D.Editor
             Section(L("3. 文档", "3. Documentation", "3. ドキュメント"));
             if (GUILayout.Button(L("使用文档（GitHub）", "Documentation (GitHub)", "ドキュメント（GitHub）")))
                 Application.OpenURL(Liquid2DAboutWindow.GithubUrl + L("/blob/main/README.md", "/blob/main/README_EN.md", "/blob/main/README_JA.md"));
+
+            Section(L("4. 支持", "4. Support", "4. サポート"));
+            EditorGUILayout.LabelField(L(
+                "Bug 与功能建议请提到 GitHub Issues；购买、授权等不便公开的事请发邮件。",
+                "Report bugs and request features on GitHub Issues; email us about purchases, licenses and other private matters.",
+                "不具合報告・機能要望は GitHub Issues へ。購入・ライセンスなど公開しにくい件はメールでどうぞ。"),
+                EditorStyles.wordWrappedLabel);
+            if (GUILayout.Button(L("问题反馈（GitHub Issues）", "Report an Issue (GitHub Issues)", "不具合報告（GitHub Issues）")))
+                Application.OpenURL(Liquid2DAboutWindow.GithubUrl + "/issues");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                // Selectable so it can be copied when no mail client handles mailto:.
+                EditorGUILayout.SelectableLabel(_supportEmail, GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                if (GUILayout.Button(L("发邮件", "Send Email", "メールを送る"), GUILayout.Width(100)))
+                    Application.OpenURL("mailto:" + _supportEmail);
+            }
 
             Section("Pro");
             Liquid2DAboutWindow.DrawProSection();

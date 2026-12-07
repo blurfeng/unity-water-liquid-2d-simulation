@@ -133,6 +133,11 @@ namespace Fs.Liquid2D
         private readonly List<int> _drawOrderCache = new List<int>(16);
         private readonly DescriptorDrawOrderComparer _drawOrderComparer = new DescriptorDrawOrderComparer();
 
+        // 描述符材质 → 本 Pass 的运行时实例。CPU 路径只在实例上切 _OPACITY_FIELD，不改共享 .mat 资产（否则编辑器 Play 后保存会把关键字写进资产）。
+        // Descriptor material → this Pass's runtime instance. The CPU path toggles _OPACITY_FIELD on the instance only, never on the
+        // shared .mat asset (else saving after Play in the editor writes the keyword into the asset). // 記述子材質→本 Pass の実行時インスタンス（共有アセットを汚さない）。
+        private readonly Dictionary<Material, Material> _particleMaterialInstances = new Dictionary<Material, Material>();
+
         // 各 Pass 复用的 MaterialPropertyBlock，避免每帧/每 Pass 重新分配。
         // (CommandBuffer 在调用绘制时会拷贝 MPB 内容，因此跨顺序执行的 Pass 复用同一实例是安全的。)
         // Reusable MaterialPropertyBlock per pass, to avoid per-frame/per-pass allocation.
@@ -182,6 +187,8 @@ namespace Fs.Liquid2D
             _materialClone = null;
             CoreUtils.Destroy(_materialGrabAsBg);
             _materialGrabAsBg = null;
+            foreach (var instance in _particleMaterialInstances.Values) CoreUtils.Destroy(instance);
+            _particleMaterialInstances.Clear();
             // 构造时生成的四边形 Mesh 也需销毁，否则每次 Feature 重建（编辑器重编译/域重载/OnValidate）泄漏一个 Mesh。
             // _quadMesh 为 readonly，不置 null。 // The constructor-created quad Mesh must be destroyed too, else each feature recreate leaks a Mesh. _quadMesh is readonly. // コンストラクタ生成の Mesh も破棄。
             CoreUtils.Destroy(_quadMesh);
@@ -260,6 +267,8 @@ namespace Fs.Liquid2D
             // 記述子の描画順：再利用リストとコンパレータ（Pass キャッシュ参照）。
             public List<int> DrawOrder;
             public DescriptorDrawOrderComparer DrawOrderComparer;
+            // 描述符材质的运行时实例缓存（引用 Pass 实例）。 // Runtime instances of descriptor materials (Pass cache). // 記述子材質の実行時インスタンス。
+            public Dictionary<Material, Material> ParticleMaterialInstances;
 
             // 独立透明度场：本 Feature 本帧是否启用（有非恒1透明度曲线的粒子且非场景视图）。粒子绘制据此绑定第二渲染目标并开启关键字。
             // Independent opacity field: whether it is active this frame (some particle has a non-constant-1 opacity curve and not
@@ -421,6 +430,7 @@ namespace Fs.Liquid2D
                 passData.OpacityFieldActive = useOpacityField;
                 passData.DrawOrder = _drawOrderCache; // 描述符绘制顺序（按 RenderOrder）。 // descriptor draw order (by RenderOrder). // 記述子描画順。
                 passData.DrawOrderComparer = _drawOrderComparer;
+                passData.ParticleMaterialInstances = _particleMaterialInstances;
 
                 // GPU 常驻模式：取 GPU 缓冲直读绘制（DrawProcedural），否则走 CPU 路径。
                 // GPU resident mode: read GPU buffers and draw via DrawProcedural; otherwise the CPU path.
@@ -897,13 +907,12 @@ namespace Fs.Liquid2D
                 // 独立透明度场：切换本描述符材质的 _OPACITY_FIELD，须与 Pass 绑定的渲染目标数一致（否则 shader 输出与附件不匹配）。
                 // Toggle _OPACITY_FIELD on this descriptor's material; must match the render-target count the Pass bound (else the
                 // shader's output count and the attachments mismatch). // 独立透明度場：材質の _OPACITY_FIELD を切替（附件数と一致必須）。
-                // 描述符材质多为各 Feature 共用的资源材质，且绘制在命令缓冲执行时才读关键字，故须经 cmd 记录（按命令顺序生效），
-                // 直接改材质会被后执行的 Feature 覆盖（CPU 模式下水体透明的根因）。
-                // The descriptor material is usually an asset shared by every Feature and draws read keywords at execution time, so record
-                // it via cmd (applied in command order); setting it on the material directly gets overwritten by later Features.
-                // 記述子材質は Feature 間で共有され描画は実行時にキーワードを読むため、cmd 経由で記録（直接設定は後続 Feature に上書きされる）。
-                if (settings.Material)
-                    cmd.SetKeyword(settings.Material, new LocalKeyword(settings.Material.shader, OpacityFieldKeyword), data.OpacityFieldActive);
+                // 只切本 Pass 的运行时实例，不改共享 .mat 资产。同一 Pass 服务多个相机（场景视图不开透明度场），且绘制在命令缓冲执行时才读关键字，故仍经 cmd 记录（按命令顺序生效）。
+                // Toggle only this Pass's runtime instance, never the shared .mat asset. One Pass serves several cameras (scene view keeps the
+                // field off) and draws read keywords at execution time, so still record via cmd (applied in command order).
+                // 本 Pass の実行時インスタンスのみ切替（共有アセットは変更しない）。複数カメラで共用し実行時に読まれるため cmd 経由で記録。
+                var material = GetParticleMaterialInstance(data.ParticleMaterialInstances, settings.Material);
+                cmd.SetKeyword(material, new LocalKeyword(material.shader, OpacityFieldKeyword), data.OpacityFieldActive);
 
                 // 渐变颜色映射参数（逐描述符预算，循环内每粒子按 t 采 CPU LUT 得色）。 // Gradient params (per descriptor; each particle samples the CPU LUT by t). // 渐変パラメータ。
                 bool gradient = settings.ColorMode == EParticleColorMode.Gradient;
@@ -992,7 +1001,7 @@ namespace Fs.Liquid2D
                     {
                         mpb.SetVectorArray(ShaderIds.ColorId, colors);
                         if (data.OpacityFieldActive) mpb.SetFloatArray(ShaderIds.Opacity, opacities);
-                        cmd.DrawMeshInstanced(data.QuadMesh, 0, settings.Material, 0, matrices, count, mpb);
+                        cmd.DrawMeshInstanced(data.QuadMesh, 0, material, 0, matrices, count, mpb);
                         count = 0;
                     }
                 }
@@ -1002,7 +1011,7 @@ namespace Fs.Liquid2D
                 {
                     mpb.SetVectorArray(ShaderIds.ColorId, colors);
                     if (data.OpacityFieldActive) mpb.SetFloatArray(ShaderIds.Opacity, opacities);
-                    cmd.DrawMeshInstanced(data.QuadMesh, 0, settings.Material, 0, matrices, count, mpb);
+                    cmd.DrawMeshInstanced(data.QuadMesh, 0, material, 0, matrices, count, mpb);
                 }
             }
         }
@@ -1571,6 +1580,28 @@ namespace Fs.Liquid2D
             while (_blurIndexNames.Count <= i)
                 _blurIndexNames.Add($"Blur: {_blurIndexNames.Count}");
             return _blurIndexNames[i];
+        }
+
+        /// <summary>
+        /// 取描述符材质在本 Pass 的运行时实例（首次用到时创建），并每帧从源材质同步属性与关键字，使 Play 中修改源材质仍实时生效。
+        /// 实例为 HideAndDontSave，由 Dispose 销毁（Feature 销毁/域重载时调用）。
+        /// Get this Pass's runtime instance of a descriptor material (created on first use) and sync properties and keywords from
+        /// the source every frame, so source edits during Play still apply live. Instances are HideAndDontSave and destroyed in Dispose
+        /// (called on Feature destroy / domain reload).
+        /// 記述子材質の本 Pass 用実行時インスタンスを取得（初回生成）し、毎フレーム元材質からプロパティとキーワードを同期。Dispose で破棄。
+        /// </summary>
+        private static Material GetParticleMaterialInstance(Dictionary<Material, Material> instances, Material source)
+        {
+            if (instances.TryGetValue(source, out var instance) && instance)
+            {
+                if (instance.shader != source.shader) instance.shader = source.shader;
+                instance.CopyPropertiesFromMaterial(source);
+                return instance;
+            }
+
+            instance = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
+            instances[source] = instance;
+            return instance;
         }
 
         /// <summary>
