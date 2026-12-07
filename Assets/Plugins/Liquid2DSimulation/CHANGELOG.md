@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.5.0] - 2026-12-08
 ### Added
 - New sample **4 ObstructorOccluder**: water runs through an underground cave, inside metal pipes and down a grassy slope. The soil and pipes are on the obstructor rendering layer (the liquid flows behind them, hidden), and the rocks, grass and hanging vines are on the occluder layer (they cover the liquid without blocking it). A dead zone outside the view recycles the water that overflows the basin, so the scene can run indefinitely.
 - New sample **5 Buoyancy**: crates float in a water tank through two-way rigidbody coupling (`Liquid2DRigidbodyBridge`).
