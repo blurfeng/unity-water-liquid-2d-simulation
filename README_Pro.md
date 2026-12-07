@@ -47,7 +47,7 @@ Pro 的工具都在菜单 `Tools/Liquid 2D Simulation/` 下：
 
 ## 🎬 展示场景
 
-<!-- 截图：Documents/pro_showcase_1.gif（展示场景：全部预设同时流动、Debugger 调参） -->
+![](Documents/pro_showcase_1.gif)
 
 Pro 不附带现成的场景文件，而是在预设库里一键生成展示场景：打开 `Tools/Liquid 2D Simulation/Preset Library`，点窗口下方的「生成展示场景」。确认后它会：
 
@@ -70,7 +70,7 @@ Pro 不附带现成的场景文件，而是在预设库里一键生成展示场�
 
 ## 🧪 液体预设库
 
-<!-- 截图：Documents/pro_preset_library.png（预设库窗口：缩略图网格 + 详情） -->
+![](Documents/pro_preset_library.png)
 
 菜单 `Tools/Liquid 2D Simulation/Preset Library`。窗口从上到下是生成目录、预设的缩略图网格（没有缩略图时显示描述符颜色的色带）、选中预设的详情与操作按钮，最下面是配置向导入口。单击预设查看详情，双击在 Project 窗口定位。名称与简介按系统语言显示中文、英文或日文。
 
@@ -121,7 +121,7 @@ Play 模式中，在 Game 视图里摆好要拍的画面，选中预设点「截
 
 ### 统计页
 
-<!-- 截图：Documents/pro_debugger_stats.png（统计页：状态栏、曲线、nameTag 表、诊断栏） -->
+![](Documents/pro_debugger_stats.png)
 
 - **状态栏**：求解模式、粒子总数、求解耗时（近 0.5 秒平均）、物理步 / 秒。左侧色条按绿 / 黄 / 红分级。
 - **求解器**：实际在用的模式（GPU 不可用时回退 CPU）、GPU 回读是否开启、上一步 / 平均 / 10 秒最高耗时、物理步与每秒跳步，近 10 秒的耗时柱状图（红线是固定步长）和粒子数柱状图。
@@ -134,7 +134,7 @@ Play 模式中，在 Game 视图里摆好要拍的画面，选中预设点「截
 
 ### 调参页
 
-<!-- 截图：Documents/pro_debugger_tuning.png（调参页：求解参数滑条、Feature 与 Volume 生效状态） -->
+![](Documents/pro_debugger_tuning.png)
 
 Play 中用滑条实时调节，改动立即生效：
 
@@ -147,7 +147,7 @@ Play 中用滑条实时调节，改动立即生效：
 
 ### 回写页：把 Play 中的修改留下来
 
-<!-- 截图：Documents/pro_debugger_writeback.png（回写页：改动清单、勾选与还原） -->
+![](Documents/pro_debugger_writeback.png)
 
 Unity 默认在退出 Play 时丢掉场景物体上的修改，Debugger 可以有选择地留下来：
 

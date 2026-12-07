@@ -47,7 +47,7 @@ All Pro tools are under the `Tools/Liquid 2D Simulation/` menu:
 
 ## 🎬 Showcase scene
 
-<!-- Screenshot: Documents/pro_showcase_1.gif (showcase: every preset flowing at once, tuning in the Debugger) -->
+![](Documents/pro_showcase_1.gif)
 
 Pro ships no ready-made scene file; instead the Preset Library builds a showcase scene in one click. Open `Tools/Liquid 2D Simulation/Preset Library` and click **Generate Showcase** near the bottom of the window. After you confirm, it:
 
@@ -70,7 +70,7 @@ The scene is built in code inside your project, so every liquid shows as soon as
 
 ## 🧪 Liquid Preset Library
 
-<!-- Screenshot: Documents/pro_preset_library.png (Preset Library window: thumbnail grid + details) -->
+![](Documents/pro_preset_library.png)
 
 Menu `Tools/Liquid 2D Simulation/Preset Library`. From top to bottom, the window shows the output folder, a thumbnail grid of presets (a strip in the descriptor colors when there is no thumbnail), the selected preset's details and actions, and a Setup Wizard button. Click a preset to see its details; double-click to ping it in the Project window. Names and descriptions follow the system language (Chinese, English or Japanese).
 
@@ -121,7 +121,7 @@ Menu `Tools/Liquid 2D Simulation/Debugger`. The window has three tabs, **Stats /
 
 ### Stats tab
 
-<!-- Screenshot: Documents/pro_debugger_stats.png (Stats tab: status bar, graphs, nameTag table, diagnostics) -->
+![](Documents/pro_debugger_stats.png)
 
 - **Status bar**: solver mode, total particles, solve time (average over the last 0.5 s), physics steps per second. The color bar on the left grades each value green / yellow / red.
 - **Solver**: the mode actually in use (falls back to CPU when GPU is unavailable), whether GPU readback is on, last / average / 10-second peak solve time, physics steps and skipped steps per second, plus bar charts of solve time (the red line is the fixed timestep) and particle count over the last 10 seconds.
@@ -134,7 +134,7 @@ Grading: solve time turns yellow at half the fixed timestep and red at the full 
 
 ### Tuning tab
 
-<!-- Screenshot: Documents/pro_debugger_tuning.png (Tuning tab: solver sliders, Feature and Volume status) -->
+![](Documents/pro_debugger_tuning.png)
 
 In Play mode, sliders take effect immediately:
 
@@ -147,7 +147,7 @@ Sections and entries with changes get a blue bar on their left edge.
 
 ### Write-Back tab: keep what you changed in Play mode
 
-<!-- Screenshot: Documents/pro_debugger_writeback.png (Write-Back tab: change list, ticks and Restore) -->
+![](Documents/pro_debugger_writeback.png)
 
 Unity throws away changes to scene objects when you exit Play mode. The Debugger lets you keep them selectively:
 

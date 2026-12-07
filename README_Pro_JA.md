@@ -47,7 +47,7 @@ Pro のツールはすべてメニュー `Tools/Liquid 2D Simulation/` にあり
 
 ## 🎬 展示シーン
 
-<!-- スクリーンショット：Documents/pro_showcase_1.gif（展示シーン：全プリセットが同時に流れる様子、Debugger での調整） -->
+![](Documents/pro_showcase_1.gif)
 
 Pro には既成のシーンファイルは同梱せず、プリセットライブラリからワンクリックで展示シーンを生成します。`Tools/Liquid 2D Simulation/Preset Library` を開き、ウィンドウ下部の「展示シーンを生成」をクリックします。確認後、次の処理を行います：
 
@@ -70,7 +70,7 @@ Pro には既成のシーンファイルは同梱せず、プリセットライ�
 
 ## 🧪 液体プリセットライブラリ
 
-<!-- スクリーンショット：Documents/pro_preset_library.png（プリセットライブラリ：サムネイルグリッド + 詳細） -->
+![](Documents/pro_preset_library.png)
 
 メニュー `Tools/Liquid 2D Simulation/Preset Library`。ウィンドウは上から順に、生成先フォルダ、プリセットのサムネイルグリッド（サムネイルがない場合はディスクリプタの色の帯）、選択中のプリセットの詳細と操作ボタン、セットアップウィザードのボタンです。プリセットをクリックすると詳細を表示し、ダブルクリックで Project ウィンドウに表示します。名前と説明はシステム言語に合わせて中国語・英語・日本語で表示されます。
 
@@ -121,7 +121,7 @@ Play モード中に Game ビューで撮りたい画面を整え、プリセッ
 
 ### 統計タブ
 
-<!-- スクリーンショット：Documents/pro_debugger_stats.png（統計タブ：ステータスバー、グラフ、nameTag 表、診断バー） -->
+![](Documents/pro_debugger_stats.png)
 
 - **ステータスバー**：ソルバーモード、粒子総数、解算時間（直近 0.5 秒の平均）、物理ステップ / 秒。左の色帯で緑 / 黄 / 赤に色分けします。
 - **ソルバー**：実際に使われているモード（GPU が使えない場合は CPU にフォールバック）、GPU 回読の有無、直前 / 平均 / 10 秒間の最大解算時間、物理ステップ数と毎秒のスキップ数、直近 10 秒の解算時間の棒グラフ（赤線は固定タイムステップ）と粒子数の棒グラフ。
@@ -134,7 +134,7 @@ Play モード中に Game ビューで撮りたい画面を整え、プリセッ
 
 ### 調整タブ
 
-<!-- スクリーンショット：Documents/pro_debugger_tuning.png（調整タブ：ソルバーのスライダー、Feature と Volume の適用状態） -->
+![](Documents/pro_debugger_tuning.png)
 
 Play 中にスライダーで調整すると、すぐに反映されます：
 
@@ -147,7 +147,7 @@ Play 中にスライダーで調整すると、すぐに反映されます：
 
 ### 書き戻しタブ：Play 中の変更を残す
 
-<!-- スクリーンショット：Documents/pro_debugger_writeback.png（書き戻しタブ：変更リスト、チェックと戻す） -->
+![](Documents/pro_debugger_writeback.png)
 
 Unity は Play 終了時にシーンオブジェクトへの変更を破棄しますが、Debugger を使えば選んで残せます：
 
