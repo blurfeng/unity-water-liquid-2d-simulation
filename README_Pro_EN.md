@@ -172,4 +172,5 @@ Notes:
 ## 📄 Support and license
 
 - Questions and suggestions: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues). For Debugger-related reports, include the output of **Copy Stats**.
+- Purchases, licenses and other private matters: email [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com).
 - Pro's own folder (`Assets/Plugins/Liquid2DSimulationPro/`) is covered by the Asset Store EULA; the Free edition bundled in the Pro package (`Assets/Plugins/Liquid2DSimulation/`) remains under the MIT license.

@@ -28,6 +28,10 @@ It is powered by a **custom-built fluid particle physics system** (SPH dual-dens
 With its rich set of configuration parameters, you can freely create water, lava, oil, foam, sand, and many other fluids with different textures and looks.  
 It supports both `Unity 6` and `Unity 2022.3` (older versions are untested).
 
+## 💬 Support
+- Bug reports and feature requests: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
+- Purchases, licenses and other private matters: email [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com).
+
 ## 🙏 Acknowledgements
 The core algorithm of the fluid physics solver mainly references [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim). Thanks to SebLague.
 

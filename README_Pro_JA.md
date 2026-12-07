@@ -172,4 +172,5 @@ Unity は Play 終了時にシーンオブジェクトへの変更を破棄し�
 ## 📄 サポートとライセンス
 
 - 質問・要望：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。Debugger に関する報告には「統計をコピー」の内容を添えてください。
+- 購入・ライセンスなど公開しにくい件：[ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com) へメールでどうぞ。
 - Pro 自身のフォルダ（`Assets/Plugins/Liquid2DSimulationPro/`）には Asset Store EULA が適用されます。Pro パッケージに同梱の Free（`Assets/Plugins/Liquid2DSimulation/`）は引き続き MIT ライセンスです。

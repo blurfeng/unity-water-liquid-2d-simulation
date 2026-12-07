@@ -172,4 +172,5 @@ Unity 默认在退出 Play 时丢掉场景物体上的修改，Debugger 可以�
 ## 📄 支持与许可
 
 - 问题与建议：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。报告 Debugger 相关的问题时，附上「复制统计」的内容。
+- 购买、授权等不便公开的事：发邮件到 [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com)。
 - Pro 自己的目录（`Assets/Plugins/Liquid2DSimulationPro/`）适用 Asset Store EULA；Pro 包内含的 Free（`Assets/Plugins/Liquid2DSimulation/`）仍为 MIT 许可。

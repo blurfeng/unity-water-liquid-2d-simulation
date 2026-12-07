@@ -28,6 +28,10 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 豊富な設定パラメータにより、水・マグマ・石油・泡・砂など、さまざまな質感の流体表現を自由に作成できます。  
 `Unity 6` と `Unity 2022.3` の両方に対応しています（それより古いバージョンは未検証です）。
 
+## 💬 サポート
+- 不具合報告・機能要望：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 購入・ライセンスなど公開しにくい件：[ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com) へメールでどうぞ。
+
 ## 🙏 謝辞
 流体物理ソルバーのコアアルゴリズムは主に [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim) を参考にしました。SebLague に感謝します。
 

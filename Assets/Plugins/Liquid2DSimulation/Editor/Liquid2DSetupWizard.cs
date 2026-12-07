@@ -142,7 +142,7 @@ namespace Fs.Liquid2D.Editor
                     "URP が有効ではありません。本プラグインには URP の 2D Renderer が必要です。Project Settings → Graphics で URP アセットを指定してください。"));
                 return;
             }
-            Add(MessageType.Info, "✓ " + string.Format(L("URP 资产：{0}", "URP asset: {0}", "URP アセット：{0}"), urpAsset.name));
+            Add(MessageType.None, "✓ " + string.Format(L("URP 资产：{0}", "URP asset: {0}", "URP アセット：{0}"), urpAsset.name));
             CheckQualityLevels(urpAsset);
 
             var renderers = GetRendererDataArray(urpAsset, out int defaultIndex);
@@ -157,7 +157,7 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
             var liquidRenderer = renderers[liquidIndex];
-            Add(MessageType.Info, "✓ " + string.Format(liquidIndex == defaultIndex
+            Add(MessageType.None, "✓ " + string.Format(liquidIndex == defaultIndex
                 ? L("2D Renderer：{0}（默认 Renderer）", "2D Renderer: {0} (default)", "2D Renderer：{0}（デフォルト）")
                 : L("2D Renderer：{0}（不是默认 Renderer，相机要指定它）", "2D Renderer: {0} (not the default; cameras must be set to it)",
                     "2D Renderer：{0}（デフォルトではないため、カメラでの指定が必要）"), liquidRenderer.name));
@@ -221,7 +221,7 @@ namespace Fs.Liquid2D.Editor
 
             if (missing.Count == 0)
             {
-                Add(MessageType.Info, "✓ " + L("渲染层：", "Rendering layers: ", "レンダリングレイヤー：") +
+                Add(MessageType.None, "✓ " + L("渲染层：", "Rendering layers: ", "レンダリングレイヤー：") +
                     string.Join(", ", layers.Select(Describe)));
             }
             else if (!ready)
@@ -279,7 +279,7 @@ namespace Fs.Liquid2D.Editor
                 string emptyMasks = DescribeEmptyMasks(settings);
                 if (emptyMasks == null)
                 {
-                    Add(MessageType.Info, "✓ " + string.Format(L("Liquid2DFeature「{0}」：阻挡 / 遮挡层已设置",
+                    Add(MessageType.None, "✓ " + string.Format(L("Liquid2DFeature「{0}」：阻挡 / 遮挡层已设置",
                         "Liquid2DFeature \"{0}\": obstructor / occluder layers set", "Liquid2DFeature「{0}」：障害物 / 遮蔽レイヤー設定済み"),
                         feature.NameTag));
                     continue;
@@ -339,7 +339,7 @@ namespace Fs.Liquid2D.Editor
             }
             else if (ok.Count > 0)
             {
-                Add(MessageType.Info, "✓ " + string.Format(L("相机 {0}：Renderer 正确", "Camera(s) {0}: renderer OK",
+                Add(MessageType.None, "✓ " + string.Format(L("相机 {0}：Renderer 正确", "Camera(s) {0}: renderer OK",
                     "カメラ {0}：Renderer OK"), string.Join(", ", ok)));
             }
         }

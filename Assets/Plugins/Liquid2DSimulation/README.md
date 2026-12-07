@@ -135,7 +135,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **加了 Volume 后阻挡 / 遮挡失效**：Volume 条目会连同渲染层掩码一起覆盖 Feature，请在条目里设置同样的掩码（配置向导会找出这类条目）。
 
 ### 支持、致谢与许可
-- 问题反馈：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- Bug 与功能建议：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 购买、授权等不便公开的事：发邮件到 [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com)。
 - 流体求解器核心算法主要参考 [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim)，感谢 SebLague。
 - 基于 MIT 许可证发行，详见包内 `LICENSE.md`；第三方许可见 `Third Party Notices.md`。
 
@@ -249,7 +250,8 @@ Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a 
 - **Obstruction / occlusion stops working after adding a Volume**: a Volume entry overrides the Feature's layer masks too; set the same masks in the entry (the Setup Wizard finds such entries).
 
 ### Support, acknowledgements & license
-- Issues: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
+- Bug reports and feature requests: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
+- Purchases, licenses and other private matters: email [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com).
 - The fluid solver's core algorithm mainly references [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim). Thanks to SebLague.
 - Released under the MIT License — see `LICENSE.md` in this package; third-party licenses are in `Third Party Notices.md`.
 
@@ -363,6 +365,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **Volume を追加したら遮断 / 遮蔽が効かなくなった**：Volume のエントリーはレイヤーマスクごと Feature を上書きします。エントリーにも同じマスクを設定してください（セットアップウィザードが該当エントリーを検出します）。
 
 ### サポート・謝辞・ライセンス
-- 不具合報告：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 不具合報告・機能要望：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 購入・ライセンスなど公開しにくい件：[ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com) へメールでどうぞ。
 - 流体ソルバーのコアアルゴリズムは主に [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim) を参考にしました。SebLague に感謝します。
 - MIT ライセンスで公開しています。パッケージ内の `LICENSE.md` を参照してください。サードパーティのライセンスは `Third Party Notices.md` にあります。

@@ -28,6 +28,10 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 借助丰富的配置参数，你可以自由地创建水、岩浆、石油、泡沫、沙等各种不同质感的流体表现。  
 同时支持 `Unity 6` 与 `Unity 2022.3` 两个引擎版本（更旧的版本未经测试）。
 
+## 💬 支持
+- Bug 与功能建议：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
+- 购买、授权等不便公开的事：发邮件到 [ablegamesstudio@gmail.com](mailto:ablegamesstudio@gmail.com)。
+
 ## 🙏 致谢
 流体物理求解器的核心算法主要参考了 [SebLague/Fluid-Sim](https://github.com/SebLague/Fluid-Sim)，感谢 SebLague。
 
