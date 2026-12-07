@@ -118,3 +118,6 @@ InitTestScene*.unity*
 
 # Release/export tool output (unitypackages + logs)
 /[Ee]xports/
+
+# Claude Code local config (machine-specific paths, personal permissions)
+/.claude/
