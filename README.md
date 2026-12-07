@@ -102,7 +102,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - 与着色器兼容的平台
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时会自动回退到 CPU 模式
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
-- WebGL **不正式支持**：WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，只适合极少量粒子。
+- WebGL **不正式支持**：流体能正常显示，但 WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，性能有限，只适合几千个粒子。网页端推荐用 WebGPU。
 
 ### 设备
 用于项目开发的设备信息。  

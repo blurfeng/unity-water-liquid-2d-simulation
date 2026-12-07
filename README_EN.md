@@ -102,7 +102,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 - A platform compatible with the shaders
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU mode when unsupported
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
-- WebGL is **not officially supported**: WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web and only suits very small particle counts.
+- WebGL is **not officially supported**: the liquid renders correctly, but WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web; performance is limited and it only suits a few thousand particles. For the web, WebGPU is recommended.
 
 ### Devices
 Device information used for project development.  
