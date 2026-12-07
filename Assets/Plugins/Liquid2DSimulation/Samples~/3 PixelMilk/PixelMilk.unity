@@ -168,6 +168,10 @@ PrefabInstance:
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 2981897732334380774, guid: 6657c86b4c980274b821df95f20ef894, type: 3}
+      propertyPath: m_Enabled
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2981897732334380774, guid: 6657c86b4c980274b821df95f20ef894, type: 3}
       propertyPath: showGizmos
       value: 1
       objectReference: {fileID: 0}
@@ -182,6 +186,10 @@ PrefabInstance:
     - target: {fileID: 2981897732334380774, guid: 6657c86b4c980274b821df95f20ef894, type: 3}
       propertyPath: gpuReadbackToStoreInfo
       value: GPU Readback to Store is enabled, can draw gizmo.
+      objectReference: {fileID: 0}
+    - target: {fileID: 5853212532852650967, guid: 6657c86b4c980274b821df95f20ef894, type: 3}
+      propertyPath: m_Enabled
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 5853212532852650967, guid: 6657c86b4c980274b821df95f20ef894, type: 3}
       propertyPath: displayEnabled
@@ -364,7 +372,7 @@ Camera:
   far clip plane: 1000
   field of view: 34
   orthographic: 1
-  orthographic size: 22.5
+  orthographic size: 10
   m_Depth: -1
   m_CullingMask:
     serializedVersion: 2
@@ -389,7 +397,7 @@ Transform:
   m_GameObject: {fileID: 519420028}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: -10}
+  m_LocalPosition: {x: -0.25, y: -4.25, z: -10}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -402,7 +410,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 519420028}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c88f5cead0c0b2a4eb05b5900433f8d1, type: 3}
   m_Name: 
@@ -448,7 +456,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  m_ComponentVersion: 2
+  m_ComponentVersion: 3
   m_LightType: 4
   m_BlendStyleIndex: 0
   m_FalloffIntensity: 0.5
@@ -671,7 +679,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8411cc57852125d448f1b34e5f3283b5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Liquid2DSimulation::Fs.Liquid2D.Liquid2DEdgeCollider
-  nameTag: 
+  _nameTags: []
+  _colliderMode: 0
+  _submergeCoupling: 0.25
+  _submergeSplashStrength: 1
+  _submergeSplashThreshold: 4
+  _submergeSplashRange: 6
+  _submergeFluidDensityThreshold: 0.4
 --- !u!1001 &1393770051
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1061,7 +1075,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: -10
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 21300000, guid: ed8b14c2089f6284bac4bf5ea3588f0b, type: 3}
+  m_Sprite: {fileID: 21300000, guid: d94db3a12517dd44b8c8ce6f20451db7, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
