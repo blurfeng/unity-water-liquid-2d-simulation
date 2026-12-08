@@ -54,6 +54,8 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - [Distort 歪み](#distort-歪み)
   - [Edge エッジ](#edge-エッジ)
   - [Pixel ピクセル化](#pixel-ピクセル化)
+  - [Lighting ライティング](#lighting-ライティング)
+  - [Universal Renderer を使う](#universal-renderer-を使う)
 - [💧 流体パーティクル設定ガイド](#-流体パーティクル設定ガイド)
   - [Sprite テクスチャ](#sprite-テクスチャ)
   - [パーティクルのサイズと描画](#パーティクルのサイズと描画)
@@ -81,7 +83,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 この流体パーティクルシステムを使えば、水・マグマ・石油・泡・砂など、さまざまな質感の 2D 流体を素早くシミュレーションできます。  
 本システムは**自社開発の流体パーティクルソルバー**（SPH デュアル密度）を使用し、**Unity の物理システムに依存しません**。パーティクルは純粋なデータであり、パーティクルごとの GameObject を持たないため、大量のパーティクルを効率的にシミュレーションできます。  
 ソルブは **CPU / GPU の両モード**に対応します。CPU モードは Job System + Burst をベースとし、GPU モードは Compute Shader を使用してデータを GPU に常駐させ、**数万規模のパーティクル**を簡単に扱いながら高効率を維持できます（Win64 Player の実測で 16 万パーティクルでも約 870 fps。[ベンチマーク](#ベンチマーク) を参照）。  
-描画面では、Unity 6 は `Render Graph` フレームワークを用い、`GPU Instance` 方式で流体パーティクルを描画します。`Unity 2022.3` は **Render Graph を使用せず**、従来の命令型 URP レンダーパイプラインで実装しますが、最終的な表現は同じです。  
+描画面では、URP の **2D Renderer** と **Universal Renderer**（URP 3D テンプレートの既定のレンダラー）の両方に対応しています。Unity 6 は `Render Graph` フレームワークを用い、`GPU Instance` 方式で流体パーティクルを描画します。`Unity 2022.3` は **Render Graph を使用せず**、従来の命令型 URP レンダーパイプラインで実装しますが、最終的な表現は同じです。  
 描画方式は SDF に似た融合効果を生み出し、流体の自然な表現を実現します。  
 実際にはパーティクルテクスチャの透明度の重ね合わせとクリッピングによってパーティクルの融合効果を実現しています。厳密な SDF 方式に比べ、この方式は性能と表現のバランスがより優れており、パーティクル数が増えても性能が低下しません。  
 ![](Documents/mix_1.gif)
@@ -95,14 +97,15 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | シーンインタラクション            | 自社製コライダーによる流体ブロック、双方向の剛体カップリング（押し流し / 浮力による浮遊）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収。 |
 | 複数色空間での混色                | 異なる色の流体が出会うと混色。Oklab / RYB / LinearRgb の 3 種類の混色アルゴリズムに対応。       |
 | カラーモード（固定 / グラデーション） | パーティクルの種類ごとに固定色、または速度 / 密度 / 衝撃に応じて HDR グラデーションをサンプリングして着色でき、流動感・泡・波頭の半透明などの動的な色を表現。 |
-| URP 2D / Render Graph             | URP 2D をベースに描画し、性能が大幅に向上。Unity 6 は新しい Render Graph フレームワークを使用し、Unity 2022.3 は Render Graph を使わず従来の命令型 URP パイプラインで実装しますが、表現は同じです。                |
+| URP 2D / Universal / Render Graph | URP 2D Renderer と Universal Renderer に対応し、性能が大幅に向上。Unity 6 は新しい Render Graph フレームワークを使用し、Unity 2022.3 は Render Graph を使わず従来の命令型 URP パイプラインで実装しますが、表現は同じです。                |
 | GPU Instance                      | GPU Instance 方式でパーティクルを描画し、一度に大量のパーティクルを描画でき、より多くのパーティクル数に対応。 |
 | Volume による実行時変更           | 実行時に Volume を通じて流体パーティクルの描画効果を変更可能。                                  |
+| シーンのライティング（任意）       | 2D Renderer では Light2D、Universal Renderer では 3D ライトの影響を受けます。既定はオフ。           |
 
 ## 💻 動作環境
 - `Unity 6000.3` 以降のバージョン
 - **`Unity 2022.3` も完全に対応しています**（[🌳 ブランチ](#-ブランチ) を参照）。ソースコードは**単一ソース設計**で、同一のコードがバージョンマクロにより両方のエンジンバージョンに対応します
-- URP 2D レンダーパイプライン。Unity 6 は Render Graph フレームワークで描画し、Unity 2022.3 は命令型 URP 14 で描画します（Render Graph なし）。最終的な表現は同じです
+- URP の **2D Renderer または Universal Renderer**（[Universal Renderer を使う](#universal-renderer-を使う) を参照）。Built-in と HDRP には対応していません。Unity 6 は Render Graph フレームワークで描画し、Unity 2022.3 は命令型 URP 14 で描画します（Render Graph なし）。最終的な表現は同じです
 - シェーダーと互換性のあるプラットフォーム
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要です。非対応時は自動的に CPU モードへフォールバックします
 - WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
@@ -190,8 +193,8 @@ UPM 経由でプラグインをプロジェクトにインストールします�
 
 ### 2. Renderer Feature の追加
 デモシーンでは Renderer Feature がすでに追加されています。  
-自分のシーンで本システムを使う場合は、**セットアップウィザード**の利用をおすすめします：`Tools → Liquid 2D Simulation → Setup Wizard` を開き、「すべて修正」を押します。URP アセットと 2D Renderer の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。  
-現在の Renderer 2D Data に Liquid2D Feature を手動で追加することもできます。  
+自分のシーンで本システムを使う場合は、**セットアップウィザード**の利用をおすすめします：`Tools → Liquid 2D Simulation → Setup Wizard` を開き、「すべて修正」を押します。URP アセットとレンダラー（2D Renderer または Universal Renderer）の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。  
+現在の Renderer 2D Data または Universal Renderer Data に Liquid2D Feature を手動で追加することもできます。  
 ![](Documents/rf_1.png)
 
 ### 3. 流体パーティクルディスクリプタの作成
@@ -248,7 +251,7 @@ Liquid Feature では、流体パーティクルをブロックまたは遮蔽�
 > それでもデモシーンでは、ブロック対象が流体パーティクルをきちんとブロックしているのが分かります。これは元々正しい Rendering Layer Mask が設定されているためです。  
 > エンジンのキャッシュと仕組みにより、それらは引き続き正常に動作します。しかしあなたのプロジェクトでは、これらの Rendering Layer は実際には存在しません。  
 > デモシーンの Liquid2DRenderer2D の Liquid2DFeature では、Obstructor Rendering Layer Mask の設定が `Unnamed Layer 1` と表示されます。  
-> **解決方法**：セットアップウィザード（`Tools → Liquid 2D Simulation → Setup Wizard`）を実行します。`LiquidObstructor` / `LiquidOccluder` レンダリングレイヤーを（デモシーンと同じ第 1 / 2 レイヤーに）作成して Feature に割り当て、上の手動手順を一括で行います。  
+> **解決方法**：セットアップウィザード（`Tools → Liquid 2D Simulation → Setup Wizard`）を実行します。`LiquidObstructor` / `LiquidOccluder` レンダリングレイヤーを最初の空きスロットに作成して Feature に割り当て（2D テンプレートのプロジェクトではデモシーンと同じ第 1 / 2 レイヤー。URP 3D テンプレートでは第 1～7 レイヤーが Light Layer で使われているため第 8 / 9 レイヤーになり、デモシーンは開いたときにレイヤー名でマスクを書き換えます）、上の手動手順を一括で行います。  
 
 > [!IMPORTANT]
 > ここでの Rendering Layer は**描画上の遮蔽順序**（流体をオブジェクトの前に描くか後ろに描くか）にのみ影響し、**流体の流れを実際にブロックするわけではありません**。  
@@ -318,6 +321,21 @@ SDF 方式ではなくぼかし方式を使っているため、パーティク�
 ![](Documents/pixel_1.gif)
 #### PixelBg ピクセル化背景
 ピクセル化背景を使うと、流体が覆っている領域もピクセル化され、スタイルがより統一されます。
+
+### Lighting ライティング
+`Lighting → Enable` をオンにすると、液体がシーンのライティングの影響を受け、暗いシーンで「光って」見えなくなります。既定はオフで、オフのときの見た目は従来と同じです。Volume で上書きすることもできます。
+ライティングがかかるのは**液体本来の色（グラデーション色・泡を含む）とエッジ色**だけです。歪ませた背景、障害物、遮蔽物には二重にかかりません。デモシーン `7 Lighting` では、暗いシーンで照らされる水と自ら光る溶岩（ライティングをオフにした別の Feature を使用）を見られます。
+- **2D Renderer**（Unity 6）：`Light2D` の影響を受けます（Freeform、Sprite ライト、影を含む）。使われるのは**最上位の Sorting Layer** のライティングです。液体の Sorting Layer が最上位でなく、2 つのレイヤーのライトが異なる場合は、最上位のレイヤーのライティングになります。
+- **2D Renderer**（Unity 2022.3）：**非対応**です。スイッチは効果がなく、液体は受光しません。
+- **Universal Renderer**（両バージョン対応）：液体を z = 0 のカメラ向きの平面として扱い、メインライトと追加ライト（Forward・Forward+ 対応）の拡散光に環境光を加えます。影とスペキュラーはありません。シーンにライトがないと環境光だけになるため、環境光が非常に暗いと液体も暗くなります（3D オブジェクトと同じ）。
+
+### Universal Renderer を使う
+本プラグインは URP の 2D Renderer と Universal Renderer（URP 3D テンプレートの既定のレンダラー）の両方に対応しています。使い方は同じで、`Liquid2DFeature` を Universal Renderer Data に追加するか、セットアップウィザードを実行します。2D Renderer との違い：
+- **レンダリングレイヤーの位置**：URP 3D テンプレートでは第 1～7 レイヤーが Light Layer で使われているため、セットアップウィザードは流体用の 2 つのレンダリングレイヤーを最初の空きスロット（通常は第 8 / 9 レイヤー）に作成します。デモシーンはレイヤー名 `LiquidObstructor` / `LiquidOccluder` から実際の位置を調べてマスクを書き換えるので、先にセットアップウィザードを一度実行してからデモシーンを開いてください。
+- **デモシーン**：デモシーンを開くと、プロジェクトの既定のレンダラーの種類に応じてカメラに `Liquid2DRenderer2D` または `Liquid2DUniversalRenderer` が設定されます。デモシーンは `com.unity.2d.sprite` パッケージを必要としません。
+- **色**：3D テンプレートでは HDR とポストプロセス（Tonemapping、Bloom など）が既定で有効です。流体はポストプロセスの前に描画されるため色がその影響を受け、2D テンプレートより明るく、または灰色がかって見えることがあります。揃えたい場合はポストプロセスか流体の色を調整してください。
+- **ライティング**：`Light2D` は 2D Renderer でのみ有効です。Universal Renderer では 3D ライトを使ってください（[Lighting ライティング](#lighting-ライティング) を参照）。
+- 障害物・遮蔽物の設定は 2D Renderer と同じく Rendering Layer Mask で行います。
 
 
 ## 💧 流体パーティクル設定ガイド

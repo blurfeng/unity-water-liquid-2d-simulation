@@ -54,6 +54,8 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
   - [Distort](#distort)
   - [Edge](#edge)
   - [Pixel](#pixel)
+  - [Lighting](#lighting)
+  - [Using the Universal Renderer](#using-the-universal-renderer)
 - [💧 Fluid Particle Setup Guide](#-fluid-particle-setup-guide)
   - [Sprite](#sprite)
   - [Particle Size and Rendering](#particle-size-and-rendering)
@@ -81,7 +83,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
 With this fluid particle system you can quickly simulate 2D fluids, including water, lava, oil, foam, sand, and other media with different textures.  
 The system uses a **custom-built fluid particle solver** (SPH dual-density) and **no longer relies on Unity's physics system**. Particles are pure data with no per-particle GameObject, so it can efficiently simulate large numbers of particles.  
 Solving supports **both CPU and GPU modes**: CPU mode is based on the Job System + Burst; GPU mode uses Compute Shaders with data resident on the GPU, and can **easily reach tens of thousands of particles** while staying efficient (measured at about 870 fps with 160,000 particles in a Win64 Player; see [Benchmarks](#benchmarks)).  
-For rendering, Unity 6 uses the `Render Graph` framework and renders the fluid particles via `GPU Instancing`; `Unity 2022.3` **does not use Render Graph** and instead renders with the classic imperative URP pipeline, producing the same result.  
+For rendering, both the URP **2D Renderer** and the **Universal Renderer** (the default renderer of the URP 3D template) are supported. Unity 6 uses the `Render Graph` framework and renders the fluid particles via `GPU Instancing`; `Unity 2022.3` **does not use Render Graph** and instead renders with the classic imperative URP pipeline, producing the same result.  
 The rendering approach produces a fusion effect similar to SDF, expressing the natural look of fluids.  
 In practice, the particle fusion effect is achieved by stacking and clipping the alpha of the particle textures. Compared to a strict SDF method, this achieves a better balance between performance and visual quality, and performance does not degrade as the particle count grows.  
 ![](Documents/mix_1.gif)
@@ -95,14 +97,15 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 | Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), and dead zones for recycling. |
 | Multi color-space mixing          | Fluids of different colors mix when they meet, with three mixing algorithms: Oklab / RYB / LinearRgb.         |
 | Color mode (fixed / gradient)     | Each particle category can use a fixed color or sample an HDR gradient by speed / density / impact, expressing dynamic colors such as flow, foam, and translucent wave crests. |
-| URP 2D / Render Graph             | Built on URP 2D for rendering, greatly improving performance. Unity 6 uses the new Render Graph framework; Unity 2022.3 does not use Render Graph and instead uses the classic imperative URP pipeline, with the same result.           |
+| URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer, greatly improving performance. Unity 6 uses the new Render Graph framework; Unity 2022.3 does not use Render Graph and instead uses the classic imperative URP pipeline, with the same result.           |
 | GPU Instancing                    | Particles are rendered with GPU Instancing, rendering large numbers of particles in one pass and supporting higher particle counts. |
 | Runtime tweaking via Volume       | Supports modifying the fluid particles' rendering effects at runtime through Volumes.                         |
+| Scene lighting (optional)         | Lit by Light2D under the 2D Renderer and by 3D lights under the Universal Renderer; off by default.           |
 
 ## 💻 Requirements
 - `Unity 6000.3` or newer
 - **`Unity 2022.3` is also fully supported** (see [🌳 Branches](#-branches)); the source is **single-source**, with one codebase supporting both engine versions via version macros
-- URP 2D rendering pipeline. Unity 6 uses the Render Graph framework; Unity 2022.3 uses the classic imperative URP 14 rendering (no Render Graph), with the same result
+- URP with the **2D Renderer or the Universal Renderer** (see [Using the Universal Renderer](#using-the-universal-renderer)); Built-in and HDRP are not supported. Unity 6 uses the Render Graph framework; Unity 2022.3 uses the classic imperative URP 14 rendering (no Render Graph), with the same result
 - A platform compatible with the shaders
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU mode when unsupported
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
@@ -190,8 +193,8 @@ Then import the package into your project.
 
 ### 2. Add the Renderer Feature
 The Renderer Feature is already added in the demo scenes.  
-To use this system in your own scene, the recommended way is the **Setup Wizard**: open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and 2D Renderer, adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.  
-You can also add the Liquid2D Feature to your current Renderer 2D Data by hand.  
+To use this system in your own scene, the recommended way is the **Setup Wizard**: open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and the renderer (2D Renderer or Universal Renderer), adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.  
+You can also add the Liquid2D Feature to your current Renderer 2D Data or Universal Renderer Data by hand.  
 ![](Documents/rf_1.png)
 
 ### 3. Create a Fluid Particle Descriptor
@@ -248,7 +251,7 @@ The Liquid Feature uses Rendering Layers to distinguish which objects can block 
 > Still, in the demo scenes you'll find that blockers block the fluid particles nicely. This is because the correct Rendering Layer Masks were already configured.  
 > Due to the engine's caching and mechanics, they still work. But in your project, those Rendering Layers don't actually exist.  
 > On the Liquid2DFeature of the demo scene's Liquid2DRenderer2D, the Obstructor Rendering Layer Mask shows as `Unnamed Layer 1`.  
-> **Fix**: run the Setup Wizard (`Tools → Liquid 2D Simulation → Setup Wizard`). It creates the `LiquidObstructor` / `LiquidOccluder` rendering layers (at layers 1 / 2, as in the demo scenes) and assigns them to the Feature, doing the manual steps above in one click.  
+> **Fix**: run the Setup Wizard (`Tools → Liquid 2D Simulation → Setup Wizard`). It creates the `LiquidObstructor` / `LiquidOccluder` rendering layers in the first free slots (layers 1 / 2 in a 2D-template project, as in the demo scenes; in the URP 3D template layers 1–7 are taken by Light Layers, so they land on 8 / 9 and the demo scenes rewrite their masks by layer name when opened) and assigns them to the Feature, doing the manual steps above in one click.  
 
 > [!IMPORTANT]
 > The Rendering Layers here only affect the **rendering-level occlusion order** (whether the fluid is drawn in front of or behind objects); they **do not actually block the fluid's flow**.  
@@ -318,6 +321,21 @@ This makes the fluid suitable for pixel-art-style games.
 ![](Documents/pixel_1.gif)
 #### PixelBg
 PixelBg makes the area covered by the fluid pixelated as well, giving a more unified style.
+
+### Lighting
+Tick `Lighting → Enable` to let scene lighting affect the liquid, so it no longer "glows" in dark scenes. It is off by default, and when off the look is unchanged; Volumes can override it too.
+Lighting applies only to the **liquid's own color (including gradient colors and foam) and the edge color**; the distorted background, obstructors and occluders are not lit a second time. The demo scene `7 Lighting` shows lit water in a dark scene next to self-lit magma (the magma uses a second Feature with lighting off).
+- **2D Renderer** (Unity 6): lit by `Light2D` (including Freeform, Sprite lights and shadows), using the lighting of the **topmost sorting layer**. If the liquid's sorting layer is not the topmost one and the two layers have different lights, the liquid takes the topmost layer's lighting.
+- **2D Renderer** (Unity 2022.3): **not supported**; the switch has no effect and the liquid stays unlit.
+- **Universal Renderer** (both versions): the liquid is treated as a plane at z = 0 facing the camera and gets diffuse light from the main and additional lights (Forward and Forward+), plus ambient light; no shadows, no specular. With no lights in the scene only ambient light remains, so with a very dark ambient the liquid is dark too, just like 3D objects.
+
+### Using the Universal Renderer
+The plugin supports both the URP 2D Renderer and the Universal Renderer (the default renderer of the URP 3D template). Usage is the same: add `Liquid2DFeature` to the Universal Renderer Data, or just run the Setup Wizard. Differences from the 2D Renderer:
+- **Rendering layer slots**: in the URP 3D template layers 1–7 are taken by Light Layers, so the Setup Wizard creates the two liquid rendering layers in the first free slots (usually 8 / 9). The demo scenes look up the actual slots by the layer names `LiquidObstructor` / `LiquidOccluder` and rewrite their masks, so run the Setup Wizard once before opening them.
+- **Demo scenes**: when a demo scene opens, its camera gets `Liquid2DRenderer2D` or `Liquid2DUniversalRenderer` depending on the type of the project's default renderer. The demo scenes do not need the `com.unity.2d.sprite` package.
+- **Color**: the 3D template enables HDR and post-processing (Tonemapping, Bloom and so on) by default. The fluid is drawn before post-processing, so its colors are affected and can look brighter or greyer than in the 2D template. Adjust the post-processing or the fluid colors if you need them to match.
+- **Lighting**: `Light2D` only works under the 2D Renderer; under the Universal Renderer use 3D lights (see [Lighting](#lighting)).
+- Obstructors and occluders are set up the same way as under the 2D Renderer, with Rendering Layer Masks.
 
 
 ## 💧 Fluid Particle Setup Guide

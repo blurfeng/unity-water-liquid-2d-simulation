@@ -54,6 +54,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - [Distort 扭曲](#distort-扭曲)
   - [Edge 边缘](#edge-边缘)
   - [Pixel 像素化](#pixel-像素化)
+  - [Lighting 光照](#lighting-光照)
+  - [使用 Universal Renderer](#使用-universal-renderer)
 - [💧 流体粒子设置指南](#-流体粒子设置指南)
   - [Sprite 贴图](#sprite-贴图)
   - [粒子尺寸与渲染](#粒子尺寸与渲染)
@@ -81,7 +83,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 使用本流体粒子系统，你可以快速实现2D流体的模拟，包括水、岩浆、石油、泡沫、沙等不同质感的流体。  
 本系统使用**自研的流体粒子物理求解器**（SPH 双密度），**不再依赖 Unity 的物理系统**。粒子是纯数据，没有每个粒子对应的 GameObject，因此可以高效地模拟大量粒子。  
 求解支持 **CPU / GPU 双模式**：CPU 模式基于 Job System + Burst；GPU 模式使用 Compute Shader，数据常驻 GPU，可以**轻松达到数万规模的粒子**并保持高效运行（Win64 Player 实测 16 万粒子仍有约 870 fps，见 [性能基准](#性能基准)）。  
-渲染方面，Unity 6 通过 `Render Graph` 框架，并通过 `GPU Instance` 方式渲染流体粒子；`Unity 2022.3` **不使用 Render Graph**，改用旧的命令式 URP 渲染管线实现，最终效果一致。
+渲染方面，支持 URP 的 **2D Renderer** 与 **Universal Renderer**（URP 3D 模板默认的渲染器）。Unity 6 通过 `Render Graph` 框架，并通过 `GPU Instance` 方式渲染流体粒子；`Unity 2022.3` **不使用 Render Graph**，改用旧的命令式 URP 渲染管线实现，最终效果一致。
 渲染方式类似 SDF 的融合效果，表现出流体的自然效果。  
 实际过程中，通过粒子纹理的透明度叠加和裁剪实现粒子融合效果。相比于严格的 SDF 方法，这种方式在性能和效果上达到了更好的平衡，并且不会随着粒子数量的增加而降低性能。  
 ![](Documents/mix_1.gif)
@@ -95,14 +97,15 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收。       |
 | 多色彩空间混色                    | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
 | 颜色模式（固定 / 梯度）           | 每类粒子可选固定色或按速度 / 密度 / 冲击采样 HDR 渐变，表现流动感、泡沫、浪尖半透等动态色彩。          |
-| URP 2D / Render Graph             | 基于 URP 2D 渲染，性能大幅提升。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 不使用 Render Graph，改用旧的命令式 URP 管线实现，效果一致。                                    |
+| URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer，性能大幅提升。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 不使用 Render Graph，改用旧的命令式 URP 管线实现，效果一致。                                    |
 | GPU Instance                      | 使用 GPU Instance 方式渲染粒子，可以一次渲染大量粒子，支持更多粒子数量。                          |
 | Volume 运行时修改                  | 支持在运行时通过 Volume 修改流体粒子的渲染效果。                                                |
+| 受场景光照影响（可选）             | 2D Renderer 下受 Light2D 影响，Universal Renderer 下受 3D 光源影响；默认关闭。                       |
 
 ## 💻 环境要求
 - `Unity 6000.3` 或更新的版本
 - **`Unity 2022.3` 也已完整支持**（见 [🌳 分支](#-分支)）；源码为**单源设计**，同一套代码通过版本宏同时支持两个引擎版本
-- URP 2D 渲染管线。Unity 6 使用 Render Graph 框架渲染；Unity 2022.3 使用命令式 URP 14 渲染（无 Render Graph），最终效果一致
+- URP 渲染管线，**2D Renderer 或 Universal Renderer** 均可（见 [使用 Universal Renderer](#使用-universal-renderer)）；不支持 Built-in 与 HDRP。Unity 6 使用 Render Graph 框架渲染；Unity 2022.3 使用命令式 URP 14 渲染（无 Render Graph），最终效果一致
 - 与着色器兼容的平台
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时会自动回退到 CPU 模式
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
@@ -190,8 +193,8 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 
 ### 2.添加 Renderer Feature
 演示场景中已经添加好了 Renderer Feature。  
-如果你想在自己的场景中使用此系统，推荐使用**配置向导**：打开 `Tools → Liquid 2D Simulation → Setup Wizard`，点「全部修复」。向导会检查 URP 资产与 2D Renderer、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。  
-你也可以手动在当前的 Renderer 2D Data 中添加 Liquid2D Feature。  
+如果你想在自己的场景中使用此系统，推荐使用**配置向导**：打开 `Tools → Liquid 2D Simulation → Setup Wizard`，点「全部修复」。向导会检查 URP 资产与渲染器（2D Renderer 或 Universal Renderer）、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。  
+你也可以手动在当前的 Renderer 2D Data 或 Universal Renderer Data 中添加 Liquid2D Feature。  
 ![](Documents/rf_1.png)
 
 ### 3.创建流体粒子描述符
@@ -248,7 +251,7 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 > 但是在演示场景中，你会发现阻挡物很好地阻挡了流体粒子。这是因为原本已经配置了正确的 Rendering Layer Mask。  
 > 因为引擎的缓存和机制，它们依旧能够正常工作。但是在你的项目中，这些 Rendering Layer 实际上并不存在。  
 > 在演示场景的 Liquid2DRenderer2D 的 Liquid2DFeature 上，Obstructor Rendering Layer Mask 配置显示为 `Unnamed Layer 1`。  
-> **解决方法**：运行配置向导（`Tools → Liquid 2D Simulation → Setup Wizard`），它会创建 `LiquidObstructor` / `LiquidOccluder` 渲染层（与演示场景一样放在第 1 / 2 层）并分配给 Feature，上面的手动步骤也可以由它一键完成。  
+> **解决方法**：运行配置向导（`Tools → Liquid 2D Simulation → Setup Wizard`），它会在第一个空位创建 `LiquidObstructor` / `LiquidOccluder` 渲染层（2D 模板的工程是第 1 / 2 层，与演示场景一样；URP 3D 模板的第 1～7 层被 Light Layer 占用，会落在第 8 / 9 层，打开演示场景时会按层名自动改写掩码）并分配给 Feature，上面的手动步骤也可以由它一键完成。  
 
 > [!IMPORTANT]
 > 这里的 Rendering Layer 只影响**渲染层面的遮挡顺序**（流体画在物体前面还是后面），**并不会真正阻挡流体的流动**。  
@@ -318,6 +321,21 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 ![](Documents/pixel_1.gif)
 #### PixelBg 像素化背景
 像素化背景可以让流体覆盖的区域也呈现像素化效果，使风格更统一。
+
+### Lighting 光照
+勾选 `Lighting → Enable` 后，液体会受场景光照影响，在暗场景里不再"发光"。默认关闭，关闭时外观与以前相同；也可以通过 Volume 覆盖。
+光照只作用在**液体本色（含梯度颜色、泡沫）与边缘色**上；扭曲后的背景、阻挡物和遮挡物不会被再照一次。演示场景 `7 Lighting` 展示了暗场景里受光的水和自发光的岩浆（岩浆用的是另一个不开光照的 Feature）。
+- **2D Renderer**（Unity 6）：受 `Light2D` 影响（含 Freeform、Sprite 光与阴影），使用的是**最上层 sorting layer** 的光照。液体所在的 sorting layer 不是最上层、且两层的灯不同时，液体取的是最上层的光照。
+- **2D Renderer**（Unity 2022.3）：**不支持**，开关无效果，液体保持不受光。
+- **Universal Renderer**（两个版本都支持）：液体当作 z=0 的平面、法线朝向相机，计算主光源与附加光源（Forward 与 Forward+ 都支持）的漫反射，再加环境光；不接收阴影，没有高光。场景里没有光源时只剩环境光，环境光很暗时液体也会很暗，与 3D 物体一致。
+
+### 使用 Universal Renderer
+插件同时支持 URP 的 2D Renderer 与 Universal Renderer（URP 3D 模板的默认渲染器）。用法相同：把 `Liquid2DFeature` 加到 Universal Renderer Data 上，或直接运行配置向导。与 2D Renderer 的区别：
+- **渲染层位置**：URP 3D 模板的第 1～7 层被 Light Layer 占用，配置向导会把流体用的两个渲染层建在第一个空位（通常是第 8 / 9 层）。演示场景按层名 `LiquidObstructor` / `LiquidOccluder` 查出实际位号并改写掩码，所以要先运行一次配置向导再打开演示场景。
+- **演示场景**：打开演示场景时会按工程默认渲染器的类型，给相机选用 `Liquid2DRenderer2D` 或 `Liquid2DUniversalRenderer`。演示场景不依赖 `com.unity.2d.sprite` 包。
+- **颜色**：3D 模板默认开启 HDR 与后处理（Tonemapping、Bloom 等），流体在后处理之前绘制，颜色会受它们影响，与 2D 模板下相比可能偏亮或偏灰。需要一致时请调整后处理或流体颜色。
+- **光照**：`Light2D` 只在 2D Renderer 下有效；Universal Renderer 下请用 3D 光源（见 [Lighting 光照](#lighting-光照)）。
+- 阻挡物、遮挡物的配置与 2D Renderer 相同，都用 Rendering Layer Mask。
 
 
 ## 💧 流体粒子设置指南

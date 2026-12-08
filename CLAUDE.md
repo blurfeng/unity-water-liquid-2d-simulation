@@ -78,7 +78,7 @@ There are **no per-particle GameObjects**. Particles are rows in Structure-of-Ar
 
 ### Rendering — URP Render Graph (`Runtime/Source/Systems/`)
 
-- **`Liquid2DFeature.cs`** — `ScriptableRendererFeature` added to the URP 2D Renderer Data; creates the pass.
+- **`Liquid2DFeature.cs`** — `ScriptableRendererFeature` added to the URP 2D Renderer Data or Universal Renderer Data (both are supported); creates the pass.
 - **`Liquid2DPass.cs`** — `ScriptableRenderPass` at `RenderPassEvent.AfterRenderingTransparents`. Per frame:
   grab camera color as background (`GrabAsBg`) → draw particles (reads sim data, not Transforms) → iterative
   blur with a "core keep" overlay (approximate SDF fusion) → render obstructor/occluder Rendering-Layer
@@ -108,7 +108,7 @@ Supporting pieces:
   `Liquid2DBlur`, `Liquid2DEffect`, plus `CombineTwo`/`GrabAsBg`/`Clone` blit helpers; resolved by
   `Shader.Find("Custom/URP/2D/...")`.
 
-Scene wiring: add `Liquid2DFeature` to the URP 2D Renderer Data, and configure **Rendering Layer Masks**
+Scene wiring: add `Liquid2DFeature` to the URP 2D Renderer Data or Universal Renderer Data, and configure **Rendering Layer Masks**
 (not sorting layers) for obstructors (block flow) and occluders (cover but don't block).
 
 ## Conventions / gotchas

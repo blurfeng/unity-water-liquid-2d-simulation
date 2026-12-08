@@ -41,13 +41,14 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 丰富的流体材质      | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
 | 场景交互            | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收。       |
 | 多色彩空间混色      | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
-| URP 2D / Render Graph | 基于 URP 2D 渲染。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 改用旧的命令式 URP 管线，效果一致。 |
+| URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 改用旧的命令式 URP 管线，效果一致。 |
 | GPU Instance        | 使用 GPU Instance 方式渲染粒子，可一次渲染大量粒子。                                            |
 | Volume 运行时修改   | 支持在运行时通过 Volume 修改流体粒子的渲染效果。                                                |
+| 受场景光照（可选）  | 2D Renderer 下受 Light2D 影响，Universal Renderer 下受 3D 光源影响；默认关闭。                    |
 
 ### 环境要求
 - `Unity 6000.2` 或更新版本；**`Unity 2022.3` 也已完整支持**（同一套代码通过版本宏支持两个引擎版本）。
-- URP 2D 渲染管线（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
+- URP 渲染管线，**2D Renderer 或 Universal Renderer** 均可，不支持 Built-in 与 HDRP（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
 - GPU 求解模式需要平台支持 `Compute Shader`；不支持时自动回退 CPU。
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
 - WebGL **不正式支持**：流体能正常显示，但 WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，性能有限，只适合几千个粒子。网页端推荐用 WebGPU。
@@ -67,7 +68,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 
 ### 快速上手
 1. 首次导入后会弹出**欢迎窗口**（之后可从 `Tools → Liquid 2D Simulation → Welcome` 打开），可以直接打开演示场景。
-2. 在自己的场景中使用：打开 `Tools → Liquid 2D Simulation → Setup Wizard`（**配置向导**），点"全部修复"。向导会检查 URP 资产与 2D Renderer、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。
+2. 在自己的场景中使用：打开 `Tools → Liquid 2D Simulation → Setup Wizard`（**配置向导**），点"全部修复"。向导会检查 URP 资产与渲染器（2D Renderer 或 Universal Renderer）、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。
 3. 在 `Project` 窗口右键 `Create → Liquid2D → Particle Descriptor` 创建**流体粒子描述符**，配置半径、渲染、物理材质与混色（见下文）。`Resources/Materials/`、`Resources/Textures/` 下有可直接使用的材质与贴图。
 4. 场景中新建空物体添加 `Liquid 2D/Gameplay/Liquid 2D Spawner`（`Liquid2DSpawner`），或使用 `Resources/Prefabs/` 下的预制体（建议创建变体再改），在 `Liquid Particles` 列表引用描述符，进入 Play 即可喷射流体。
 5. 用 `Liquid2DCollider` 碰撞器挡住流体，并为场景物体设置渲染层，让流体被正确遮挡（见下一节）。
@@ -75,7 +76,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 > 所有参数在 Inspector 中都有三语 Tooltip，下文只讲重点。
 
 ### Renderer Feature 与渲染层
-`Liquid2DFeature` 添加在 URP 的 **2D Renderer Data** 上，负责把粒子渲染成连贯的流体。流体在 `AfterRenderingTransparents` 绘制，因此需要用 **Rendering Layer Mask**（不是 Sorting Layer）告诉它哪些物体在流体前面：
+`Liquid2DFeature` 添加在 URP 的 **2D Renderer Data** 或 **Universal Renderer Data** 上，负责把粒子渲染成连贯的流体。流体在 `AfterRenderingTransparents` 绘制，因此需要用 **Rendering Layer Mask**（不是 Sorting Layer）告诉它哪些物体在流体前面：
 - **阻挡（Obstructor）**：挡板、管道、容器、地形等。Feature 的 `Obstructor Rendering Layer Mask` 选阻挡层，再在这些物体 `Sprite Renderer → Additional Settings → Rendering Layer Mask` 中勾选同一层。未设置时流体会画在它们上面。
 - **遮挡（Occluder）**：玻璃瓶正面、地形正面等，盖在流体上但不影响流动。用 `Occluder Rendering Layer Mask` 配置，方法同上。
 - 渲染层入口：Unity 6 在 `Project Settings → Tags and Layers → Rendering Layers`；Unity 2022.3 在 `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`。配置向导会自动处理。
@@ -89,6 +90,9 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `Distort`：扭曲模拟折射，透明流体可见背后画面被扭曲；不透明流体建议关闭。
 - `Edge`：`Edge Intensity` / `Edge Color` 强调边缘，可做菲涅尔或发光边。
 - `Pixel` / `PixelBg`：像素化流体（及其覆盖区域的背景），适合像素风游戏。
+- `Lighting`：让液体受场景光照影响（默认关），只作用于液体本色与边缘色，背景、阻挡物、遮挡物不受二次光照。2D Renderer 下受 `Light2D` 影响，取最上层 sorting layer 的光照（仅 Unity 6；2022.3 的 2D Renderer 不支持）；Universal Renderer 下把液体当作 z=0、朝向相机的平面，算主光源与附加光源的漫反射加环境光，不接阴影。见演示场景 `7 Lighting`。
+
+**Universal Renderer**（URP 3D 模板）：用法与 2D Renderer 相同。3D 模板的第 1～7 渲染层被 Light Layer 占用，配置向导会把流体层建在第一个空位（通常是 8 / 9），演示场景按层名自动改写掩码，所以先运行一次配置向导再打开演示场景；演示场景按默认渲染器类型选用 `Liquid2DRenderer2D` 或 `Liquid2DUniversalRenderer`。3D 模板默认开 HDR 与后处理，流体颜色可能偏亮或偏灰；`Light2D` 在 Universal Renderer 下无效，请用 3D 光源。
 
 **nameTag 与 Volume**：描述符、Feature、Volume 通过 `nameTag` 关联。粒子的 `nameTag` 为空时会被所有 Feature 渲染；填写后只由同名 Feature 渲染。`Liquid2DVolume` 可在运行时按 `nameTag` 覆盖对应 Feature 的渲染设置。
 
@@ -156,13 +160,14 @@ With its rich set of configuration parameters, you can freely create water, lava
 | Rich fluid materials  | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
 | Scene interaction     | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), and dead zones for recycling. |
 | Multi color-space mixing | Fluids of different colors mix when they meet, with three algorithms: Oklab / RYB / LinearRgb.          |
-| URP 2D / Render Graph | Built on URP 2D. Unity 6 uses the new Render Graph framework; Unity 2022.3 uses the classic imperative URP pipeline, with the same result. |
+| URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer. Unity 6 uses the new Render Graph framework; Unity 2022.3 uses the classic imperative URP pipeline, with the same result. |
 | GPU Instancing        | Particles are rendered with GPU Instancing, drawing large numbers of particles in one pass.                    |
 | Runtime tweaking via Volume | Modify the fluid particles' rendering effects at runtime through Volumes.                                |
+| Scene lighting (optional) | Lit by Light2D under the 2D Renderer and by 3D lights under the Universal Renderer; off by default.        |
 
 ### Requirements
 - `Unity 6000.2` or newer; **`Unity 2022.3` is also fully supported** (one codebase supports both engine versions via version macros).
-- URP 2D rendering pipeline (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
+- URP with the **2D Renderer or the Universal Renderer**; Built-in and HDRP are not supported (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
 - GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU otherwise.
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
 - WebGL is **not officially supported**: the liquid renders correctly, but WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web; performance is limited and it only suits a few thousand particles. For the web, WebGPU is recommended.
@@ -182,7 +187,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 
 ### Quick Start
 1. A **Welcome window** pops up after the first import (reopen it from `Tools → Liquid 2D Simulation → Welcome`); you can open the demo scenes from there.
-2. To use it in your own scene, open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and 2D Renderer, adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.
+2. To use it in your own scene, open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and the renderer (2D Renderer or Universal Renderer), adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.
 3. In the `Project` window, `Create → Liquid2D → Particle Descriptor` to make a **fluid particle descriptor**, then configure radius, rendering, physics material and mixing (see below). Ready-to-use materials and textures are under `Resources/Materials/` and `Resources/Textures/`.
 4. Add `Liquid 2D/Gameplay/Liquid 2D Spawner` (`Liquid2DSpawner`) to an empty GameObject, or use the prefab under `Resources/Prefabs/` (make a variant before editing), reference the descriptor in its `Liquid Particles` list, and enter Play mode to eject fluid.
 5. Block the fluid with `Liquid2DCollider` colliders, and set rendering layers on scene objects so the fluid is occluded correctly (next section).
@@ -190,7 +195,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 > Every parameter has a trilingual Inspector tooltip; this document covers the essentials.
 
 ### Renderer Feature and rendering layers
-`Liquid2DFeature` is added to the URP **2D Renderer Data** and turns the particles into a continuous fluid. The fluid is drawn at `AfterRenderingTransparents`, so **Rendering Layer Masks** (not sorting layers) tell it which objects are in front of it:
+`Liquid2DFeature` is added to the URP **2D Renderer Data** or **Universal Renderer Data** and turns the particles into a continuous fluid. The fluid is drawn at `AfterRenderingTransparents`, so **Rendering Layer Masks** (not sorting layers) tell it which objects are in front of it:
 - **Obstructors**: baffles, pipes, containers, terrain. Pick the obstructor layer in the Feature's `Obstructor Rendering Layer Mask`, then tick the same layer in each object's `Sprite Renderer → Additional Settings → Rendering Layer Mask`. Without it, the fluid draws over them.
 - **Occluders**: the front of a glass bottle, terrain foreground — they cover the fluid without affecting the flow. Configure `Occluder Rendering Layer Mask` the same way.
 - Where the layers live: Unity 6 in `Project Settings → Tags and Layers → Rendering Layers`; Unity 2022.3 in `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`. The Setup Wizard handles this for you.
@@ -204,6 +209,9 @@ Main rendering settings:
 - `Distort`: refraction; the background behind transparent fluid is distorted. Turn it off for opaque fluids.
 - `Edge`: `Edge Intensity` / `Edge Color` emphasize the edge for a Fresnel-like or glowing rim.
 - `Pixel` / `PixelBg`: pixelate the fluid (and the background it covers) for pixel-art games.
+- `Lighting`: lets scene lighting affect the liquid (off by default). It applies only to the liquid's own color and the edge color; the background, obstructors and occluders are not lit twice. Under the 2D Renderer the liquid is lit by `Light2D`, using the topmost sorting layer's lighting (Unity 6 only; not supported by the 2D Renderer on 2022.3). Under the Universal Renderer it is treated as a plane at z = 0 facing the camera, with diffuse light from the main and additional lights plus ambient, and no shadows. See the demo scene `7 Lighting`.
+
+**Universal Renderer** (URP 3D template): used the same way as the 2D Renderer. In the 3D template rendering layers 1–7 are taken by Light Layers, so the Setup Wizard creates the liquid layers in the first free slots (usually 8 / 9) and the demo scenes rewrite their masks by layer name; run the Setup Wizard once before opening the demo scenes. Each demo scene picks `Liquid2DRenderer2D` or `Liquid2DUniversalRenderer` by the type of the default renderer. The 3D template enables HDR and post-processing, which can make the fluid look brighter or greyer; `Light2D` has no effect under the Universal Renderer, so use 3D lights.
 
 **nameTag and Volumes**: descriptors, Features and Volumes are linked by `nameTag`. Particles with an empty `nameTag` are drawn by every Feature; a set tag restricts them to the Feature with the same tag. `Liquid2DVolume` overrides the matching Feature's rendering settings at runtime.
 
@@ -271,13 +279,14 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | 豊富な流体マテリアル  | 粘性・表面張力・摩擦・反発・重力スケール・浮力密度などを設定可能。水 / マグマ / 泡 / 砂のプリセットを内蔵。 |
 | シーンインタラクション | 自社製コライダーによる流体ブロック、双方向の剛体カップリング（押し流し / 浮力）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収。 |
 | 複数色空間での混色    | 異なる色の流体が出会うと混色。Oklab / RYB / LinearRgb の 3 種類に対応。                          |
-| URP 2D / Render Graph | URP 2D をベースに描画。Unity 6 は新しい Render Graph、Unity 2022.3 は従来の命令型 URP パイプラインで実装しますが、表現は同じです。 |
+| URP 2D / Universal / Render Graph | URP 2D Renderer と Universal Renderer に対応。Unity 6 は新しい Render Graph、Unity 2022.3 は従来の命令型 URP パイプラインで実装しますが、表現は同じです。 |
 | GPU Instance          | GPU Instance 方式でパーティクルを描画し、一度に大量のパーティクルを描画。                        |
 | Volume による実行時変更 | 実行時に Volume を通じて流体パーティクルの描画効果を変更可能。                                  |
+| シーンのライティング（任意） | 2D Renderer では Light2D、Universal Renderer では 3D ライトの影響を受けます。既定はオフ。 |
 
 ### 動作環境
 - `Unity 6000.2` 以降；**`Unity 2022.3` も完全対応**（同一コードがバージョンマクロで両エンジンに対応）。
-- URP 2D レンダーパイプライン（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
+- URP の **2D Renderer または Universal Renderer**。Built-in と HDRP には非対応（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
 - GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要。非対応時は自動的に CPU へフォールバック。
 - WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
 - WebGL は**正式サポート外**です：流体は正しく表示されますが、WebGL 2 には Compute Shader がないため CPU モードへフォールバックし、Web ではシングルスレッドで動作するので性能が限られ、数千パーティクル程度にしか向きません。Web では WebGPU を推奨します。
@@ -297,7 +306,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 
 ### クイックスタート
 1. 初回インポート後に**ウェルカムウィンドウ**が開きます（`Tools → Liquid 2D Simulation → Welcome` からいつでも開けます）。ここからデモシーンを開けます。
-2. 自分のシーンで使うには `Tools → Liquid 2D Simulation → Setup Wizard`（**セットアップウィザード**）を開き、「すべて修正」を押します。URP アセットと 2D Renderer の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。
+2. 自分のシーンで使うには `Tools → Liquid 2D Simulation → Setup Wizard`（**セットアップウィザード**）を開き、「すべて修正」を押します。URP アセットとレンダラー（2D Renderer または Universal Renderer）の確認、`Liquid2DFeature` の追加、レンダリングレイヤー（`LiquidObstructor` / `LiquidOccluder`）の作成と割り当て、カメラの Renderer 設定、Volume の確認を行います。設定を書き換える前に変更内容を一覧表示し、確認を求めます。
 3. `Project` ウィンドウで `Create → Liquid2D → Particle Descriptor` から**流体パーティクルディスクリプタ**を作成し、半径・描画・物理マテリアル・混色を設定します（後述）。`Resources/Materials/`・`Resources/Textures/` にすぐ使えるマテリアルとテクスチャがあります。
 4. 空の GameObject に `Liquid 2D/Gameplay/Liquid 2D Spawner`（`Liquid2DSpawner`）を追加するか、`Resources/Prefabs/` のプレハブを使い（編集前にバリアントの作成を推奨）、`Liquid Particles` リストでディスクリプタを参照して Play モードに入ると流体が噴射されます。
 5. `Liquid2DCollider` で流体をせき止め、シーンのオブジェクトにレンダリングレイヤーを設定して正しく遮蔽されるようにします（次節）。
@@ -305,7 +314,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 > すべてのパラメータに 3 言語の Inspector ツールチップがあります。本書では要点のみ説明します。
 
 ### Renderer Feature とレンダリングレイヤー
-`Liquid2DFeature` は URP の **2D Renderer Data** に追加し、パーティクルを連続した流体として描画します。流体は `AfterRenderingTransparents` で描画されるため、流体の手前にあるオブジェクトは **Rendering Layer Mask**（Sorting Layer ではありません）で指定します。
+`Liquid2DFeature` は URP の **2D Renderer Data** または **Universal Renderer Data** に追加し、パーティクルを連続した流体として描画します。流体は `AfterRenderingTransparents` で描画されるため、流体の手前にあるオブジェクトは **Rendering Layer Mask**（Sorting Layer ではありません）で指定します。
 - **遮断（Obstructor）**：仕切り板、パイプ、容器、地形など。Feature の `Obstructor Rendering Layer Mask` で遮断レイヤーを選び、各オブジェクトの `Sprite Renderer → Additional Settings → Rendering Layer Mask` で同じレイヤーにチェックします。未設定だと流体がその上に描画されます。
 - **遮蔽（Occluder）**：ガラス瓶の前面、地形の前景など。流れには影響せず流体の上を覆います。`Occluder Rendering Layer Mask` で同様に設定します。
 - レイヤーの設定場所：Unity 6 は `Project Settings → Tags and Layers → Rendering Layers`、Unity 2022.3 は `Project Settings → Graphics → URP Global Settings → Rendering Layers (3D)`。セットアップウィザードが自動で処理します。
@@ -319,6 +328,9 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `Distort`：屈折表現。透明な流体の背後が歪みます。不透明な流体では無効を推奨。
 - `Edge`：`Edge Intensity` / `Edge Color` で縁を強調し、フレネル風や発光する縁を作れます。
 - `Pixel` / `PixelBg`：流体（と覆われた背景）をピクセル化し、ピクセルアートのゲームに合わせます。
+- `Lighting`：液体がシーンのライティングの影響を受けるようにします（既定はオフ）。かかるのは液体本来の色とエッジ色だけで、背景・障害物・遮蔽物には二重にかかりません。2D Renderer では `Light2D` の影響を受け、最上位の Sorting Layer のライティングを使います（Unity 6 のみ。2022.3 の 2D Renderer は非対応）。Universal Renderer では液体を z = 0 のカメラ向きの平面として扱い、メイン・追加ライトの拡散光に環境光を加えます（影なし）。デモシーン `7 Lighting` を参照。
+
+**Universal Renderer**（URP 3D テンプレート）：使い方は 2D Renderer と同じです。3D テンプレートでは第 1～7 レンダリングレイヤーが Light Layer で使われているため、セットアップウィザードは流体用レイヤーを最初の空きスロット（通常は 8 / 9）に作成し、デモシーンはレイヤー名でマスクを書き換えます。デモシーンを開く前にセットアップウィザードを一度実行してください。デモシーンは既定のレンダラーの種類に応じて `Liquid2DRenderer2D` または `Liquid2DUniversalRenderer` を使います。3D テンプレートは HDR とポストプロセスが既定で有効なため、流体が明るく、または灰色がかって見えることがあります。`Light2D` は Universal Renderer では効かないので 3D ライトを使ってください。
 
 **nameTag と Volume**：ディスクリプタ・Feature・Volume は `nameTag` で結び付きます。`nameTag` が空のパーティクルはすべての Feature で描画され、設定すると同じタグの Feature だけで描画されます。`Liquid2DVolume` は実行時に、対応する Feature の描画設定を上書きします。
 

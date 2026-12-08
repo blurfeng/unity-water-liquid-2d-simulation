@@ -30,7 +30,7 @@ Pro 是 [Liquid 2D Simulation](./README.md) 的付费编辑器工具与工作流
 ## 📦 安装
 
 - 从 Asset Store 导入 Pro 包即可，不需要另装 Free。Free 在 `Assets/Plugins/Liquid2DSimulation/`，Pro 在 `Assets/Plugins/Liquid2DSimulationPro/`。
-- 支持 Unity 6（URP 17）与 Unity 2022.3（URP 14）；渲染管线要求与 Free 相同（URP 2D Renderer）。
+- 支持 Unity 6（URP 17）与 Unity 2022.3（URP 14）；渲染管线要求与 Free 相同（URP 2D Renderer 或 Universal Renderer）。
 - 首次使用先按 Free 的欢迎窗口运行**配置向导**，把 Renderer Feature 与渲染层配好。
 
 > [!IMPORTANT]
@@ -52,7 +52,7 @@ Pro 的工具都在菜单 `Tools/Liquid 2D Simulation/` 下：
 Pro 不附带现成的场景文件，而是在预设库里一键生成展示场景：打开 `Tools/Liquid 2D Simulation/Preset Library`，点窗口下方的「生成展示场景」。确认后它会：
 
 - 把全部预设的描述符复制到「生成目录/Showcase/<预设名>/」（默认 `Assets/Liquid2D Presets/Showcase/`），已有的副本直接沿用。
-- 为还没有对应 Feature 的 NameTag，在流体用的 2D Renderer 上新建 Liquid2DFeature（缺渲染层时一并创建）。
+- 为还没有对应 Feature 的 NameTag，在流体用的渲染器（2D Renderer 或 Universal Renderer）上新建 Liquid2DFeature（缺渲染层时一并创建）。
 - 新建并打开场景 `Liquid2D Preset Showcase.unity`：每种液体一个容器（每个最多喷 700 个粒子），水里放一个漂浮物，最后一格是粒子列表为空的 `PresetSpawner`，另有 `Liquid2DPhysicsConfig`、鼠标交互和销毁区域。再点一次会覆盖这个场景。
 
 场景是在你的工程里用代码搭的，生成后直接进 Play 就能看到全部液体，Unity 6 与 2022.3 的结果相同。按下面的顺序体验 Pro 的工作流：
@@ -78,7 +78,7 @@ Pro 不附带现成的场景文件，而是在预设库里一键生成展示场�
 
 两个操作都会先弹框列出将要做的全部修改，确认后才执行；Play 模式中不可用。
 
-- **生成资产**：把预设的描述符复制到「生成目录/预设名」下（目录已存在时加序号），副本的 NameTag 设为预设的 NameTag。当前 URP 资产里没有同 NameTag 的 Liquid2DFeature 时，在流体用的 2D Renderer 上新建一个，外观取自预设，阻挡 / 遮挡层指向 `LiquidObstructor` / `LiquidOccluder`（缺层时一并创建），名为 `Liquid2DFeature <NameTag>`；已有就沿用，不改它的设置。
+- **生成资产**：把预设的描述符复制到「生成目录/预设名」下（目录已存在时加序号），副本的 NameTag 设为预设的 NameTag。当前 URP 资产里没有同 NameTag 的 Liquid2DFeature 时，在流体用的渲染器（2D Renderer 或 Universal Renderer）上新建一个，外观取自预设，阻挡 / 遮挡层指向 `LiquidObstructor` / `LiquidOccluder`（缺层时一并创建），名为 `Liquid2DFeature <NameTag>`；已有就沿用，不改它的设置。
 - **应用到当前场景**：在「生成资产」的基础上，把粒子列表放进场景。选中了场景里的 `Liquid2DSpawner` 就替换它的粒子列表（可 Ctrl+Z 撤销），否则在 Scene 视图中心新建一个 Spawner。「生成目录/预设名」下已有副本时直接复用，不重复复制。
 - **生成目录**：默认 `Assets/Liquid2D Presets/`，可以在窗口里改（只接受 Assets 下的文件夹），按工程记在本机。
 

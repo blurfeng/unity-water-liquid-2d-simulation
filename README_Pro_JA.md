@@ -30,7 +30,7 @@ Pro は [Liquid 2D Simulation](./README_JA.md) の有料エディタツール・
 ## 📦 インストール
 
 - Asset Store から Pro パッケージをインポートするだけで、Free を別途インストールする必要はありません。Free は `Assets/Plugins/Liquid2DSimulation/`、Pro は `Assets/Plugins/Liquid2DSimulationPro/` に入ります。
-- Unity 6（URP 17）と Unity 2022.3（URP 14）に対応。レンダーパイプラインの要件は Free と同じ（URP 2D Renderer）です。
+- Unity 6（URP 17）と Unity 2022.3（URP 14）に対応。レンダーパイプラインの要件は Free と同じ（URP 2D Renderer または Universal Renderer）です。
 - 初めて使うときは、Free のウェルカムウィンドウから**セットアップウィザード**を実行し、Renderer Feature とレンダリングレイヤーを設定してください。
 
 > [!IMPORTANT]
@@ -52,7 +52,7 @@ Pro のツールはすべてメニュー `Tools/Liquid 2D Simulation/` にあり
 Pro には既成のシーンファイルは同梱せず、プリセットライブラリからワンクリックで展示シーンを生成します。`Tools/Liquid 2D Simulation/Preset Library` を開き、ウィンドウ下部の「展示シーンを生成」をクリックします。確認後、次の処理を行います：
 
 - 全プリセットのディスクリプタを「生成先/Showcase/<プリセット名>/」（既定は `Assets/Liquid2D Presets/Showcase/`）にコピーします。既存のコピーはそのまま使います。
-- Feature がまだない NameTag について、流体用の 2D Renderer に Liquid2DFeature を追加します（不足しているレンダリングレイヤーも作成）。
+- Feature がまだない NameTag について、流体用のレンダラー（2D Renderer または Universal Renderer）に Liquid2DFeature を追加します（不足しているレンダリングレイヤーも作成）。
 - シーン `Liquid2D Preset Showcase.unity` を作成して開きます：液体ごとに 1 つの容器（それぞれ最大 700 粒子を噴射）、水に浮かぶ浮遊物、粒子リストが空の `PresetSpawner` を置いた最後のマス、さらに `Liquid2DPhysicsConfig`、マウス操作、破棄領域。もう一度クリックするとこのシーンを上書きします。
 
 シーンはプロジェクト内でコードによって組み立てるため、生成後すぐに Play に入ればすべての液体が表示され、Unity 6 と 2022.3 で結果は同じです。次の順番で Pro のワークフローを試せます：
@@ -78,7 +78,7 @@ Pro には既成のシーンファイルは同梱せず、プリセットライ�
 
 どちらの操作も、実行前に行う変更をすべてダイアログに表示し、確認後に実行します。Play モード中は使えません。
 
-- **アセットを生成**：プリセットのディスクリプタを「生成先/プリセット名」にコピーし（フォルダがすでにある場合は連番を付加）、コピーの NameTag をプリセットの NameTag にします。現在の URP アセットに同じ NameTag の Liquid2DFeature がない場合は、流体用の 2D Renderer に新しく追加します。外観はプリセットから取り、障害物 / 遮蔽レイヤーは `LiquidObstructor` / `LiquidOccluder`（なければ作成）、名前は `Liquid2DFeature <NameTag>` です。既存の Feature はそのまま使い、設定は変えません。
+- **アセットを生成**：プリセットのディスクリプタを「生成先/プリセット名」にコピーし（フォルダがすでにある場合は連番を付加）、コピーの NameTag をプリセットの NameTag にします。現在の URP アセットに同じ NameTag の Liquid2DFeature がない場合は、流体用のレンダラー（2D Renderer または Universal Renderer）に新しく追加します。外観はプリセットから取り、障害物 / 遮蔽レイヤーは `LiquidObstructor` / `LiquidOccluder`（なければ作成）、名前は `Liquid2DFeature <NameTag>` です。既存の Feature はそのまま使い、設定は変えません。
 - **シーンに適用**：上と同じ処理のあと、粒子リストをシーンに入れます。シーンの `Liquid2DSpawner` を選択していればその粒子リストを置き換え（Ctrl+Z 可）、そうでなければ Scene ビューの中央に新しいスポナーを作成します。「生成先/プリセット名」にコピーがすでにあれば再利用し、重複してコピーしません。
 - **生成先**：既定は `Assets/Liquid2D Presets/`。ウィンドウで変更できます（Assets 以下のフォルダのみ）。プロジェクトごとにこのマシンに記録されます。
 

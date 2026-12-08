@@ -30,7 +30,7 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
 ## 📦 Installation
 
 - Import the Pro package from the Asset Store; there is no need to install Free separately. Free lives in `Assets/Plugins/Liquid2DSimulation/`, Pro in `Assets/Plugins/Liquid2DSimulationPro/`.
-- Supports Unity 6 (URP 17) and Unity 2022.3 (URP 14); the render pipeline requirement is the same as Free (URP 2D Renderer).
+- Supports Unity 6 (URP 17) and Unity 2022.3 (URP 14); the render pipeline requirement is the same as Free (URP 2D Renderer or Universal Renderer).
 - On first use, run the **Setup Wizard** from Free's welcome window to set up the Renderer Feature and rendering layers.
 
 > [!IMPORTANT]
@@ -52,7 +52,7 @@ All Pro tools are under the `Tools/Liquid 2D Simulation/` menu:
 Pro ships no ready-made scene file; instead the Preset Library builds a showcase scene in one click. Open `Tools/Liquid 2D Simulation/Preset Library` and click **Generate Showcase** near the bottom of the window. After you confirm, it:
 
 - Copies every preset's descriptors into "output folder/Showcase/<preset name>/" (`Assets/Liquid2D Presets/Showcase/` by default), reusing copies that already exist.
-- Adds a Liquid2DFeature to the 2D Renderer used for liquids for each NameTag that has none yet (creating missing rendering layers too).
+- Adds a Liquid2DFeature to the renderer used for liquids (2D Renderer or Universal Renderer) for each NameTag that has none yet (creating missing rendering layers too).
 - Creates and opens the scene `Liquid2D Preset Showcase.unity`: one container per liquid (each spawns at most 700 particles), a floating box in the water, a last cell holding `PresetSpawner` with an empty particle list, plus a `Liquid2DPhysicsConfig`, mouse interaction and a dead zone. Clicking again overwrites this scene.
 
 The scene is built in code inside your project, so every liquid shows as soon as you enter Play mode, and the result is the same on Unity 6 and 2022.3. Try the Pro workflow in this order:
@@ -78,7 +78,7 @@ Menu `Tools/Liquid 2D Simulation/Preset Library`. From top to bottom, the window
 
 Both actions first show a dialog listing every change they will make, and run only after you confirm. They are unavailable in Play mode.
 
-- **Generate Assets**: copies the preset's descriptors into "output folder/preset name" (a number is appended if that folder exists) and sets the copies' NameTag to the preset's. If the current URP asset has no Liquid2DFeature with that NameTag, a new one is added to the 2D Renderer used for liquids, with the look taken from the preset, the obstructor / occluder layers set to `LiquidObstructor` / `LiquidOccluder` (created if missing), and named `Liquid2DFeature <NameTag>`. An existing Feature is reused as-is.
+- **Generate Assets**: copies the preset's descriptors into "output folder/preset name" (a number is appended if that folder exists) and sets the copies' NameTag to the preset's. If the current URP asset has no Liquid2DFeature with that NameTag, a new one is added to the renderer used for liquids (2D Renderer or Universal Renderer), with the look taken from the preset, the obstructor / occluder layers set to `LiquidObstructor` / `LiquidOccluder` (created if missing), and named `Liquid2DFeature <NameTag>`. An existing Feature is reused as-is.
 - **Apply to Scene**: does the same, then puts the particle list into the scene. If a `Liquid2DSpawner` in the scene is selected, its particle list is replaced (Ctrl+Z works); otherwise a new Spawner is created at the centre of the Scene view. Copies already in "output folder/preset name" are reused, not copied again.
 - **Output Folder**: `Assets/Liquid2D Presets/` by default; change it in the window (only folders under Assets are accepted). Remembered per project on this machine.
 
