@@ -131,11 +131,11 @@ The plugin comes in two editions, Free and Pro:
 | All runtime features (physics, rendering, interaction, spawners) | ✓                         | ✓ (includes the full Free)       |
 | Setup Wizard, Welcome window                 | ✓                                             | ✓                                |
 | Pro editor tools (liquid preset library, debug / tuning windows; see the [Pro Guide](./README_Pro_EN.md)) | — | ✓                          |
-| Where to get it                              | GitHub (UPM / Releases), Asset Store (coming soon) | Asset Store (coming soon)   |
+| Where to get it                              | GitHub (UPM / Releases), [Asset Store](https://assetstore.unity.com/packages/slug/441370) | [Asset Store](https://assetstore.unity.com/packages/slug/441550) |
 | Supported Unity versions                     | Unity 6, Unity 2022.3                         | Unity 6, Unity 2022.3            |
 
 - **Free contains every runtime feature**: your game can use the full fluid effect with Free alone. Pro is a paid layer of editor tools and workflow that speeds up production and supports the project. See the [Pro Guide](./README_Pro_EN.md) for how to use Pro.
-- **Store links**: both editions are coming soon to the Asset Store; the links will be added here once they are live.
+- **Store links**: [Liquid 2D Simulation (Free)](https://assetstore.unity.com/packages/slug/441370), [Liquid 2D Simulation Pro](https://assetstore.unity.com/packages/slug/441550).
 - The Pro package **includes the full Free**, so just import it; you don't need to install Free separately.
 
 > [!IMPORTANT]

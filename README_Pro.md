@@ -29,7 +29,7 @@ Pro 是 [Liquid 2D Simulation](./README.md) 的付费编辑器工具与工作流
 
 ## 📦 安装
 
-- 从 Asset Store 导入 Pro 包即可，不需要另装 Free。Free 在 `Assets/Plugins/Liquid2DSimulation/`，Pro 在 `Assets/Plugins/Liquid2DSimulationPro/`。
+- 从 [Asset Store](https://assetstore.unity.com/packages/slug/441550) 导入 Pro 包即可，不需要另装 Free。Free 在 `Assets/Plugins/Liquid2DSimulation/`，Pro 在 `Assets/Plugins/Liquid2DSimulationPro/`。
 - 支持 Unity 6（URP 17）与 Unity 2022.3（URP 14）；渲染管线要求与 Free 相同（URP 2D Renderer 或 Universal Renderer）。
 - 首次使用先按 Free 的欢迎窗口运行**配置向导**，把 Renderer Feature 与渲染层配好。
 

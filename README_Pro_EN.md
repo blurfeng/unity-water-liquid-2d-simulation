@@ -29,7 +29,7 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
 
 ## 📦 Installation
 
-- Import the Pro package from the Asset Store; there is no need to install Free separately. Free lives in `Assets/Plugins/Liquid2DSimulation/`, Pro in `Assets/Plugins/Liquid2DSimulationPro/`.
+- Import the Pro package from the [Asset Store](https://assetstore.unity.com/packages/slug/441550); there is no need to install Free separately. Free lives in `Assets/Plugins/Liquid2DSimulation/`, Pro in `Assets/Plugins/Liquid2DSimulationPro/`.
 - Supports Unity 6 (URP 17) and Unity 2022.3 (URP 14); the render pipeline requirement is the same as Free (URP 2D Renderer or Universal Renderer).
 - On first use, run the **Setup Wizard** from Free's welcome window to set up the Renderer Feature and rendering layers.
 

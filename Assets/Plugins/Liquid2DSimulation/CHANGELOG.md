@@ -14,6 +14,7 @@
 - The `Rigidbody` and `Liquid2DRigidbody` prefabs under `Resources/Prefabs` now use the package's own `Textures/Square.png` instead of the default square sprite of `com.unity.2d.sprite`, so the samples no longer depend on that package (it is not installed in the URP 3D template).
 - Pro: the Liquid Preset Library and the showcase scene add their Features to the liquid renderer whether it is a 2D Renderer or a Universal Renderer. **Pro now requires Free 1.6.0 or newer**, because it relies on the new behavior of `FindLiquidRendererIndex`.
 - Documentation: the READMEs describe Universal Renderer support, its differences from the 2D Renderer, and the lighting switch; the performance section adds Android device results (Firebase Test Lab: Galaxy S24, A54, A05s).
+- Both editions are now on the Asset Store: the READMEs link to the Free and Pro store pages, and the "Get Pro" button in the About and Welcome windows opens the Pro store page (it was disabled as "coming soon").
 ### Fixed
 - Unity 2022.3: the package no longer fails to compile (`NativeList<> could not be found`) in projects without the `com.unity.collections` package, such as the URP 3D template. The plugin no longer uses that package; on 2022.3 it was only present when pulled in by the 2D packages.
 - Unity 2022.3: Feature and Volume masks saved by Unity 6 (as in the shared sample assets) were read as Nothing, because the 2022.3 `RenderingLayerMask` shim stored them under a different field name. The shim now also reads the Unity 6 field (`m_Bits`).

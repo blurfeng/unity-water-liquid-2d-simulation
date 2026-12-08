@@ -26,6 +26,7 @@ namespace Fs.Liquid2D.Dev
             ("Assets/Scenes/6 ForceField/ForceField.unity", "free_forcefield", 10f),
             ("Assets/Scenes/4 ObstructorOccluder/ObstructorOccluder.unity", "free_obstructor", 15f),
             ("Assets/Scenes/3 PixelMilk/PixelMilk.unity", "free_pixel", 8f),
+            ("Assets/Scenes/7 Lighting/Lighting.unity", "free_lighting", 8f),
             ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/ShotPro01_Presets.unity", "pro_presets", 16f),
             ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/StorePro.unity", "pro_hero", 8f),
         };

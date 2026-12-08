@@ -29,7 +29,7 @@ Pro は [Liquid 2D Simulation](./README_JA.md) の有料エディタツール・
 
 ## 📦 インストール
 
-- Asset Store から Pro パッケージをインポートするだけで、Free を別途インストールする必要はありません。Free は `Assets/Plugins/Liquid2DSimulation/`、Pro は `Assets/Plugins/Liquid2DSimulationPro/` に入ります。
+- [Asset Store](https://assetstore.unity.com/packages/slug/441550) から Pro パッケージをインポートするだけで、Free を別途インストールする必要はありません。Free は `Assets/Plugins/Liquid2DSimulation/`、Pro は `Assets/Plugins/Liquid2DSimulationPro/` に入ります。
 - Unity 6（URP 17）と Unity 2022.3（URP 14）に対応。レンダーパイプラインの要件は Free と同じ（URP 2D Renderer または Universal Renderer）です。
 - 初めて使うときは、Free のウェルカムウィンドウから**セットアップウィザード**を実行し、Renderer Feature とレンダリングレイヤーを設定してください。
 

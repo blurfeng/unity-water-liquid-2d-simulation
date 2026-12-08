@@ -131,11 +131,11 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | すべてのランタイム機能（物理、描画、インタラクション、スポナー） | ✓                          | ✓（Free 一式を同梱）             |
 | セットアップウィザード、ウェルカムウィンドウ | ✓                                             | ✓                                |
 | Pro エディタツール（液体プリセットライブラリ、デバッグ / 調整ウィンドウ。[Pro ガイド](./README_Pro_JA.md)を参照） | — | ✓                        |
-| 入手方法                                     | GitHub（UPM / Releases）、Asset Store（近日公開） | Asset Store（近日公開）      |
+| 入手方法                                     | GitHub（UPM / Releases）、[Asset Store](https://assetstore.unity.com/packages/slug/441370) | [Asset Store](https://assetstore.unity.com/packages/slug/441550) |
 | 対応 Unity バージョン                        | Unity 6、Unity 2022.3                         | Unity 6、Unity 2022.3            |
 
 - **Free にはすべてのランタイム機能が含まれます**。Free だけでゲーム内の流体表現をすべて使えます。Pro は制作効率を上げる有料のエディタツール・ワークフロー層で、プロジェクトへの支援にもなります。Pro の使い方は [Pro ガイド](./README_Pro_JA.md) を参照してください。
-- **ストアリンク**：両エディションとも Asset Store で近日公開予定です。公開後、ここにリンクを追加します。
+- **ストアリンク**：[Liquid 2D Simulation（Free）](https://assetstore.unity.com/packages/slug/441370)、[Liquid 2D Simulation Pro](https://assetstore.unity.com/packages/slug/441550)。
 - Pro のパッケージには **Free 一式が同梱**されているので、そのままインポートしてください。Free を別途インストールする必要はありません。
 
 > [!IMPORTANT]
