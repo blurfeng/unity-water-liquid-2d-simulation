@@ -1,6 +1,7 @@
 #if !UNITY_6000_0_OR_NEWER
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Fs.Liquid2D
 {
@@ -31,7 +32,12 @@ namespace Fs.Liquid2D
         // 位掩码本体。字段名 _bits 供 RenderingLayerMaskDrawer 通过 FindPropertyRelative("_bits") 访问。
         // The bit mask itself. The name _bits is read by RenderingLayerMaskDrawer via FindPropertyRelative("_bits").
         // ビットマスク本体。名前 _bits は RenderingLayerMaskDrawer が FindPropertyRelative("_bits") で参照します。
-        [SerializeField] private uint _bits;
+        // m_Bits 是 Unity 6 内置类型的字段名：两版共用的 Samples~ 资源按 Unity 6 格式保存，不加这个 2022 会读成 0。
+        // m_Bits is the Unity 6 built-in type's field name: the Samples~ assets shared by both versions are saved in
+        // the Unity 6 format and would otherwise read as 0 on 2022.
+        // m_Bits は Unity 6 組み込み型のフィールド名です。両版共通の Samples~ アセットは Unity 6 形式で保存されており、
+        // これが無いと 2022 では 0 として読み込まれます。
+        [SerializeField, FormerlySerializedAs("m_Bits")] private uint _bits;
 
         public RenderingLayerMask(uint value) { _bits = value; }
 

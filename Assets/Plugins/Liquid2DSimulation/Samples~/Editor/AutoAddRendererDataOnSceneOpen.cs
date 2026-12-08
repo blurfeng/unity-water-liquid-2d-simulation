@@ -8,9 +8,17 @@ using Fs.Liquid2D.Editor;
 namespace Fs.Liquid2D.Samples.Editor
 {
     /// <summary>
-    /// 自动在打开 Sample 场景时，将 Liquid2DRenderer2D 添加到 URP Renderer 列表中，并设置场景中的相机使用该 Renderer。
-    /// Automatically add Liquid2DRenderer2D to URP Renderer list and set cameras in the scene to use it when opening Sample scenes.
-    /// サンプルシーンを開くときに、Liquid2DRenderer2DをURPレンダラーリストに自動的に追加し、シーン内のカメラがそれを使用するように設定します。
+    /// 打开 Sample 场景时：按工程默认 Renderer 的类型（2D Renderer 或 Universal Renderer）选用示例自带的 Liquid2DRenderer2D 或
+    /// Liquid2DUniversalRenderer，加入 URP Renderer 列表并让场景相机使用它；再按渲染层名称把示例存的阻挡/遮挡层（第 1、2 层）
+    /// 换成本工程里 LiquidObstructor / LiquidOccluder 的实际位号。
+    /// When a Sample scene opens: picks the bundled Liquid2DRenderer2D or Liquid2DUniversalRenderer to match the project's
+    /// default renderer type (2D Renderer or Universal Renderer), adds it to the URP renderer list and makes the scene's
+    /// cameras use it; then remaps the samples' obstructor/occluder layers (layers 1 and 2) by name to where this project
+    /// actually has LiquidObstructor / LiquidOccluder.
+    /// サンプルシーンを開くとき：プロジェクトのデフォルト Renderer の種類（2D Renderer / Universal Renderer）に合わせて、同梱の
+    /// Liquid2DRenderer2D か Liquid2DUniversalRenderer を URP の Renderer 一覧に追加し、シーン内のカメラで使用します。さらに
+    /// サンプルが保存しているブロック/遮蔽レイヤー（レイヤー 1・2）を、レイヤー名でこのプロジェクトの LiquidObstructor /
+    /// LiquidOccluder の実際の番号に置き換えます。
     /// </summary>
     [InitializeOnLoad]
     public static class AutoAddRendererDataOnSceneOpen
@@ -19,7 +27,14 @@ namespace Fs.Liquid2D.Samples.Editor
             "Assets/Samples/Liquid 2D Simulation",
             "Assets/Plugins/Liquid2DSimulation/Samples"
         };
-        
+
+        private const string _renderer2DName = "Liquid2DRenderer2D";
+        private const string _rendererUniversalName = "Liquid2DUniversalRenderer";
+
+        // 示例场景与示例 Renderer 里保存的阻挡/遮挡层位号。 // Obstructor/occluder layer indices saved in the sample scenes and renderers.
+        private const int _sampleObstructorLayer = 1;
+        private const int _sampleOccluderLayer = 2;
+
         static AutoAddRendererDataOnSceneOpen()
         {
             EditorSceneManager.sceneOpened += OnSceneOpened;
@@ -32,18 +47,21 @@ namespace Fs.Liquid2D.Samples.Editor
                 !scenePath.Contains("/Samples/", System.StringComparison.OrdinalIgnoreCase))
                 return;
 
-            // 查找 Samples 目录下的 Liquid2DRenderer2D.asset。 // Find Liquid2DRenderer2D.asset in Samples directory. // SamplesディレクトリでLiquid2DRenderer2D.assetを検索。
             // 只搜存在的目录：FindAssets 遇到不存在的目录会出 Folder not found 警告；全不存在时传空数组会变成搜全工程，所以直接返回。
             // Search existing folders only: FindAssets warns "Folder not found" otherwise, and an empty array would search the whole project.
             var folders = _searchPaths.Where(AssetDatabase.IsValidFolder).ToArray();
             if (folders.Length == 0) return;
-            var guids = AssetDatabase.FindAssets("Liquid2DRenderer2D t:ScriptableRendererData", folders);
-            string assetPath = guids.Select(AssetDatabase.GUIDToAssetPath)
-                                    .FirstOrDefault(p => p.EndsWith("Liquid2DRenderer2D.asset"));
-            if (string.IsNullOrEmpty(assetPath)) return;
 
-            var rendererData = AssetDatabase.LoadAssetAtPath<ScriptableRendererData>(assetPath);
+            var urpAsset = Liquid2DEditorUtility.GetCurrentUrpAsset();
+            if (!urpAsset) return;
+
+            // 默认 Renderer 是 2D Renderer 就用 2D 版，否则用 Universal 版。 // 2D version when the default renderer is a 2D Renderer, else the Universal one.
+            var renderers = Liquid2DEditorUtility.GetRendererDataArray(urpAsset, out int defaultIndex);
+            bool use2D = Liquid2DEditorUtility.FindLiquidRendererIndex(renderers, defaultIndex) == defaultIndex;
+            var rendererData = FindSampleRenderer(use2D ? _renderer2DName : _rendererUniversalName, folders);
             if (!rendererData) return;
+
+            RemapRenderingLayers(scene, folders);
 
             // 通过通用工具，确保 RendererData 已加入当前 URP 资源并取得其索引。 // Use the shared utility to ensure the RendererData is in the URP asset and get its index.
             int rendererIndex = Liquid2DEditorUtility.EnsureRendererDataInUrp(rendererData);
@@ -56,9 +74,96 @@ namespace Fs.Liquid2D.Samples.Editor
                 if (urpCam)
                 {
                     urpCam.SetRenderer(rendererIndex);
-                    Debug.Log($"Auto set Camera '{cam.name}' to use Liquid2DRenderer2D.");
+                    Debug.Log($"Auto set Camera '{cam.name}' to use {rendererData.name}.");
                 }
             }
+        }
+
+        private static ScriptableRendererData FindSampleRenderer(string name, string[] folders)
+        {
+            string assetPath = AssetDatabase.FindAssets($"{name} t:ScriptableRendererData", folders)
+                                            .Select(AssetDatabase.GUIDToAssetPath)
+                                            .FirstOrDefault(p => p.EndsWith($"/{name}.asset"));
+            return string.IsNullOrEmpty(assetPath) ? null : AssetDatabase.LoadAssetAtPath<ScriptableRendererData>(assetPath);
+        }
+
+        /// <summary>
+        /// 把场景 Renderer 与两份示例 Renderer 的 Feature 里的第 1、2 层换成本工程的流体层位号（例如 URP 3D 模板里是 8、9）。
+        /// Moves layers 1 and 2 to this project's liquid layer indices (e.g. 8 and 9 in the URP 3D template) on the scene's
+        /// renderers and on both sample renderers' features.
+        /// シーンの Renderer と 2 つのサンプル Renderer の Feature で、レイヤー 1・2 をこのプロジェクトの流体レイヤー番号
+        /// （URP 3D テンプレートでは 8・9 など）に置き換えます。
+        /// </summary>
+        private static void RemapRenderingLayers(UnityEngine.SceneManagement.Scene scene, string[] folders)
+        {
+            var names = Liquid2DEditorUtility.GetRenderingLayerNames();
+            int obstructor = names?.IndexOf(Liquid2DEditorUtility.ObstructorLayerName) ?? -1;
+            int occluder = names?.IndexOf(Liquid2DEditorUtility.OccluderLayerName) ?? -1;
+            if (obstructor == _sampleObstructorLayer && occluder == _sampleOccluderLayer) return;
+
+            if (obstructor < 0 || occluder < 0)
+            {
+                Debug.LogWarning("[Liquid2D] Rendering layers 'LiquidObstructor' / 'LiquidOccluder' are missing, so sample " +
+                                 "obstructors and occluders will not work. Run Tools > Liquid 2D Simulation > Setup Wizard.");
+                return;
+            }
+
+            // shortcut: 一个流体层落在另一个的示例位号上时，重复打开会来回交换，所以不改；层名这样排的工程很少，遇到再加"已重映射"标记。
+            // shortcut: if a liquid layer sits on the other one's sample index, reopening would swap them back and forth, so
+            // skip; projects laid out like that are rare, add an "already remapped" marker if one shows up.
+            if (obstructor == _sampleOccluderLayer || occluder == _sampleObstructorLayer)
+            {
+                Debug.LogWarning("[Liquid2D] LiquidObstructor / LiquidOccluder are in an unexpected order; set the samples' " +
+                                 "rendering layer masks by hand.");
+                return;
+            }
+
+            const uint sampleBits = (1u << _sampleObstructorLayer) | (1u << _sampleOccluderLayer);
+            uint Remap(uint mask)
+            {
+                uint result = mask & ~sampleBits;
+                if ((mask & (1u << _sampleObstructorLayer)) != 0) result |= 1u << obstructor;
+                if ((mask & (1u << _sampleOccluderLayer)) != 0) result |= 1u << occluder;
+                return result;
+            }
+
+            bool sceneChanged = false;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    uint mask = Remap(renderer.renderingLayerMask);
+                    if (mask == renderer.renderingLayerMask) continue;
+                    renderer.renderingLayerMask = mask;
+                    sceneChanged = true;
+                }
+            }
+            if (sceneChanged) EditorSceneManager.MarkSceneDirty(scene);
+
+            foreach (var name in new[] { _renderer2DName, _rendererUniversalName })
+            {
+                var data = FindSampleRenderer(name, folders);
+                if (!data) continue;
+                bool dataChanged = false;
+                foreach (var feature in data.rendererFeatures.OfType<Liquid2DFeature>())
+                {
+                    var settings = feature.RenderFeatureSettings;
+                    if (settings == null) continue;
+                    uint obstructorMask = Remap(settings.ObstructorRenderingLayerMask);
+                    uint occluderMask = Remap(settings.OccluderRenderingLayerMask);
+                    if (obstructorMask == settings.ObstructorRenderingLayerMask &&
+                        occluderMask == settings.OccluderRenderingLayerMask) continue;
+                    settings.ObstructorRenderingLayerMask = obstructorMask;
+                    settings.OccluderRenderingLayerMask = occluderMask;
+                    EditorUtility.SetDirty(feature);
+                    EditorUtility.SetDirty(data);
+                    dataChanged = true;
+                }
+                if (dataChanged) AssetDatabase.SaveAssetIfDirty(data);
+            }
+
+            if (sceneChanged)
+                Debug.Log($"[Liquid2D] Remapped sample rendering layers 1/2 to {obstructor}/{occluder} (LiquidObstructor/LiquidOccluder).");
         }
     }
 }
