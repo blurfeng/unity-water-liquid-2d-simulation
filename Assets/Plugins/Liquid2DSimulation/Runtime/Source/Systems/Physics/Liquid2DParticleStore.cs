@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
@@ -39,7 +40,8 @@ namespace Fs.Liquid2D
         internal NativeArray<int> versions;
         internal NativeArray<byte> alive;        // 1=存活，0=空闲。 // 1=alive, 0=free. // 1=生存, 0=空き。
 
-        private NativeList<int> _freeIndices;     // 高水位线以下的空闲 slot 栈。 // free-slot stack below the high-water mark. // 高水位線以下の空きスロットスタック。
+        // 托管栈：只在主线程用；不用 NativeList，免得依赖 2022.3 URP 不自带的 com.unity.collections。 // Managed stack: main thread only; not a NativeList, so no dependency on com.unity.collections (not pulled in by URP on 2022.3). // マネージドスタック：メインスレッドのみ。NativeList を使わず com.unity.collections に依存しない。
+        private readonly Stack<int> _freeIndices = new Stack<int>(); // 高水位线以下的空闲 slot 栈。 // free-slot stack below the high-water mark. // 高水位線以下の空きスロットスタック。
         private int _capacity;
         private int _highWater;                   // 曾经被触碰过的 slot 数（[0,_highWater) 可能存活或空闲）。 // slots ever touched. // 触れたスロット数。
         private int _aliveCount;
@@ -69,7 +71,6 @@ namespace Fs.Liquid2D
         {
             _capacity = math.max(16, initialCapacity);
             Allocate(_capacity);
-            _freeIndices = new NativeList<int>(_capacity, Allocator.Persistent);
             _highWater = 0;
             _aliveCount = 0;
         }
@@ -134,10 +135,9 @@ namespace Fs.Liquid2D
             int typeIndex, int group, float lifetimeAbsoluteEnd, float now)
         {
             int idx;
-            if (_freeIndices.Length > 0)
+            if (_freeIndices.Count > 0)
             {
-                idx = _freeIndices[_freeIndices.Length - 1];
-                _freeIndices.RemoveAt(_freeIndices.Length - 1);
+                idx = _freeIndices.Pop();
             }
             else if (_highWater < _capacity)
             {
@@ -187,7 +187,7 @@ namespace Fs.Liquid2D
             if (idx < 0 || idx >= _highWater || alive[idx] == 0) return false;
             alive[idx] = 0;
             unchecked { versions[idx] = versions[idx] + 1; }
-            _freeIndices.Add(idx);
+            _freeIndices.Push(idx);
             _aliveCount--;
             return true;
         }
@@ -272,7 +272,6 @@ namespace Fs.Liquid2D
             if (lastMixTime.IsCreated) lastMixTime.Dispose();
             if (versions.IsCreated) versions.Dispose();
             if (alive.IsCreated) alive.Dispose();
-            if (_freeIndices.IsCreated) _freeIndices.Dispose();
         }
     }
 }
