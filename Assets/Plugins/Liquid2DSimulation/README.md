@@ -61,8 +61,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - 演示场景在 Package Manager 中选中本包，从 **Samples** 导入。
 
 ### Free 与 Pro
-- **Free**（本包）：全部运行时功能，免费，MIT 开源；GitHub 与 Asset Store（即将上架）提供。
-- **Pro**：付费的编辑器工具与工作流层（液体预设库、调试 / 调参窗口，用法见 [Pro 使用指南](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro.md)），包内含完整的 Free；Asset Store 即将上架。
+- **Free**（本包）：全部运行时功能，免费，MIT 开源；GitHub 与 [Asset Store](https://assetstore.unity.com/packages/slug/441370) 提供。
+- **Pro**：付费的编辑器工具与工作流层（液体预设库、调试 / 调参窗口，用法见 [Pro 使用指南](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro.md)），包内含完整的 Free；在 [Asset Store](https://assetstore.unity.com/packages/slug/441550) 提供。
 - 两个版本都支持 Unity 6 与 Unity 2022.3。
 - **已用 Git URL（UPM）安装了 Free 的项目再导入 Pro 时**，请在导入窗口中**取消勾选** `Plugins/Liquid2DSimulation` 目录，只导入 Pro 自己的目录；否则项目里会出现两个同名程序集 `Liquid2DSimulation`，无法编译。Pro 按程序集名称引用 Free，所以继续使用 Git URL 安装的 Free 也能正常编译。
 
@@ -180,8 +180,8 @@ With its rich set of configuration parameters, you can freely create water, lava
   - Import the demo scenes from **Samples** after selecting this package in Package Manager.
 
 ### Free and Pro
-- **Free** (this package): every runtime feature, free and MIT open source; available on GitHub and the Asset Store (coming soon).
-- **Pro**: a paid layer of editor tools and workflow (liquid preset library, debug / tuning windows; see the [Pro Guide](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_EN.md)); the package includes the full Free. Coming soon to the Asset Store.
+- **Free** (this package): every runtime feature, free and MIT open source; available on GitHub and the [Asset Store](https://assetstore.unity.com/packages/slug/441370).
+- **Pro**: a paid layer of editor tools and workflow (liquid preset library, debug / tuning windows; see the [Pro Guide](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_EN.md)); the package includes the full Free. Available on the [Asset Store](https://assetstore.unity.com/packages/slug/441550).
 - Both editions support Unity 6 and Unity 2022.3.
 - **Importing Pro into a project that already has Free installed from a Git URL (UPM)**: in the import window, **untick** the `Plugins/Liquid2DSimulation` folder and import only Pro's own folder. Otherwise the project ends up with two assemblies named `Liquid2DSimulation` and fails to compile. Pro references Free by assembly name, so it compiles against the Git URL install just fine.
 
@@ -299,8 +299,8 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - デモシーンは Package Manager で本パッケージを選び、**Samples** からインポートします。
 
 ### Free と Pro
-- **Free**（本パッケージ）：すべてのランタイム機能、無料、MIT オープンソース。GitHub と Asset Store（近日公開）で入手できます。
-- **Pro**：有料のエディタツール・ワークフロー層（液体プリセットライブラリ、デバッグ / 調整ウィンドウ。使い方は [Pro ガイド](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_JA.md)）。パッケージに Free 一式を同梱。Asset Store で近日公開。
+- **Free**（本パッケージ）：すべてのランタイム機能、無料、MIT オープンソース。GitHub と [Asset Store](https://assetstore.unity.com/packages/slug/441370) で入手できます。
+- **Pro**：有料のエディタツール・ワークフロー層（液体プリセットライブラリ、デバッグ / 調整ウィンドウ。使い方は [Pro ガイド](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_JA.md)）。パッケージに Free 一式を同梱。[Asset Store](https://assetstore.unity.com/packages/slug/441550) で入手できます。
 - 両エディションとも Unity 6 と Unity 2022.3 に対応します。
 - **Git URL（UPM）で Free をインストール済みのプロジェクトに Pro をインポートする場合**は、インポートウィンドウで `Plugins/Liquid2DSimulation` フォルダの**チェックを外し**、Pro 自身のフォルダだけをインポートしてください。外さないと同名のアセンブリ `Liquid2DSimulation` が 2 つでき、コンパイルできません。Pro はアセンブリ名で Free を参照するため、Git URL でインストールした Free のままで問題なくコンパイルできます。
 

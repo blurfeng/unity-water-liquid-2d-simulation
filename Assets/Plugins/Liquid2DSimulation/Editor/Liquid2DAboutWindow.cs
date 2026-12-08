@@ -14,8 +14,7 @@ namespace Fs.Liquid2D.Editor
     public class Liquid2DAboutWindow : EditorWindow
     {
         internal const string GithubUrl = "https://github.com/blurfeng/unity-water-liquid-2d-simulation";
-        // Placeholder until the Pro store page is live: empty disables the "Get Pro" button.
-        private const string _proStoreUrl = "";
+        private const string _proStoreUrl = "https://assetstore.unity.com/packages/slug/441550";
 
         private static string _version;
 
@@ -111,14 +110,8 @@ namespace Fs.Liquid2D.Editor
             EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工作流工具。",
                 "Liquid 2D Simulation Pro adds editor workflow tools.",
                 "Liquid 2D Simulation Pro はエディタのワークフローツールを追加します。"), MessageType.None);
-            var hasStoreUrl = !string.IsNullOrEmpty(_proStoreUrl);
-            using (new EditorGUI.DisabledScope(!hasStoreUrl))
-            {
-                if (GUILayout.Button(hasStoreUrl
-                        ? L("获取 Pro", "Get Pro", "Pro を入手")
-                        : L("获取 Pro（即将推出）", "Get Pro (coming soon)", "Pro を入手（近日公開）")))
-                    Application.OpenURL(_proStoreUrl);
-            }
+            if (GUILayout.Button(L("获取 Pro", "Get Pro", "Pro を入手")))
+                Application.OpenURL(_proStoreUrl);
         }
     }
 }
