@@ -57,7 +57,7 @@ namespace Fs.Liquid2D.Samples.Editor
 
             // 默认 Renderer 是 2D Renderer 就用 2D 版，否则用 Universal 版。 // 2D version when the default renderer is a 2D Renderer, else the Universal one.
             var renderers = Liquid2DEditorUtility.GetRendererDataArray(urpAsset, out int defaultIndex);
-            bool use2D = Liquid2DEditorUtility.FindLiquidRendererIndex(renderers, defaultIndex) == defaultIndex;
+            bool use2D = defaultIndex >= 0 && defaultIndex < renderers.Length && Liquid2DEditorUtility.IsRenderer2D(renderers[defaultIndex]);
             var rendererData = FindSampleRenderer(use2D ? _renderer2DName : _rendererUniversalName, folders);
             if (!rendererData) return;
 

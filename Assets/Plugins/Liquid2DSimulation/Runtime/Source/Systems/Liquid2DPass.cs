@@ -66,7 +66,20 @@ namespace Fs.Liquid2D
             internal static readonly int RestDensity = Shader.PropertyToID("_RestDensity");
             internal static readonly int FoamStart = Shader.PropertyToID("_FoamStart");
             internal static readonly int FoamEnd = Shader.PropertyToID("_FoamEnd");
+
+            // 液体受光。 // Liquid lighting. // 液体の受光。
+            internal static readonly int LightModTex = Shader.PropertyToID("_LiquidLightModTex");
+            internal static readonly int LightAddTex = Shader.PropertyToID("_LiquidLightAddTex");
+            internal static readonly int LiquidAmbient = Shader.PropertyToID("_LiquidAmbient");
         }
+
+        // Liquid2DEffect 里的光照 Pass 序号（Pass 0 是合成）。 // Lighting pass indices in Liquid2DEffect (Pass 0 is the composite). // Liquid2DEffect のライティング Pass 番号。
+        private const int EffectPassLight2D = 1;
+        private const int EffectPassLight3D = 2;
+
+        // 3D 光照的环境光：每帧在 CPU 上按平面法线求一次环境探针。 // 3D ambient: evaluate the ambient probe once per frame on the CPU along the plane normal. // 3D の環境光を CPU で評価。
+        private static readonly Vector3[] _ambientDirs = new Vector3[1];
+        private static readonly Color[] _ambientResults = new Color[1];
         
         private static readonly ShaderTagId _shaderTagId = new ShaderTagId("UniversalForward");
 
@@ -315,6 +328,13 @@ namespace Fs.Liquid2D
             // 合成阶段独立透明度场：最终模糊后的透明度图(RG)，shader 内 O=R/G 并入最终 alpha。 // Composite opacity field: final-blurred RG texture; shader O=R/G into final alpha. // 合成の独立透明度場。
             public bool EffectOpacityField;
             public TextureHandle EffectOpacityTh;
+
+            // 液体受光：光照 Pass 画出的调制／叠加纹理，合成时 col.rgb = col.rgb × 调制 + 叠加。 // Liquid lighting: modulate/additive textures from the lighting pass. // 液体の受光。
+            public bool LightEnable;
+            public bool Light3D;
+            public Color LightAmbient;
+            public TextureHandle LightModTh;
+            public TextureHandle LightAddTh;
 
             // Display Overlay Pass 相关。 // Display Overlay Pass related. // Display Overlay Pass 関連。
             public IReadOnlyList<Liquid2DDebugParticleDisplay> Displays;
@@ -737,11 +757,81 @@ namespace Fs.Liquid2D
             
             #endregion
             
+            #region 液体受光 // Liquid lighting // 液体の受光
+
+            // 把光照画进一张与模糊同分辨率的光照纹理（光照变化平缓，降分辨率足够），合成时再乘进液体颜色。
+            // 单独成 Pass 是为了不让 3D 光照的全局关键字乘进 Effect 合成 Pass 已有的变体。
+            // Draw lighting into a light texture at the blur resolution (lighting varies smoothly, so low-res is enough); the
+            // composite multiplies it into the liquid color. Kept in its own pass so the 3D global light keywords don't multiply
+            // the Effect composite pass's existing variants.
+            // ライティングをブラーと同解像度のライトテクスチャに描き、合成時に液体色へ乗算する。
+            bool lightEnable = _settings.Lighting.Enable;
+            bool light3D = cameraData.renderer is UniversalRenderer;
+            TextureHandle lightModTh = default, lightAddTh = default;
+            if (lightEnable)
+            {
+                TextureDesc lightDesc = mainDesc;
+                lightDesc.width = Mathf.Max(1, cameraData.cameraTargetDescriptor.width / (int)_settings.Blur.ScaleFactor);
+                lightDesc.height = Mathf.Max(1, cameraData.cameraTargetDescriptor.height / (int)_settings.Blur.ScaleFactor);
+                lightDesc.name = GetName("Light Modulate");
+                lightModTh = renderGraph.CreateTexture(lightDesc);
+                if (light3D)
+                {
+                    lightAddTh = renderGraph.defaultResources.blackTexture;
+                }
+                else
+                {
+                    lightDesc.name = GetName("Light Additive");
+                    lightAddTh = renderGraph.CreateTexture(lightDesc);
+                }
+
+                using (var builder = renderGraph.AddRasterRenderPass<PassData>(GetName("Lighting"), out var passData))
+                {
+                    passData.MaterialEffect = _materialEffect;
+                    passData.Mpb = _mpbEffect;
+                    passData.Light3D = light3D;
+                    builder.SetRenderAttachment(lightModTh, 0, AccessFlags.Write);
+                    if (light3D)
+                    {
+                        _ambientDirs[0] = new Vector3(0f, 0f, cameraData.worldSpaceCameraPos.z < 0f ? -1f : 1f);
+                        RenderSettings.ambientProbe.Evaluate(_ambientDirs, _ambientResults);
+                        passData.LightAmbient = _ambientResults[0];
+                    }
+                    else
+                    {
+                        builder.SetRenderAttachment(lightAddTh, 1, AccessFlags.Write);
+                        // 2D 光照纹理是 2D 渲染器设的全局纹理；Liquid2DLightDefaultsPass 保证它们本帧一定有值。
+                        // The 2D light textures are globals set by the 2D renderer; Liquid2DLightDefaultsPass guarantees they are set this frame.
+                        // 2D ライトテクスチャは 2D レンダラーのグローバル。Liquid2DLightDefaultsPass が今フレームの設定を保証する。
+                        for (int i = 0; i < Liquid2DLightDefaultsPass.ShapeLightTextureIds.Length; i++)
+                            builder.UseGlobalTexture(Liquid2DLightDefaultsPass.ShapeLightTextureIds[i]);
+                    }
+                    builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
+                    {
+                        data.Mpb.Clear();
+                        if (data.Light3D) data.Mpb.SetColor(ShaderIds.LiquidAmbient, data.LightAmbient);
+                        context.cmd.DrawProcedural(Matrix4x4.identity, data.MaterialEffect,
+                            data.Light3D ? EffectPassLight3D : EffectPassLight2D, MeshTopology.Triangles, 3, 1, data.Mpb);
+                    });
+                }
+            }
+
+            #endregion
+
             #region 水体效果处理 // Water effect processing // 水エフェクト処理
 
             // ---- 添加绘制到 Pass // Add drawing to Pass // パスに描画を追加 ---- //
             using (var builder = renderGraph.AddRasterRenderPass<PassData>(GetName("liquid 2d Effect"), out var passData))
             {
+                passData.LightEnable = lightEnable;
+                if (lightEnable)
+                {
+                    passData.LightModTh = lightModTh;
+                    passData.LightAddTh = lightAddTh;
+                    builder.UseTexture(lightModTh, AccessFlags.Read);
+                    builder.UseTexture(lightAddTh, AccessFlags.Read);
+                }
+
                 // 通道数据设置。 // Pass data setup.  // パスデータ設定。
                 passData.CameraData = cameraData;
                 passData.Settings = _settings;
@@ -1216,6 +1306,14 @@ namespace Fs.Liquid2D
             SetKeyword(data.MaterialEffect, OpacityFieldKeyword, data.EffectOpacityField);
             if (data.EffectOpacityField) mpb.SetTexture(ShaderIds.OpacityTex, data.EffectOpacityTh);
 
+            // 液体受光。 // Liquid lighting. // 液体の受光。
+            SetKeyword(data.MaterialEffect, "_LIGHT_ENABLE", data.LightEnable);
+            if (data.LightEnable)
+            {
+                mpb.SetTexture(ShaderIds.LightModTex, data.LightModTh);
+                mpb.SetTexture(ShaderIds.LightAddTex, data.LightAddTh);
+            }
+
             // 流体遮挡纹理。 // Fluid occluder texture. // 流体オクルーダーテクスチャ。
             SetKeyword(data.MaterialEffect, "_OCCLUDER_ENABLE", data.IsHaveOccluder);
             if (data.IsHaveOccluder)
@@ -1623,6 +1721,57 @@ namespace Fs.Liquid2D
         }
 
         #endregion
+    }
+
+    /// <summary>
+    /// 2D Renderer 下液体受光的前置 Pass：在 2D 渲染器画 sprite 之前，给 2D 光照全局纹理设默认值（0 号为白、其余为黑，
+    /// 0 号 blend style 为纯调制、无遮罩）。场景里有 Light2D 时 2D 渲染器会覆盖这些值；没有时液体按"不受光"显示，与
+    /// 无光照的 sprite 一致，且液体的光照 Pass 读这些全局纹理时一定有值。
+    /// Pre-pass for liquid lighting under the 2D Renderer: before the 2D renderer draws sprites, give the 2D light globals
+    /// defaults (index 0 white, others black; blend style 0 pure modulate, no mask). With Light2Ds in the scene the 2D
+    /// renderer overwrites them; without, the liquid shows unlit like unlit sprites, and the liquid lighting pass always
+    /// finds these globals set.
+    /// 2D Renderer での液体受光の前置 Pass：sprite 描画前に 2D ライトのグローバルへ既定値を設定する。
+    /// </summary>
+    internal sealed class Liquid2DLightDefaultsPass : ScriptableRenderPass
+    {
+        // 名字须与 URP 2D 渲染器的 RendererLighting.k_ShapeLightTextureIDs 一致。 // Must match URP's RendererLighting.k_ShapeLightTextureIDs. // URP の名前と一致させる。
+        internal static readonly int[] ShapeLightTextureIds =
+        {
+            Shader.PropertyToID("_ShapeLightTexture0"),
+            Shader.PropertyToID("_ShapeLightTexture1"),
+            Shader.PropertyToID("_ShapeLightTexture2"),
+            Shader.PropertyToID("_ShapeLightTexture3"),
+        };
+        private static readonly int _blendFactors0 = Shader.PropertyToID("_ShapeLightBlendFactors0");
+        private static readonly int _maskFilter0 = Shader.PropertyToID("_ShapeLightMaskFilter0");
+
+        private class PassData { }
+
+        public Liquid2DLightDefaultsPass()
+        {
+            // 2D 渲染器把 BeforeRenderingTransparents 及更早的 Pass 放在画所有 layer batch 之前。
+            // The 2D renderer records passes at BeforeRenderingTransparents or earlier before all layer batches.
+            // 2D レンダラーは BeforeRenderingTransparents 以前の Pass を全レイヤーバッチより前に記録する。
+            renderPassEvent = RenderPassEvent.BeforeRendering;
+        }
+
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>("[Liquid 2D] Light Defaults", out _))
+            {
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetGlobalTextureAfterPass(renderGraph.defaultResources.whiteTexture, ShapeLightTextureIds[0]);
+                for (int i = 1; i < ShapeLightTextureIds.Length; i++)
+                    builder.SetGlobalTextureAfterPass(renderGraph.defaultResources.blackTexture, ShapeLightTextureIds[i]);
+                builder.SetRenderFunc((PassData _, RasterGraphContext context) =>
+                {
+                    context.cmd.SetGlobalVector(_blendFactors0, new Vector4(1f, 0f, 0f, 0f));
+                    context.cmd.SetGlobalVector(_maskFilter0, Vector4.zero);
+                });
+            }
+        }
     }
 }
 #endif

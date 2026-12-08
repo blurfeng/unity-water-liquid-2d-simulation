@@ -72,6 +72,11 @@ namespace Fs.Liquid2D
             internal static readonly int RestDensity = Shader.PropertyToID("_RestDensity");
             internal static readonly int FoamStart = Shader.PropertyToID("_FoamStart");
             internal static readonly int FoamEnd = Shader.PropertyToID("_FoamEnd");
+
+            // 液体受光。 // Liquid lighting. // 液体の受光。
+            internal static readonly int LightModTex = Shader.PropertyToID("_LiquidLightModTex");
+            internal static readonly int LightAddTex = Shader.PropertyToID("_LiquidLightAddTex");
+            internal static readonly int LiquidAmbient = Shader.PropertyToID("_LiquidAmbient");
         }
 
         private static readonly ShaderTagId _shaderTagId = new ShaderTagId("UniversalForward");
@@ -208,6 +213,14 @@ namespace Fs.Liquid2D
         private RTHandle _blurRightORT;       // 透明度场模糊 pong(RG)。
         private RTHandle _blurFinalORT;       // 透明度场最终模糊(RG)。
 
+        // 液体受光（仅 Universal Renderer；2022 的 2D Renderer 画完 sprite 就释放了光照纹理，取不到）。
+        // Liquid lighting (Universal Renderer only; on 2022 the 2D Renderer releases its light textures right after drawing sprites).
+        // 液体の受光（Universal Renderer のみ。2022 の 2D Renderer は sprite 描画後にライトテクスチャを解放する）。
+        private RTHandle _lightModRT;         // 光照调制纹理（模糊分辨率）。 // Light modulate texture (blur resolution).
+        private const int EffectPassLight3D = 2; // Liquid2DEffect 的 3D 光照 Pass。 // Liquid2DEffect's 3D lighting pass.
+        private static readonly Vector3[] _ambientDirs = new Vector3[1];
+        private static readonly Color[] _ambientResults = new Color[1];
+
         // 主/模糊纹理描述符缓存（OnCameraSetup 记录，供 Execute 按需分配 RG 透明度场 RT）。 // Cached main/blur descriptors (recorded in OnCameraSetup) for on-demand RG opacity RT allocation. // 記述子キャッシュ。
         private RenderTextureDescriptor _mainDesc;
         private RenderTextureDescriptor _blurDesc;
@@ -265,6 +278,7 @@ namespace Fs.Liquid2D
             _blurLeftORT?.Release(); _blurLeftORT = null;
             _blurRightORT?.Release(); _blurRightORT = null;
             _blurFinalORT?.Release(); _blurFinalORT = null;
+            _lightModRT?.Release(); _lightModRT = null;
         }
 
         // ── OnCameraSetup：合并设置 + 分配 RT + 缓存相机颜色目标 ──────────────
@@ -367,10 +381,14 @@ namespace Fs.Liquid2D
                 if (isHaveOccluder)
                     ExecuteLayerRenderers(context, cmd, ref renderingData, _occluderRT, ref _occluderFilteringSettings);
 
-                // 7. Liquid2DEffect 合成到相机颜色。
-                ExecuteEffect(cmd, ref renderingData, blurFinal, isHaveOccluder, useOpacityField, blurFinalO);
+                // 7. 液体受光（Universal Renderer 的 3D 光源）。 // Liquid lighting (3D lights under the Universal Renderer).
+                bool useLight = _settings.Lighting.Enable && renderingData.cameraData.renderer is UniversalRenderer;
+                if (useLight) ExecuteLighting(cmd, ref renderingData);
 
-                // 8. 调试显示 Overlay（在 Effect 之后叠加，Editor+Build 一致）。
+                // 8. Liquid2DEffect 合成到相机颜色。
+                ExecuteEffect(cmd, ref renderingData, blurFinal, isHaveOccluder, useOpacityField, blurFinalO, useLight);
+
+                // 9. 调试显示 Overlay（在 Effect 之后叠加，Editor+Build 一致）。
                 var displays = Liquid2DDebugParticleDisplay.Instances;
                 if (displays.Count > 0)
                 {
@@ -793,9 +811,25 @@ namespace Fs.Liquid2D
             context.DrawRenderers(renderingData.cullResults, ref drawSettings, ref filtering);
         }
 
+        // ── 液体受光（3D）──────────────────────────────────────────────────
+        // 液体当作 z=0 平面，把主光源、附加光源的漫反射与环境光画进模糊分辨率的光照纹理。
+        // Treat the liquid as the z=0 plane; draw main/additional light diffuse plus ambient into a blur-resolution light texture.
+        // 液体を z=0 平面とし、拡散光＋環境光をブラー解像度のライトテクスチャへ描く。
+        private void ExecuteLighting(CommandBuffer cmd, ref RenderingData renderingData)
+        {
+            RenderingUtils.ReAllocateIfNeeded(ref _lightModRT, _blurDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: GetName("LightModulate"));
+            cmd.SetRenderTarget(_lightModRT);
+
+            _ambientDirs[0] = new Vector3(0f, 0f, renderingData.cameraData.worldSpaceCameraPos.z < 0f ? -1f : 1f);
+            RenderSettings.ambientProbe.Evaluate(_ambientDirs, _ambientResults);
+            _mpbEffect.Clear();
+            _mpbEffect.SetColor(ShaderIds.LiquidAmbient, _ambientResults[0]);
+            cmd.DrawProcedural(Matrix4x4.identity, _materialEffect, EffectPassLight3D, MeshTopology.Triangles, 3, 1, _mpbEffect);
+        }
+
         // ── Liquid2DEffect 合成 ───────────────────────────────────────────────
         private void ExecuteEffect(CommandBuffer cmd, ref RenderingData renderingData, RTHandle blurFinal, bool isHaveOccluder,
-            bool useOpacityField, RTHandle blurFinalO)
+            bool useOpacityField, RTHandle blurFinalO, bool useLight)
         {
             cmd.SetRenderTarget(_cameraColorRT); // 合成到相机颜色（不清屏，叠加在实景上）。
 
@@ -808,6 +842,14 @@ namespace Fs.Liquid2D
             // 独立透明度场：切换关键字并绑定最终透明度图(RG)，shader 内 O=R/G 并入最终 alpha。 // Opacity field: toggle keyword and bind the final RG texture; shader O=R/G into final alpha. // 独立透明度場：キーワード切替 + RG 束縛。
             SetKeyword(_materialEffect, OpacityFieldKeyword, useOpacityField);
             if (useOpacityField) _mpbEffect.SetTexture(ShaderIds.OpacityTex, blurFinalO);
+
+            // 液体受光：3D 只有调制，叠加绑黑图。 // Liquid lighting: 3D has modulate only; bind black for additive. // 3D は乗算のみ。
+            SetKeyword(_materialEffect, "_LIGHT_ENABLE", useLight);
+            if (useLight)
+            {
+                _mpbEffect.SetTexture(ShaderIds.LightModTex, _lightModRT);
+                _mpbEffect.SetTexture(ShaderIds.LightAddTex, Texture2D.blackTexture);
+            }
 
             // 遮挡物关键字。 // Occluder keyword.
             SetKeyword(_materialEffect, "_OCCLUDER_ENABLE", isHaveOccluder);

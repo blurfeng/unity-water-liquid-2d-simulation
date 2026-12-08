@@ -34,9 +34,6 @@ namespace Fs.Liquid2D.Editor
         /// </summary>
         public const string OccluderLayerName = "LiquidOccluder";
 
-        // The samples' masks use layers 1 and 2 (bits 2 and 4): creating the layers there makes the samples show their names.
-        private const int _obstructorPreferredIndex = 1;
-        private const int _occluderPreferredIndex = 2;
         private const int _maxRenderingLayers = 32;
 
         /// <summary>
@@ -194,22 +191,33 @@ namespace Fs.Liquid2D.Editor
         }
 
         /// <summary>
-        /// 流体所用 2D Renderer 的索引：默认 Renderer 是 Renderer2DData 就用它，否则用列表中第一个 Renderer2DData；没有则返回 -1。
-        /// Index of the 2D renderer used for liquid: the default renderer if it is a Renderer2DData, else the first
-        /// Renderer2DData in the list; -1 if there is none.
-        /// 流体に使う 2D Renderer のインデックス：デフォルトが Renderer2DData ならそれ、そうでなければ一覧の最初の
-        /// Renderer2DData。無い場合は -1。
+        /// 流体所用 Renderer 的索引：默认 Renderer 是 2D Renderer 或 Universal Renderer 就用它，否则用列表中第一个这两种之一；
+        /// 没有则返回 -1。
+        /// Index of the renderer used for liquid: the default renderer if it is a 2D Renderer or Universal Renderer, else
+        /// the first of either in the list; -1 if there is none.
+        /// 流体に使う Renderer のインデックス：デフォルトが 2D Renderer か Universal Renderer ならそれ、そうでなければ一覧で
+        /// 最初のどちらか。無い場合は -1。
         /// </summary>
         public static int FindLiquidRendererIndex(ScriptableRendererData[] renderers, int defaultIndex)
         {
-            if (defaultIndex >= 0 && defaultIndex < renderers.Length && IsRenderer2D(renderers[defaultIndex]))
+            if (defaultIndex >= 0 && defaultIndex < renderers.Length && IsLiquidRenderer(renderers[defaultIndex]))
                 return defaultIndex;
-            return System.Array.FindIndex(renderers, IsRenderer2D);
+            return System.Array.FindIndex(renderers, IsLiquidRenderer);
         }
 
+        private static bool IsLiquidRenderer(ScriptableRendererData rendererData)
+        {
+            return IsRenderer2D(rendererData) || rendererData is UniversalRendererData;
+        }
+
+        /// <summary>
+        /// 是否为 URP 的 2D Renderer（Renderer2DData）。
+        /// Whether the renderer is URP's 2D Renderer (Renderer2DData).
+        /// URP の 2D Renderer（Renderer2DData）かどうか。
+        /// </summary>
         // Matched by name: Renderer2DData is in Unity.RenderPipelines.Universal.2D.Runtime on URP 17 but in the main URP
         // runtime on URP 14, and an asmdef reference would only resolve on one of them.
-        private static bool IsRenderer2D(ScriptableRendererData rendererData)
+        public static bool IsRenderer2D(ScriptableRendererData rendererData)
         {
             return rendererData && rendererData.GetType().Name == "Renderer2DData";
         }
@@ -270,15 +278,15 @@ namespace Fs.Liquid2D.Editor
 
         /// <summary>
         /// 确保渲染层 <see cref="ObstructorLayerName"/>、<see cref="OccluderLayerName"/> 存在，并给出它们的索引（-1 表示无法创建）。
-        /// 同名层已存在就复用；否则优先放在第 1、2 层（与示例一致），被占用时放第一个空位，没有空位就追加。
+        /// 同名层已存在就复用；否则放第一个空位（第 0 层除外，URP 3D 模板的 Light Layer 占着的层会跳过），没有空位就追加。
         /// <paramref name="apply"/> 为 false 时只计算将会使用的索引，不做任何修改。
         /// Ensures the <see cref="ObstructorLayerName"/> / <see cref="OccluderLayerName"/> rendering layers exist and
-        /// returns their indices (-1 = cannot create). Same-named layers are reused; otherwise layers 1 and 2 are
-        /// preferred (matching the samples), then the first empty slot, then appending. With <paramref name="apply"/>
+        /// returns their indices (-1 = cannot create). Same-named layers are reused; otherwise the first empty slot is
+        /// used (never layer 0; layers taken by the URP 3D template's Light Layers are skipped), then appending. With <paramref name="apply"/>
         /// false, only computes the indices that would be used and changes nothing.
         /// レンダリングレイヤー <see cref="ObstructorLayerName"/> / <see cref="OccluderLayerName"/> を用意し、インデックスを返します
-        /// （-1 は作成不可）。同名レイヤーがあれば再利用し、無ければレイヤー 1・2（サンプルと同じ）、次に最初の空き、最後に末尾へ
-        /// 追加します。<paramref name="apply"/> が false の場合は使うインデックスを計算するだけで、何も変更しません。
+        /// （-1 は作成不可）。同名レイヤーがあれば再利用し、無ければ最初の空き（レイヤー 0 を除く。URP 3D テンプレートの Light Layer
+        /// が使うレイヤーは飛ばす）、最後に末尾へ追加します。<paramref name="apply"/> が false の場合は使うインデックスを計算するだけで、何も変更しません。
         /// </summary>
         public static bool EnsureLiquidRenderingLayers(bool apply, out int obstructorIndex, out int occluderIndex)
         {
@@ -286,30 +294,22 @@ namespace Fs.Liquid2D.Editor
             var names = GetRenderingLayerNames();
             if (names == null) return false;
 
-            obstructorIndex = EnsureRenderingLayer(names, ObstructorLayerName, _obstructorPreferredIndex, apply);
-            occluderIndex = EnsureRenderingLayer(names, OccluderLayerName, _occluderPreferredIndex, apply);
+            obstructorIndex = EnsureRenderingLayer(names, ObstructorLayerName, apply);
+            occluderIndex = EnsureRenderingLayer(names, OccluderLayerName, apply);
             return obstructorIndex >= 0 && occluderIndex >= 0;
         }
 
         // names is updated in place so the second layer's slot accounts for the first one (also in a dry run).
-        private static int EnsureRenderingLayer(List<string> names, string name, int preferredIndex, bool apply)
+        private static int EnsureRenderingLayer(List<string> names, string name, bool apply)
         {
             int index = names.IndexOf(name);
             if (index >= 0) return index;
 
-            if (preferredIndex == names.Count ||
-                (preferredIndex < names.Count && string.IsNullOrEmpty(names[preferredIndex])))
+            // Layer 0 is "Default" and is never reused. In an empty 2D project this gives 1 and 2, the samples' layers.
+            index = Mathf.Max(names.Count, 1);
+            for (int i = 1; i < names.Count; i++)
             {
-                index = preferredIndex;
-            }
-            else
-            {
-                // Layer 0 is "Default" and is never reused.
-                index = Mathf.Max(names.Count, 1);
-                for (int i = 1; i < names.Count; i++)
-                {
-                    if (string.IsNullOrEmpty(names[i])) { index = i; break; }
-                }
+                if (string.IsNullOrEmpty(names[i])) { index = i; break; }
             }
 
             if (index >= _maxRenderingLayers || (apply && !SetRenderingLayerName(index, name)))
