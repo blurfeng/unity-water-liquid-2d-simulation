@@ -250,10 +250,16 @@ CBUFFER_END
                 // Obstructor texture completely blocks fluid color. Usually cross-sections of barriers, pipes, bottles, etc.
                 // 阻害テクスチャは流体カラーを完全にブロック。通常はバリア、パイプ、ボトルの断面など。
                 half4 colObstructorTex = SAMPLE_TEXTURE2D_X(_ObstructorTex, sampler_linear_clamp_ObstructorTex, uvDefault);
-                clip(1 - colObstructorTex.a);
-                // 阻挡物挡住流体颜色。 // Obstructor block fluid color. // 阻害物が流体カラーをブロック。
-                col = lerp(col, colObstructorTex, step(0.001, colObstructorTex.a));
-                
+                // 阻挡物处留给场景里已画好（已受光）的阻挡物本身：最后把液体 alpha 乘上 liquidKeep（放在扭曲之后，扭曲会把 alpha 设为 1）。
+                // 不再用阻挡纹理的颜色去盖：那张纹理没有 2D 光照，在受光场景里会比场景中的阻挡物亮。
+                // Obstructor pixels are left to the obstructor already drawn (and lit) in the scene: the liquid alpha is multiplied
+                // by liquidKeep at the end (after distortion, which sets alpha to 1). The obstructor texture's color is not used:
+                // it has no 2D lighting, so in a lit scene it would be brighter than the obstructor in the scene.
+                // 阻害物の画素はシーンに描画済み（受光済み）の阻害物に任せ、最後に液体 alpha に liquidKeep を掛ける（歪みが alpha を 1 にするため、その後）。
+                // 阻害テクスチャの色は使わない：2D ライティングがないため、受光シーンではシーン内の阻害物より明るくなる。
+                half liquidKeep = 1 - colObstructorTex.a;
+                clip(liquidKeep - 0.001); // 完全被阻挡，不画。 // Fully obstructed: draw nothing. // 完全に阻害：描画しない。
+
                 // Tips:
                 // 我们只是裁剪掉了阻挡纹理的透明部分，阻挡纹理本身的颜色并没有参与混合。
                 // 因为流体系统只专注于处理流体效果自身。
@@ -355,12 +361,13 @@ CBUFFER_END
 
                 // ---- 遮挡纹理处理 // Occluder texture processing // 遮蔽テクスチャ処理 ---- //
                 #if defined(_OCCLUDER_ENABLE)
+                // 与阻挡物相同：按遮挡物的 alpha 让出液体，露出场景里已受光的遮挡物。
+                // Same as obstructors: give way by the occluder's alpha so the lit occluder in the scene shows through.
+                // 阻害物と同様：遮蔽物の alpha 分だけ液体を譲り、シーン内の受光済み遮蔽物を見せる。
                 half4 colOccluderTex = SAMPLE_TEXTURE2D_X(_OccluderTex, sampler_linear_clamp_OccluderTex, uvDefault);
-                half4 occluderBlendColor;
-                occluderBlendColor.rgb = colOccluderTex.rgb * colOccluderTex.a + col.rgb * (1 - colOccluderTex.a);
-                occluderBlendColor.a = colOccluderTex.a + col.a * (1 - colOccluderTex.a);
-                col = occluderBlendColor;
+                liquidKeep *= 1 - colOccluderTex.a;
                 #endif
+                col.a *= liquidKeep;
 
                 return col;
             }
