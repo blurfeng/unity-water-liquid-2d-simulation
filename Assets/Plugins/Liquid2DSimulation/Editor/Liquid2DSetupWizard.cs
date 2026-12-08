@@ -10,12 +10,12 @@ using static Fs.Liquid2D.Editor.Liquid2DEditorUtility;
 namespace Fs.Liquid2D.Editor
 {
     /// <summary>
-    /// 一键配置向导（菜单 Tools/Liquid 2D Simulation/Setup Wizard）：检查 URP 2D Renderer、Liquid2DFeature、渲染层，
+    /// 一键配置向导（菜单 Tools/Liquid 2D Simulation/Setup Wizard）：检查 URP 的 2D Renderer 或 Universal Renderer、Liquid2DFeature、渲染层，
     /// 以及当前打开场景中的相机与 Volume；列出问题并可一键修复，执行前先列出将要修改的内容，经确认后才修改。
-    /// Setup wizard (menu Tools/Liquid 2D Simulation/Setup Wizard): checks the URP 2D Renderer, Liquid2DFeature,
+    /// Setup wizard (menu Tools/Liquid 2D Simulation/Setup Wizard): checks the URP 2D Renderer or Universal Renderer, Liquid2DFeature,
     /// rendering layers, and the cameras and Volumes in the open scenes; lists the problems and fixes them in one click,
     /// listing the changes for confirmation before anything is modified.
-    /// セットアップウィザード（メニュー Tools/Liquid 2D Simulation/Setup Wizard）：URP 2D Renderer、Liquid2DFeature、
+    /// セットアップウィザード（メニュー Tools/Liquid 2D Simulation/Setup Wizard）：URP の 2D Renderer または Universal Renderer、Liquid2DFeature、
     /// レンダリングレイヤー、開いているシーンのカメラと Volume をチェックし、問題を一覧表示してワンクリックで修正します。
     /// 変更内容は実行前に確認します。
     /// </summary>
@@ -137,9 +137,9 @@ namespace Fs.Liquid2D.Editor
             if (!urpAsset)
             {
                 Add(MessageType.Error, L(
-                    "没有启用 URP。本插件需要 URP 的 2D Renderer，请在 Project Settings → Graphics 中指定 URP 资产。",
-                    "URP is not active. This plugin needs URP with the 2D Renderer: assign a URP asset in Project Settings → Graphics.",
-                    "URP が有効ではありません。本プラグインには URP の 2D Renderer が必要です。Project Settings → Graphics で URP アセットを指定してください。"));
+                    "没有启用 URP。本插件需要 URP（2D Renderer 或 Universal Renderer），请在 Project Settings → Graphics 中指定 URP 资产。",
+                    "URP is not active. This plugin needs URP (2D Renderer or Universal Renderer): assign a URP asset in Project Settings → Graphics.",
+                    "URP が有効ではありません。本プラグインには URP（2D Renderer または Universal Renderer）が必要です。Project Settings → Graphics で URP アセットを指定してください。"));
                 return;
             }
             Add(MessageType.None, "✓ " + string.Format(L("URP 资产：{0}", "URP asset: {0}", "URP アセット：{0}"), urpAsset.name));
@@ -150,17 +150,18 @@ namespace Fs.Liquid2D.Editor
             if (liquidIndex < 0)
             {
                 Add(MessageType.Error, string.Format(L(
-                    "URP 资产 {0} 里没有 2D Renderer。请用 Create → Rendering → URP 2D Renderer 创建一个，加进该资产的 Renderer List 并设为默认。",
-                    "URP asset {0} has no 2D Renderer. Create one with Create → Rendering → URP 2D Renderer, add it to the asset's Renderer List and set it as the default.",
-                    "URP アセット {0} に 2D Renderer がありません。Create → Rendering → URP 2D Renderer で作成し、Renderer List に追加してデフォルトに設定してください。"),
+                    "URP 资产 {0} 里没有 2D Renderer 或 Universal Renderer。请用 Create → Rendering → URP 2D Renderer（或 URP Universal Renderer）创建一个，加进该资产的 Renderer List 并设为默认。",
+                    "URP asset {0} has no 2D Renderer or Universal Renderer. Create one with Create → Rendering → URP 2D Renderer (or URP Universal Renderer), add it to the asset's Renderer List and set it as the default.",
+                    "URP アセット {0} に 2D Renderer も Universal Renderer もありません。Create → Rendering → URP 2D Renderer（または URP Universal Renderer）で作成し、Renderer List に追加してデフォルトに設定してください。"),
                     urpAsset.name));
                 return;
             }
             var liquidRenderer = renderers[liquidIndex];
+            string rendererType = IsRenderer2D(liquidRenderer) ? "2D Renderer" : "Universal Renderer";
             Add(MessageType.None, "✓ " + string.Format(liquidIndex == defaultIndex
-                ? L("2D Renderer：{0}（默认 Renderer）", "2D Renderer: {0} (default)", "2D Renderer：{0}（デフォルト）")
-                : L("2D Renderer：{0}（不是默认 Renderer，相机要指定它）", "2D Renderer: {0} (not the default; cameras must be set to it)",
-                    "2D Renderer：{0}（デフォルトではないため、カメラでの指定が必要）"), liquidRenderer.name));
+                ? L("{1}：{0}（默认 Renderer）", "{1}: {0} (default)", "{1}：{0}（デフォルト）")
+                : L("{1}：{0}（不是默认 Renderer，相机要指定它）", "{1}: {0} (not the default; cameras must be set to it)",
+                    "{1}：{0}（デフォルトではないため、カメラでの指定が必要）"), liquidRenderer.name, rendererType));
 
             bool layersReady = CheckRenderingLayers(out bool layersMissing);
             // Mask fixes create missing layers on the way, so their confirmation text has to say so.

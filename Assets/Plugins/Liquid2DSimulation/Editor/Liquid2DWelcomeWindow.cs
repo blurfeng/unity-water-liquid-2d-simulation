@@ -96,9 +96,9 @@ namespace Fs.Liquid2D.Editor
 
             Section(L("1. 配置向导", "1. Setup Wizard", "1. セットアップウィザード"));
             EditorGUILayout.LabelField(L(
-                "检查并修复 URP 2D Renderer、Liquid2DFeature 和渲染层的配置。导入新工程后渲染层失效的问题也在这里修复。",
-                "Checks and fixes the URP 2D Renderer, Liquid2DFeature and rendering layers, including rendering layers lost after importing into a new project.",
-                "URP 2D Renderer、Liquid2DFeature、レンダリングレイヤーの設定をチェックして修正します。新しいプロジェクトへのインポート後にレンダリングレイヤーが失われる問題もここで修正できます。"),
+                "检查并修复 URP 渲染器（2D Renderer 或 Universal Renderer）、Liquid2DFeature 和渲染层的配置。导入新工程后渲染层失效的问题也在这里修复。",
+                "Checks and fixes the URP renderer (2D Renderer or Universal Renderer), Liquid2DFeature and rendering layers, including rendering layers lost after importing into a new project.",
+                "URP のレンダラー（2D Renderer または Universal Renderer）、Liquid2DFeature、レンダリングレイヤーの設定をチェックして修正します。新しいプロジェクトへのインポート後にレンダリングレイヤーが失われる問題もここで修正できます。"),
                 EditorStyles.wordWrappedLabel);
             if (GUILayout.Button(L("打开配置向导", "Open Setup Wizard", "セットアップウィザードを開く"))) Liquid2DSetupWizard.Open();
 
