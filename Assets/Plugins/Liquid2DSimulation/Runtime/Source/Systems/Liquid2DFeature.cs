@@ -49,6 +49,10 @@ namespace Fs.Liquid2D
         public Liquid2DRenderFeatureSettings RenderFeatureSettings => renderFeatureSettings;
 
         private Liquid2DPass _liquid2DPass;
+#if UNITY_6000_0_OR_NEWER
+        // 2D Renderer 下液体受光的前置 Pass（设 2D 光照全局纹理的默认值）。 // Pre-pass for liquid lighting under the 2D Renderer. // 2D Renderer の受光用前置 Pass。
+        private Liquid2DLightDefaultsPass _lightDefaultsPass;
+#endif
         private Material _materialBlur;
         private Material _materialEffect;
         
@@ -97,6 +101,9 @@ namespace Fs.Liquid2D
             _materialBlur.renderQueue = 3000;
             _materialEffect.renderQueue = 3000;
             _liquid2DPass = new Liquid2DPass(_materialBlur, _materialEffect, renderFeatureSettings);
+#if UNITY_6000_0_OR_NEWER
+            _lightDefaultsPass = new Liquid2DLightDefaultsPass();
+#endif
         }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
@@ -112,6 +119,12 @@ namespace Fs.Liquid2D
                 return;
             }
             
+#if UNITY_6000_0_OR_NEWER
+            // 光照开关可能由 Volume 在 Pass 内打开，所以 2D Renderer 下总是加上；它只设几个全局值，不画东西。
+            // Lighting may be turned on by a Volume inside the Pass, so always add it under the 2D Renderer; it only sets a few globals and draws nothing.
+            // ライティングは Volume で Pass 内から有効化され得るため 2D Renderer では常に追加（グローバル設定のみで描画しない）。
+            if (!(renderer is UniversalRenderer)) renderer.EnqueuePass(_lightDefaultsPass);
+#endif
             renderer.EnqueuePass(_liquid2DPass);
         }
 

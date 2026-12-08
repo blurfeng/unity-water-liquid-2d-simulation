@@ -55,6 +55,10 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             #pragma multi_compile_local _ _PIXEL_ENABLE
             // 开启像素化背景。 // Enable pixelated background. // ピクセル化背景を有効化。
             #pragma multi_compile_local _ _PIXEL_BG
+            // 液体受光：采样光照 Pass（本 Shader 的 Pass 1/2）画好的光照纹理，col.rgb = col.rgb × 调制 + 叠加。
+            // Liquid lighting: sample the light textures drawn by the lighting passes (Pass 1/2 of this shader); col.rgb = col.rgb × modulate + additive.
+            // 液体の受光：ライティングパス（本シェーダーの Pass 1/2）が描いたライトテクスチャを採り、col.rgb = col.rgb × 乗算 + 加算。
+            #pragma multi_compile_local _ _LIGHT_ENABLE
             // ---- Keywords ------------------------------------- End
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -102,7 +106,13 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             TEXTURE2D_X(_OccluderTex);
             SAMPLER(sampler_linear_clamp_OccluderTex);
             #endif
-            
+
+            // 光照纹理（调制 / 叠加）。复用 _MainTex 的采样器。 // Light textures (modulate / additive). Reuse the _MainTex sampler. // ライトテクスチャ（乗算／加算）。
+            #if defined(_LIGHT_ENABLE)
+            TEXTURE2D_X(_LiquidLightModTex);
+            TEXTURE2D_X(_LiquidLightAddTex);
+            #endif
+
             
 CBUFFER_START(UnityPerMaterial)
 
@@ -210,6 +220,17 @@ CBUFFER_END
                 col = lerp(col, _EdgeColor, (1 - edge));
                 #endif
 
+                #endif
+
+                // ---- 液体受光 // Liquid lighting // 液体の受光 ---- //
+                // 光照只作用在液体本色与边缘色上；之后的扭曲背景、阻挡物、遮挡物本来就是已受光的场景画面，不再乘。
+                // Lighting applies only to the liquid's own color and edge color; the distorted background, obstructors and
+                // occluders that follow are already-lit scene pixels and are not multiplied again.
+                // ライティングは液体本色とエッジ色のみに適用。以降の歪み背景・阻害物・遮蔽物は受光済みのシーン画素なので再適用しない。
+                #if defined(_LIGHT_ENABLE)
+                half3 lightMod = SAMPLE_TEXTURE2D_X(_LiquidLightModTex, sampler_linear_clamp_MainTex, uvProcess).rgb;
+                half3 lightAdd = SAMPLE_TEXTURE2D_X(_LiquidLightAddTex, sampler_linear_clamp_MainTex, uvProcess).rgb;
+                col.rgb = col.rgb * lightMod + lightAdd;
                 #endif
 
                 // ---- 独立透明度场（Gradient 透明度曲线）// Independent opacity field (Gradient opacity curve) // 独立透明度場 ---- //
@@ -342,6 +363,172 @@ CBUFFER_END
                 #endif
 
                 return col;
+            }
+            ENDHLSL
+        }
+
+        // 光照 Pass 1：2D Renderer。读 2D 渲染器最后一批 layer batch 留下的全局光照纹理（_ShapeLightTexture0～3），
+        // 按 blend style 的系数拆成调制（Target0）与叠加（Target1），公式同 URP 的 CombinedShapeLightShared。
+        // Lighting Pass 1: 2D Renderer. Reads the global light textures (_ShapeLightTexture0-3) left by the 2D renderer's last
+        // layer batch and splits them by blend-style factors into modulate (Target0) and additive (Target1), same formula as
+        // URP's CombinedShapeLightShared.
+        // ライティング Pass 1：2D Renderer。最後のレイヤーバッチが残したグローバルライトテクスチャを乗算（Target0）と加算（Target1）に分ける。
+        Pass
+        {
+            Name "Liquid2DLight2D"
+
+            Blend Off
+            Cull Off
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            #pragma vertex Vert
+            #pragma fragment Frag
+
+            TEXTURE2D(_ShapeLightTexture0); SAMPLER(sampler_ShapeLightTexture0);
+            TEXTURE2D(_ShapeLightTexture1); SAMPLER(sampler_ShapeLightTexture1);
+            TEXTURE2D(_ShapeLightTexture2); SAMPLER(sampler_ShapeLightTexture2);
+            TEXTURE2D(_ShapeLightTexture3); SAMPLER(sampler_ShapeLightTexture3);
+            half2 _ShapeLightBlendFactors0, _ShapeLightBlendFactors1, _ShapeLightBlendFactors2, _ShapeLightBlendFactors3;
+            half4 _ShapeLightMaskFilter0, _ShapeLightMaskFilter1, _ShapeLightMaskFilter2, _ShapeLightMaskFilter3;
+            half4 _ShapeLightInvertedFilter0, _ShapeLightInvertedFilter1, _ShapeLightInvertedFilter2, _ShapeLightInvertedFilter3;
+            half _HDREmulationScale;
+
+            struct Varying
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+            };
+
+            struct LightOutput
+            {
+                half4 modulate : SV_Target0;
+                half4 additive : SV_Target1;
+            };
+
+            Varying Vert(uint vertexID : SV_VertexID)
+            {
+                Varying OUT;
+                OUT.positionCS = GetFullScreenTriangleVertexPosition(vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(vertexID);
+                return OUT;
+            }
+
+            // 液体没有遮罩贴图，按遮罩为 1 处理（Sprite-Lit 的 _MaskTex 默认是白色）。
+            // The liquid has no mask texture; treat the mask as 1 (Sprite-Lit's _MaskTex defaults to white).
+            // 液体にマスクは無いので 1 として扱う（Sprite-Lit の _MaskTex 既定は白）。
+            half3 ApplyMask(half3 light, half4 maskFilter, half4 invertedFilter)
+            {
+                return any(maskFilter) ? light * dot(1 - invertedFilter, maskFilter) : light;
+            }
+
+            LightOutput Frag(Varying IN)
+            {
+                half3 l0 = ApplyMask(SAMPLE_TEXTURE2D(_ShapeLightTexture0, sampler_ShapeLightTexture0, IN.uv).rgb, _ShapeLightMaskFilter0, _ShapeLightInvertedFilter0);
+                half3 l1 = ApplyMask(SAMPLE_TEXTURE2D(_ShapeLightTexture1, sampler_ShapeLightTexture1, IN.uv).rgb, _ShapeLightMaskFilter1, _ShapeLightInvertedFilter1);
+                half3 l2 = ApplyMask(SAMPLE_TEXTURE2D(_ShapeLightTexture2, sampler_ShapeLightTexture2, IN.uv).rgb, _ShapeLightMaskFilter2, _ShapeLightInvertedFilter2);
+                half3 l3 = ApplyMask(SAMPLE_TEXTURE2D(_ShapeLightTexture3, sampler_ShapeLightTexture3, IN.uv).rgb, _ShapeLightMaskFilter3, _ShapeLightInvertedFilter3);
+
+                LightOutput OUT;
+                OUT.modulate = half4(_HDREmulationScale * (l0 * _ShapeLightBlendFactors0.x + l1 * _ShapeLightBlendFactors1.x
+                                   + l2 * _ShapeLightBlendFactors2.x + l3 * _ShapeLightBlendFactors3.x), 1);
+                OUT.additive = half4(_HDREmulationScale * (l0 * _ShapeLightBlendFactors0.y + l1 * _ShapeLightBlendFactors1.y
+                                   + l2 * _ShapeLightBlendFactors2.y + l3 * _ShapeLightBlendFactors3.y), 1);
+                return OUT;
+            }
+            ENDHLSL
+        }
+
+        // 光照 Pass 2：Universal Renderer（3D 光源）。液体当作 z=0 平面、法线朝向相机，算主光源与附加光源的漫反射，
+        // 加上环境光（_LiquidAmbient，由 C# 从 RenderSettings.ambientProbe 求出）。只输出调制，叠加由 C# 绑定黑图。
+        // Lighting Pass 2: Universal Renderer (3D lights). Treats the liquid as the z=0 plane with a camera-facing normal;
+        // diffuse from the main and additional lights plus ambient (_LiquidAmbient, evaluated in C# from
+        // RenderSettings.ambientProbe). Outputs modulate only; C# binds black for additive.
+        // ライティング Pass 2：Universal Renderer（3D ライト）。液体を z=0 平面・カメラ向き法線として拡散光＋環境光を計算。
+        Pass
+        {
+            Name "Liquid2DLight3D"
+
+            Blend Off
+            Cull Off
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            // URP 每帧设置的全局光源关键字。URP 17 的 Forward+ 叫 _CLUSTER_LIGHT_LOOP，URP 14 叫 _FORWARD_PLUS。
+            // Global light keywords set by URP each frame. Forward+ is _CLUSTER_LIGHT_LOOP in URP 17 and _FORWARD_PLUS in URP 14.
+            // URP が毎フレーム設定するグローバルライトキーワード。Forward+ は URP 17 で _CLUSTER_LIGHT_LOOP、URP 14 で _FORWARD_PLUS。
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #if UNITY_VERSION >= 600000
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #else
+            #pragma multi_compile _ _FORWARD_PLUS
+            #endif
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            #pragma vertex Vert
+            #pragma fragment Frag
+
+            half3 _LiquidAmbient;
+
+            struct Varying
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+            };
+
+            Varying Vert(uint vertexID : SV_VertexID)
+            {
+                Varying OUT;
+                OUT.positionCS = GetFullScreenTriangleVertexPosition(vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(vertexID);
+                return OUT;
+            }
+
+            half3 Diffuse(Light light, float3 normalWS)
+            {
+                return light.color * (light.distanceAttenuation * saturate(dot(normalWS, light.direction)));
+            }
+
+            half4 Frag(Varying IN) : SV_Target
+            {
+                // 相机射线与 z=0 平面（粒子绘制平面）求交，得到该像素的液体世界坐标。
+                // Intersect the camera ray with the z=0 plane (where particles are drawn) to get the liquid's world position.
+                // カメラ光線と z=0 平面（粒子の描画平面）の交点から液体のワールド座標を得る。
+                float3 p0 = ComputeWorldSpacePosition(IN.uv, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP);
+                float3 p1 = ComputeWorldSpacePosition(IN.uv, UNITY_RAW_FAR_CLIP_VALUE, UNITY_MATRIX_I_VP);
+                float3 positionWS = lerp(p0, p1, p0.z / (p0.z - p1.z));
+                // 平面法线朝向相机所在的一侧。 // Plane normal facing the camera's side. // カメラ側を向く平面法線。
+                float3 normalWS = float3(0, 0, _WorldSpaceCameraPos.z < 0 ? -1 : 1);
+
+                half3 light = _LiquidAmbient + Diffuse(GetMainLight(), normalWS);
+
+                #if defined(_ADDITIONAL_LIGHTS) || defined(_ADDITIONAL_LIGHTS_VERTEX)
+                // LIGHT_LOOP_BEGIN 在 Forward+ 下要用名为 inputData 的变量取簇。 // LIGHT_LOOP_BEGIN needs a variable named inputData under Forward+. // Forward+ では inputData が必要。
+                InputData inputData = (InputData)0;
+                inputData.positionWS = positionWS;
+                inputData.normalizedScreenSpaceUV = IN.uv;
+
+                #if defined(_CLUSTER_LIGHT_LOOP) || defined(_FORWARD_PLUS)
+                // Forward+ 把方向光放在附加光源列表开头，不进簇。 // Forward+ keeps directional lights at the head of the list, outside the clusters. // Forward+ の平行光はクラスタ外。
+                [loop] for (uint dirIndex = 0; dirIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); dirIndex++)
+                {
+                    light += Diffuse(GetAdditionalLight(dirIndex, positionWS), normalWS);
+                }
+                #endif
+
+                uint lightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(lightCount)
+                    light += Diffuse(GetAdditionalLight(lightIndex, positionWS), normalWS);
+                LIGHT_LOOP_END
+                #endif
+
+                return half4(light, 1);
             }
             ENDHLSL
         }

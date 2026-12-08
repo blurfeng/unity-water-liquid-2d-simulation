@@ -264,6 +264,21 @@ namespace Fs.Liquid2D
                 PixelBg = src.PixelBg;
             }
         }
+
+        [Serializable]
+        public class LightingSettings
+        {
+            [LocalizationTooltip(
+                 "是否让液体受场景光照影响。2D Renderer 下受 Light2D 影响（Unity 6，取最上层 sorting layer 的光照；2022.3 不支持）；Universal Renderer 下受 3D 光源影响（主光源、附加光源的漫反射加环境光）。关闭时液体不受光，与以前相同。",
+                 "Whether the liquid is affected by scene lighting. Under the 2D Renderer it is lit by Light2D (Unity 6, using the topmost sorting layer's lighting; not supported on 2022.3); under the Universal Renderer it is lit by 3D lights (diffuse from the main and additional lights plus ambient). When off, the liquid is unlit as before.",
+                 "液体をシーンのライティングの影響を受けるようにするかどうか。2D Renderer では Light2D の影響を受けます（Unity 6、最上位の Sorting Layer のライティングを使用。2022.3 は非対応）。Universal Renderer では 3D ライト（メイン・追加ライトの拡散光＋環境光）の影響を受けます。オフの場合は従来通り受光しません。")]
+            public bool Enable;
+
+            public void CopyFrom(LightingSettings src)
+            {
+                Enable = src.Enable;
+            }
+        }
         
         [LocalizationTooltip(
              "2D流体 Renderer Feature 名称标签，用于区分不同的 Renderer Feature 配置对应的流体粒子。如果你要使用 Volume 来控制流体效果，请确保名称标签唯一且和 Volume Profile 中的标签一致。",
@@ -332,7 +347,13 @@ namespace Fs.Liquid2D
              "Fluid pixelation settings. Used to generate pixelated style effects.",
              "流体ピクセル化設定。ピクセル化スタイル効果を生成するために使用されます。")]
         public PixelSettings Pixel = new PixelSettings();
-        
+
+        [LocalizationTooltip(
+             "流体光照设置。让液体本色与边缘色受场景光照影响。",
+             "Fluid lighting settings. Lets the liquid's own color and edge color be affected by scene lighting.",
+             "流体ライティング設定。液体本色とエッジ色をシーンのライティングの影響を受けるようにします。")]
+        public LightingSettings Lighting = new LightingSettings();
+
         /// <summary>
         /// 把 src 的所有字段逐一拷贝到本实例（写入既有的嵌套子对象，不分配新对象）。
         /// 这是 Liquid2DPass.UpdateSettings 每帧合并 Volume/默认设置的唯一入口——新增配置字段时只需在对应
@@ -354,6 +375,7 @@ namespace Fs.Liquid2D
             Distort.CopyFrom(src.Distort);
             Edge.CopyFrom(src.Edge);
             Pixel.CopyFrom(src.Pixel);
+            Lighting.CopyFrom(src.Lighting);
         }
 
         public Liquid2DRenderFeatureSettings Clone()
