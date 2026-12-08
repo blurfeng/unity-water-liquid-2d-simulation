@@ -21,6 +21,7 @@ namespace Fs.Liquid2D.Dev
 
         public string Folder;
         public int FrameCount;
+        public float Warmup; // 游戏时间到这里才开始存帧。 // Frames are saved from this game time on.
         public Action Finished;
 
         private RenderTexture _rt;
@@ -36,7 +37,7 @@ namespace Fs.Liquid2D.Dev
 
         private void LateUpdate()
         {
-            if (_frame >= FrameCount) return;
+            if (_frame >= FrameCount || Time.time < Warmup) return;
             var cam = Camera.main;
             if (!cam)
             {

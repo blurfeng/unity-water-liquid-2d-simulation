@@ -18,7 +18,7 @@ MonoBehaviour:
   RenderSettings:
     Sprite: {fileID: 21300000, guid: 474aa5d06b976c5449aa374d5c77d9aa, type: 3}
     Material: {fileID: 2100000, guid: 7453d47e894769e43b1338caed5ddfeb, type: 2}
-    Color: {r: 0, g: 0.4, b: 1, a: 1}
+    Color: {r: 0.6, g: 0.8, b: 1, a: 1}
     ColorMode: 1
     ColorGradient:
       serializedVersion: 2

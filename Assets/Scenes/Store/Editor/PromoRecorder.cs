@@ -17,18 +17,20 @@ namespace Fs.Liquid2D.Dev
     [InitializeOnLoad]
     internal static class PromoRecorder
     {
-        private static readonly (string Scene, string File, float Seconds)[] _clips =
+        // Warmup：开录前先跑的游戏秒数（同样按 60fps 定步长，不存帧），给要先流满的场景用。
+        // Warmup: game seconds simulated (same fixed 60fps step, no frames saved) before recording, for scenes that need to fill up first.
+        private static readonly (string Scene, string File, float Seconds, float Warmup)[] _clips =
         {
-            ("Assets/Scenes/Store/StoreFree.unity", "free_hero", 8f),
-            ("Assets/Scenes/1 WaterAndMagma/WaterAndMagma.unity", "free_water_magma", 10f),
-            ("Assets/Scenes/2 WaterMix/WaterMix.unity", "free_mix", 10f),
-            ("Assets/Scenes/5 Buoyancy/Buoyancy.unity", "free_buoyancy", 10f),
-            ("Assets/Scenes/6 ForceField/ForceField.unity", "free_forcefield", 10f),
-            ("Assets/Scenes/4 ObstructorOccluder/ObstructorOccluder.unity", "free_obstructor", 15f),
-            ("Assets/Scenes/3 PixelMilk/PixelMilk.unity", "free_pixel", 8f),
-            ("Assets/Scenes/7 Lighting/Lighting.unity", "free_lighting", 8f),
-            ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/ShotPro01_Presets.unity", "pro_presets", 16f),
-            ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/StorePro.unity", "pro_hero", 8f),
+            ("Assets/Scenes/Store/StoreFree.unity", "free_hero", 8f, 0f),
+            ("Assets/Scenes/1 WaterAndMagma/WaterAndMagma.unity", "free_water_magma", 10f, 0f),
+            ("Assets/Scenes/2 WaterMix/WaterMix.unity", "free_mix", 10f, 0f),
+            ("Assets/Scenes/5 Buoyancy/Buoyancy.unity", "free_buoyancy", 10f, 0f),
+            ("Assets/Scenes/6 ForceField/ForceField.unity", "free_forcefield", 10f, 0f),
+            ("Assets/Scenes/4 ObstructorOccluder/ObstructorOccluder.unity", "free_obstructor", 15f, 0f),
+            ("Assets/Scenes/3 PixelMilk/PixelMilk.unity", "free_pixel", 8f, 0f),
+            ("Assets/Scenes/7 Lighting/Lighting.unity", "free_lighting", 8f, 35f),
+            ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/ShotPro01_Presets.unity", "pro_presets", 16f, 0f),
+            ("Assets/Plugins/Liquid2DSimulationPro/Build/StoreArt/StorePro.unity", "pro_hero", 8f, 0f),
         };
 
         private const string _indexKey = "Liquid2DDev.PromoRecorder.Index"; // -1 = 不在录
@@ -97,6 +99,7 @@ namespace Fs.Liquid2D.Dev
             var capture = new GameObject("PromoFrameCapture").AddComponent<PromoFrameCapture>();
             capture.Folder = Path.Combine(RawFolder, clip.File);
             capture.FrameCount = Mathf.RoundToInt(clip.Seconds * PromoFrameCapture.Fps);
+            capture.Warmup = clip.Warmup;
             capture.Finished = () => EditorApplication.isPlaying = false;
             Debug.Log($"[PromoRecorder] {index + 1}/{_clips.Length} {clip.File} ({clip.Seconds}s)");
             EditorApplication.isPaused = false;
