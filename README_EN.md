@@ -573,6 +573,15 @@ Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window
 - CPU mode's cost is mostly the SPH solve and rises quickly with particle count. At 40,000 particles the frame rate is already below about 17 fps, so `MaxStepsPerFrame` starts skipping physics steps and the fluid moves in slow motion. Higher tiers are not run once the frame rate drops below 15 fps (shown as "—").
 - These numbers are for resting particles on a high-end desktop and only indicate the order of magnitude. Real frame rates depend on your scene and target hardware, so measure on the target device.
 - WebGPU (experimental, Chrome on the same machine, 960×600 canvas, browser capped at 60 fps, for reference only): GPU mode holds 60 fps from 2,000 to 160,000 particles, with the main thread at about 2.3 ms per frame. CPU mode runs at about 47 fps with 2,000 particles and about 7 fps with 5,000, because jobs run on a single thread on the web. WebGL without WebGPU falls back to CPU mode and is only suitable for a few thousand particles.
+- Android devices (Firebase Test Lab, Game Loop, Unity 6000.3, Vulkan, full screen at about 2340×1080, same benchmark scene as above, for reference only):
+
+  | Device (GPU) | GPU mode | CPU mode |
+  | --- | --- | --- |
+  | Galaxy S24 (Adreno 750) | 30 fps (the device's frame cap) from 2,000 to 80,000 particles, about 12 fps at 160,000 | 30 fps at 10,000, about 20 fps at 20,000, about 8 fps at 40,000 |
+  | Galaxy A54 5G (Mali-G68) | about 35 fps at 2,000, 23 fps at 10,000, 12 fps at 20,000 | about 37 fps at 5,000, 15 fps at 10,000, 7.5 fps at 20,000 |
+  | Galaxy A05s (Adreno 610) | about 8 fps at 2,000 | about 15 fps at 2,000, 8.5 fps at 5,000 |
+
+  On mid-range and entry-level phones the GPU time per frame is already high with few particles (about 120 ms at 2,000 particles on the A05s), so CPU mode is faster when there are not many particles. When targeting such devices, try both modes on the target hardware.
 
 ### Particle Count and Key Tuning
 - **`MaxParticlesPerTag` (the alive cap per nameTag)**: In GPU mode there is virtually no limit on particle count (constrained only by VRAM); only when you find performance insufficient while testing on the target hardware do you need to consider limiting the alive count via this parameter (0 means no limit). When the cap is exceeded, the oldest particles in that group are automatically recycled. It's recommended to combine this with [dead zones](#-dead-zones-and-boundaries) to recycle escaping particles and keep the scene clean.
