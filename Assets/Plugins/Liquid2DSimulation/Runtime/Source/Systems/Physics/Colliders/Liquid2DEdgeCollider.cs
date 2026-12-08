@@ -6,12 +6,12 @@ namespace Fs.Liquid2D
 {
     /// <summary>
     /// 基于 <see cref="EdgeCollider2D"/> 的流体边线碰撞体。在 Unity 编辑器中通过 EdgeCollider2D 组件的场景视图工具
-    /// 可视化编辑边线路径；在非编辑器（打包）模式下，Awake 时自动移除 EdgeCollider2D 以避免干扰 Unity 内置物理。
+    /// 可视化编辑边线路径。EdgeCollider2D 本身照常参与 Unity 物理；只想挡流体时，把它设为 Trigger 或禁用即可（边线仍然生效）。
     /// Fluid edge collider backed by <see cref="EdgeCollider2D"/>. The edge path is visually edited via EdgeCollider2D's
-    /// scene-view gizmo in the Unity Editor; in non-editor (built) mode the EdgeCollider2D is removed during Awake to
-    /// avoid interfering with Unity's built-in physics.
+    /// scene-view gizmo in the Unity Editor. The EdgeCollider2D itself still takes part in Unity physics; to block only the
+    /// liquid, make it a trigger or disable it (the liquid edge keeps working).
     /// <see cref="EdgeCollider2D"/> を使った流体エッジコライダー。エッジパスはエディター内で EC2D のシーンビューツールで編集。
-    /// ビルド時は Awake で EdgeCollider2D を自動削除し、Unity 組み込み物理との干渉を防ぎます。
+    /// EdgeCollider2D 自体は通常どおり Unity 物理に参加します。流体だけを止めたい場合は Trigger にするか無効化してください（エッジは引き続き有効）。
     /// </summary>
     [AddComponentMenu("Liquid 2D/Colliders/Liquid 2D Edge Collider")]
     [RequireComponent(typeof(EdgeCollider2D))]
@@ -25,15 +25,8 @@ namespace Fs.Liquid2D
 
         private void Awake()
         {
+            // EdgeCollider2D is kept: [RequireComponent] makes Destroy fail in builds (it only logged an error).
             CachePointsFromEdge();
-
-#if !UNITY_EDITOR
-            // 打包后移除 EdgeCollider2D，避免其参与 Unity 物理模拟。
-            // Remove EdgeCollider2D in builds to prevent it from participating in Unity physics simulation.
-            // ビルド後は EdgeCollider2D を削除し、Unity の物理シミュレーションへの参加を防ぎます。
-            var ec = GetComponent<EdgeCollider2D>();
-            if (ec) Destroy(ec);
-#endif
         }
 
         protected override void OnEnable()
