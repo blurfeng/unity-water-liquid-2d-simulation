@@ -182,13 +182,21 @@ namespace Fs.Liquid2D.Editor
         private void CheckQualityLevels(RenderPipelineAsset current)
         {
             var others = new List<string>();
+            var configured = new List<string>();
             var levels = QualitySettings.names;
             for (int i = 0; i < levels.Length; i++)
             {
                 var asset = QualitySettings.GetRenderPipelineAssetAt(i);
                 if (!asset) asset = GraphicsSettings.defaultRenderPipeline;
-                if (asset != current) others.Add(levels[i]);
+                if (asset == current) continue;
+                // Levels already set up by an earlier run on that level no longer warn, so the warning can be cleared.
+                (IsConfigured(asset as UniversalRenderPipelineAsset) ? configured : others).Add(levels[i]);
             }
+            if (configured.Count > 0)
+                Add(MessageType.None, "✓ " + string.Format(L(
+                    "质量等级 {0} 的渲染管线资产已配置好 Liquid2DFeature",
+                    "Quality level(s) {0}: their render pipeline asset already has Liquid2DFeature set up",
+                    "品質レベル {0} のレンダーパイプラインアセットは Liquid2DFeature 設定済み"), string.Join(", ", configured)));
             if (others.Count == 0) return;
 
             Add(MessageType.Warning, string.Format(L(
@@ -196,6 +204,17 @@ namespace Fs.Liquid2D.Editor
                 "Quality level(s) {0} use another render pipeline asset; the wizard only configures the current one, {1}. Switch to those levels in Project Settings → Quality and run the wizard again.",
                 "品質レベル {0} は別のレンダーパイプラインアセットを使用しています。ウィザードは現在の {1} のみ設定します。Project Settings → Quality でそのレベルに切り替え、もう一度実行してください。"),
                 string.Join(", ", others), current.name));
+        }
+
+        // Same bar CheckFeatures sets for the current asset: its liquid renderer has a Liquid2DFeature with no Nothing mask.
+        private static bool IsConfigured(UniversalRenderPipelineAsset asset)
+        {
+            if (!asset) return false;
+            var renderers = GetRendererDataArray(asset, out int defaultIndex);
+            int index = FindLiquidRendererIndex(renderers, defaultIndex);
+            if (index < 0) return false;
+            var features = renderers[index].rendererFeatures.OfType<Liquid2DFeature>().ToList();
+            return features.Count > 0 && features.All(f => f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null);
         }
 
         // Returns whether both liquid layers exist or can be created, i.e. whether mask fixes can be offered.

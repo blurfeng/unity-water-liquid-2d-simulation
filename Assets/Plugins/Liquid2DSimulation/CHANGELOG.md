@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- **Universal Renderer support.** The plugin now officially supports the URP Universal Renderer (the default renderer of the URP 3D template) as well as the 2D Renderer. Add `Liquid2DFeature` to the Universal Renderer Data, or let the Setup Wizard do it. Nothing changes for projects that use the 2D Renderer.
+- **Scene lighting** (`Lighting → Enable` on `Liquid2DFeature`, can be overridden by Volumes, off by default). The liquid's own color (including gradient colors and foam) and the edge color are lit; the distorted background, obstructors and occluders are not lit a second time. Under the 2D Renderer the liquid is lit by `Light2D`, using the lighting of the topmost sorting layer (Unity 6 only; on Unity 2022.3 the 2D Renderer releases its light textures before the liquid is drawn, so the switch has no effect there). Under the Universal Renderer (both Unity versions) the liquid is treated as a plane at z = 0 facing the camera and gets diffuse light from the main and additional lights (Forward and Forward+) plus ambient light; no shadows. With lighting off the look is unchanged, and `Liquid2DEffect` only gains one keyword (`_LIGHT_ENABLE`).
+- New sample **7 Lighting**: a dark scene with lit water next to self-lit magma, with a set of 2D lights for the 2D Renderer and 3D lights for the Universal Renderer.
+- `Liquid2DEditorUtility.IsRenderer2D` (public) tells whether a renderer data is a 2D Renderer.
+### Changed
+- Setup Wizard: recognizes both the 2D Renderer and the Universal Renderer. When both are in the renderer list, the default renderer is used if it is one of them, otherwise the first one in the list. `Liquid2DEditorUtility.FindLiquidRendererIndex` now returns Universal Renderers too. The Welcome window and wizard texts mention both renderers.
+- Setup Wizard: the `LiquidObstructor` / `LiquidOccluder` rendering layers are created in the first free slots. In a 2D-template project that is still layers 1 / 2; in the URP 3D template, where layers 1–7 are taken by Light Layers, they land on 8 / 9.
+- Setup Wizard: the warning about quality levels that use another render pipeline asset (the URP 3D template has PC and Mobile) now lists only the levels whose asset is not set up yet, and goes away once the wizard has been run on each of them.
+- Samples: a second sample renderer, `Liquid2DUniversalRenderer`, was added. When a sample scene opens, its cameras use `Liquid2DRenderer2D` or `Liquid2DUniversalRenderer` depending on the type of the project's default renderer, and the samples' obstructor / occluder masks (saved as layers 1 / 2) are rewritten by layer name to wherever this project has `LiquidObstructor` / `LiquidOccluder`. If the layers do not exist yet only a warning is logged; run the Setup Wizard once first.
+- The `Rigidbody` and `Liquid2DRigidbody` prefabs under `Resources/Prefabs` now use the package's own `Textures/Square.png` instead of the default square sprite of `com.unity.2d.sprite`, so the samples no longer depend on that package (it is not installed in the URP 3D template).
+- Pro: the Liquid Preset Library and the showcase scene add their Features to the liquid renderer whether it is a 2D Renderer or a Universal Renderer. **Pro now requires Free 1.6.0 or newer**, because it relies on the new behavior of `FindLiquidRendererIndex`.
+- Documentation: the READMEs describe Universal Renderer support, its differences from the 2D Renderer, and the lighting switch; the performance section adds Android device results (Firebase Test Lab: Galaxy S24, A54, A05s).
+### Fixed
+- Unity 2022.3: Feature and Volume masks saved by Unity 6 (as in the shared sample assets) were read as Nothing, because the 2022.3 `RenderingLayerMask` shim stored them under a different field name. The shim now also reads the Unity 6 field (`m_Bits`).
+- The sample renderer asset `Liquid2DRenderer2D` no longer logs an import warning about its main object name not matching the file name.
+### Removed
+- The five unused `baseMap_uVcheck*` textures under `Resources/Textures/Backgrounds`. Being under `Resources`, they were included in every build. If your own scenes used them, replace them with another texture.
+
 ## [1.5.0] - 2026-12-08
 ### Added
 - New sample **4 ObstructorOccluder**: water runs through an underground cave, inside metal pipes and down a grassy slope. The soil and pipes are on the obstructor rendering layer (the liquid flows behind them, hidden), and the rocks, grass and hanging vines are on the occluder layer (they cover the liquid without blocking it). A dead zone outside the view recycles the water that overflows the basin, so the scene can run indefinitely.
