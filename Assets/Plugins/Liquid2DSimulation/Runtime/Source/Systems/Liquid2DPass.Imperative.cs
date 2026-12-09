@@ -77,6 +77,7 @@ namespace Fs.Liquid2D
             internal static readonly int LightModTex = Shader.PropertyToID("_LiquidLightModTex");
             internal static readonly int LightAddTex = Shader.PropertyToID("_LiquidLightAddTex");
             internal static readonly int LiquidAmbient = Shader.PropertyToID("_LiquidAmbient");
+            internal static readonly int LiquidAdditionalLightsCount = Shader.PropertyToID("_LiquidAdditionalLightsCount");
         }
 
         private static readonly ShaderTagId _shaderTagId = new ShaderTagId("UniversalForward");
@@ -824,6 +825,7 @@ namespace Fs.Liquid2D
             RenderSettings.ambientProbe.Evaluate(_ambientDirs, _ambientResults);
             _mpbEffect.Clear();
             _mpbEffect.SetColor(ShaderIds.LiquidAmbient, _ambientResults[0]);
+            _mpbEffect.SetFloat(ShaderIds.LiquidAdditionalLightsCount, renderingData.lightData.additionalLightsCount);
             cmd.DrawProcedural(Matrix4x4.identity, _materialEffect, EffectPassLight3D, MeshTopology.Triangles, 3, 1, _mpbEffect);
         }
 

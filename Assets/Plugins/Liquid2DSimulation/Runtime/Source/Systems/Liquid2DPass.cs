@@ -71,6 +71,7 @@ namespace Fs.Liquid2D
             internal static readonly int LightModTex = Shader.PropertyToID("_LiquidLightModTex");
             internal static readonly int LightAddTex = Shader.PropertyToID("_LiquidLightAddTex");
             internal static readonly int LiquidAmbient = Shader.PropertyToID("_LiquidAmbient");
+            internal static readonly int LiquidAdditionalLightsCount = Shader.PropertyToID("_LiquidAdditionalLightsCount");
         }
 
         // Liquid2DEffect 里的光照 Pass 序号（Pass 0 是合成）。 // Lighting pass indices in Liquid2DEffect (Pass 0 is the composite). // Liquid2DEffect のライティング Pass 番号。
@@ -333,6 +334,7 @@ namespace Fs.Liquid2D
             public bool LightEnable;
             public bool Light3D;
             public Color LightAmbient;
+            public int LightAdditionalCount;
             public TextureHandle LightModTh;
             public TextureHandle LightAddTh;
 
@@ -796,6 +798,7 @@ namespace Fs.Liquid2D
                         _ambientDirs[0] = new Vector3(0f, 0f, cameraData.worldSpaceCameraPos.z < 0f ? -1f : 1f);
                         RenderSettings.ambientProbe.Evaluate(_ambientDirs, _ambientResults);
                         passData.LightAmbient = _ambientResults[0];
+                        passData.LightAdditionalCount = lightData.additionalLightsCount;
                     }
                     else
                     {
@@ -809,7 +812,11 @@ namespace Fs.Liquid2D
                     builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
                     {
                         data.Mpb.Clear();
-                        if (data.Light3D) data.Mpb.SetColor(ShaderIds.LiquidAmbient, data.LightAmbient);
+                        if (data.Light3D)
+                        {
+                            data.Mpb.SetColor(ShaderIds.LiquidAmbient, data.LightAmbient);
+                            data.Mpb.SetFloat(ShaderIds.LiquidAdditionalLightsCount, data.LightAdditionalCount);
+                        }
                         context.cmd.DrawProcedural(Matrix4x4.identity, data.MaterialEffect,
                             data.Light3D ? EffectPassLight3D : EffectPassLight2D, MeshTopology.Triangles, 3, 1, data.Mpb);
                     });

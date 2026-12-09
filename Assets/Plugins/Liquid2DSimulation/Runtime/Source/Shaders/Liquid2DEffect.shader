@@ -482,6 +482,8 @@ CBUFFER_END
             #pragma fragment Frag
 
             half3 _LiquidAmbient;
+            // 本帧可见附加光源数（URP 的 additionalLightsCount，由 C# 传入），Forward 下遍历用。 // Visible additional lights this frame (URP's additionalLightsCount, set from C#), looped over in Forward. // 今フレームの可視追加ライト数（C# から）。
+            float _LiquidAdditionalLightsCount;
 
             struct Varying
             {
@@ -516,23 +518,35 @@ CBUFFER_END
                 half3 light = _LiquidAmbient + Diffuse(GetMainLight(), normalWS);
 
                 #if defined(_ADDITIONAL_LIGHTS) || defined(_ADDITIONAL_LIGHTS_VERTEX)
+                #if defined(_CLUSTER_LIGHT_LOOP) || defined(_FORWARD_PLUS)
                 // LIGHT_LOOP_BEGIN 在 Forward+ 下要用名为 inputData 的变量取簇。 // LIGHT_LOOP_BEGIN needs a variable named inputData under Forward+. // Forward+ では inputData が必要。
                 InputData inputData = (InputData)0;
                 inputData.positionWS = positionWS;
                 inputData.normalizedScreenSpaceUV = IN.uv;
 
-                #if defined(_CLUSTER_LIGHT_LOOP) || defined(_FORWARD_PLUS)
                 // Forward+ 把方向光放在附加光源列表开头，不进簇。 // Forward+ keeps directional lights at the head of the list, outside the clusters. // Forward+ の平行光はクラスタ外。
                 [loop] for (uint dirIndex = 0; dirIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); dirIndex++)
                 {
                     light += Diffuse(GetAdditionalLight(dirIndex, positionWS), normalWS);
                 }
-                #endif
 
                 uint lightCount = GetAdditionalLightsCount();
                 LIGHT_LOOP_BEGIN(lightCount)
                     light += Diffuse(GetAdditionalLight(lightIndex, positionWS), normalWS);
                 LIGHT_LOOP_END
+                #else
+                // Forward 下 GetAdditionalLightsCount／GetAdditionalLight 取逐物体的光源列表（unity_LightData），全屏 Pass 没有物体，拿到 0；
+                // 改为遍历本帧全部可见附加光源。全局 _AdditionalLightsCount.x 是逐物体上限，不是可见数，数量由 C# 传入。
+                // In Forward, GetAdditionalLightsCount / GetAdditionalLight read the per-object light list (unity_LightData), which is 0
+                // for a full-screen pass with no object; loop over all visible additional lights of the frame instead. The global
+                // _AdditionalLightsCount.x is the per-object limit, not the visible count, so the count comes from C#.
+                // Forward では逐オブジェクトのライトリスト（unity_LightData）を読むため全画面パスでは 0 になる。フレームの可視追加ライトを全て巡回する。
+                uint lightCount = min((uint)_LiquidAdditionalLightsCount, (uint)MAX_VISIBLE_LIGHTS);
+                [loop] for (uint lightIndex = 0; lightIndex < lightCount; lightIndex++)
+                {
+                    light += Diffuse(GetAdditionalPerObjectLight(lightIndex, positionWS), normalWS);
+                }
+                #endif
                 #endif
 
                 return half4(light, 1);
