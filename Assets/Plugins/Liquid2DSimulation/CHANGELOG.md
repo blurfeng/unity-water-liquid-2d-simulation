@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.0] - 2026-12-09
 ### Added
 - **Universal Renderer support.** The plugin now officially supports the URP Universal Renderer (the default renderer of the URP 3D template) as well as the 2D Renderer. Add `Liquid2DFeature` to the Universal Renderer Data, or let the Setup Wizard do it. Nothing changes for projects that use the 2D Renderer.
 - **Scene lighting** (`Lighting → Enable` on `Liquid2DFeature`, can be overridden by Volumes, off by default). The liquid's own color (including gradient colors and foam) and the edge color are lit; the distorted background, obstructors and occluders are not lit a second time. Under the 2D Renderer the liquid is lit by `Light2D`, using the lighting of the topmost sorting layer (Unity 6 only; on Unity 2022.3 the 2D Renderer releases its light textures before the liquid is drawn, so the switch has no effect there). Under the Universal Renderer (both Unity versions) the liquid is treated as a plane at z = 0 facing the camera and gets diffuse light from the main and additional lights (Forward and Forward+) plus ambient light; no shadows. With lighting off the look is unchanged, and `Liquid2DEffect` only gains one keyword (`_LIGHT_ENABLE`).
