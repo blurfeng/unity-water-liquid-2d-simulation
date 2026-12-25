@@ -570,7 +570,11 @@ Submerge モードでは、流体との相互作用を微調整するための�
 - **CPU モード**：Job System + Burst で駆動します。Compute Shader を本当に使えないプラットフォームや、CPU 側のパーティクルデータを確実に読み取る必要があるデバッグシナリオに適しています。
 
 > [!WARNING]
-> GPU モードではパーティクルデータが GPU に常駐し、**CPU 側のデータはデフォルトで古い**ため、`GetPosition` / `GetVelocity` / デバッグ Gizmos など CPU データに基づく機能は信頼できません。  
+> GPU モードではパーティクルデータが GPU に常駐し、**CPU 側のデータはデフォルトで古い**状態です。`Liquid2DSimulation.Instance` の API は次のようになります。  
+> - 通常どおり使える：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、生存数の統計、`SetColor`（次の物理ステップから反映）。  
+> - 古い値が返る：`GetPosition`、`GetVelocity`、`Store.GetColor`、デバッグ Gizmos。  
+> - 書き込んでも効果がない：`Store` の `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。色の変更には `Liquid2DSimulation.SetColor` を使い、パーティクルを動かすには力場を使うか、破棄して生成し直してください。  
+>
 > GPU モードでこれらのデータを読み取る必要がどうしてもある場合は `GpuReadbackToStore` を有効にできますが、これは**同期的な GPU→CPU の停止**を伴いコストが大きいため、**本番環境ではオフのままにしてください**。  
 > 描画（Renderer Feature）は GPU バッファを直接読み取るため、この影響を受けません。
 

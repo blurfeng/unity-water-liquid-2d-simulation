@@ -221,6 +221,10 @@ namespace Fs.Liquid2D
 
         #region Query / Mutate by handle 句柄查询/写入 // ハンドルでの照会/書き込み
 
+        // GPU 模式下粒子数据在 GPU 上：下面读到的位置、速度、颜色是旧值，写入也不会传到 GPU（SetLifetimeEnd 除外，寿命由 CPU 管理）。改颜色用 Liquid2DSimulation.SetColor。
+        // In GPU mode the particle data lives on the GPU: positions, velocities and colors read here are stale and writes never reach the GPU (except SetLifetimeEnd; lifetimes are managed on the CPU). Use Liquid2DSimulation.SetColor to change colors.
+        // GPU モードでは粒子データは GPU 上にあり、ここで読む位置・速度・色は古い値で、書込みも GPU に届かない（寿命は CPU 管理のため SetLifetimeEnd は有効）。色の変更は Liquid2DSimulation.SetColor を使用。
+
         public float2 GetPosition(Liquid2DParticleHandle h) => IsAlive(h) ? positions[h.Index] : float2.zero;
         public float2 GetVelocity(Liquid2DParticleHandle h) => IsAlive(h) ? velocities[h.Index] : float2.zero;
         public Color GetColor(Liquid2DParticleHandle h)

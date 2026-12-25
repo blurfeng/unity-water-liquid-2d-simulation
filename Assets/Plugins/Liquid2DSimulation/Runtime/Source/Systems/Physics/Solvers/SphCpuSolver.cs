@@ -120,7 +120,7 @@ namespace Fs.Liquid2D
 
                 // 积分 + 碰撞（仅末子步、且存在动态体时才累积接触采样）。无动态体时碰撞照常发生，只是不分配 count 大小的
                 // 接触缓冲、不跑串行规约（静态碰撞器无需双向耦合）。 // Accumulate contact samples only on the last substep AND when a dynamic body exists; collision still happens, we just skip the count-sized contact arrays and serial reduce. // 動的体がある時のみ接触採取。
-                bool accumulate = lastStep && hasColliders && ctx.DynamicBodyCount > 0;
+                bool accumulate = lastStep && hasColliders && ctx.DynamicBodyCount > 0 && ctx.ColliderVelSum.IsCreated && ctx.ColliderContact.IsCreated && ctx.ColliderBuoyancy.IsCreated;
                 int perParticle = accumulate ? math.min(ctx.DynamicBodyCount, _maxContactsPerParticle) : 0;
                 var contacts = new NativeArray<Liquid2DBodyContact>(math.max(1, count * perParticle), Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
 
@@ -138,6 +138,13 @@ namespace Fs.Liquid2D
                     HasColliders = (byte)(hasColliders ? 1 : 0),
                     Accumulate = (byte)(accumulate ? 1 : 0), ContactsPerParticle = perParticle, OutContacts = contacts,
                 }.Schedule(count, 64, h);
+
+                if (accumulate)
+                    h = new ReduceContactsJob
+                    {
+                        Contacts = contacts, Count = count, ContactsPerParticle = perParticle,
+                        VelSum = ctx.ColliderVelSum, Contact = ctx.ColliderContact, Buoyancy = ctx.ColliderBuoyancy,
+                    }.Schedule(h);
 
                 // 末子步：在最终位置上重建网格并做一次邻居混色。 // Last substep: rebuild grid on final positions and mix colors. // 末サブステップで混色。
                 if (lastStep)
@@ -185,33 +192,7 @@ namespace Fs.Liquid2D
 
                 h.Complete();
 
-                if (lastStep)
-                {
-                    store.SwapColorBuffers();
-
-                    // 把每粒子接触采样规约回动态碰撞体（双向耦合 seam）。 // Reduce per-particle contact samples into dynamic colliders. // 接触サンプルを動的体に規約。
-                    // NativeArray 是包裹指针的结构；因 ctx 为 in（只读）需先拷到本地变量才能调用其索引器 setter（共享同一缓冲）。
-                    // NativeArray wraps a pointer; since ctx is `in` (readonly), copy to a local to call its indexer setter (same underlying buffer).
-                    var velSumOut = ctx.ColliderVelSum;
-                    var contactOut = ctx.ColliderContact;
-                    var buoyOut = ctx.ColliderBuoyancy;
-                    if (accumulate && velSumOut.IsCreated)
-                    {
-                        bool hasContact = contactOut.IsCreated;
-                        bool hasBuoy = buoyOut.IsCreated;
-                        for (int kk = 0; kk < count; kk++)
-                        for (int c = 0; c < perParticle; c++)
-                        {
-                            var s = contacts[kk * perParticle + c];
-                            if (s.Body < 0) break; // 接触从前往后填，遇到空位就没有了。 // Slots are filled front to back. // 前から詰めるため空きで終了。
-                            if (s.Body >= velSumOut.Length) continue;
-                            velSumOut[s.Body] += s.VelSum;
-                            if (hasContact && s.Body < contactOut.Length) contactOut[s.Body] += s.Contact;
-                            if (hasBuoy && s.Body < buoyOut.Length) buoyOut[s.Body] += s.Buoyancy;
-                        }
-                    }
-                }
-
+                if (lastStep) store.SwapColorBuffers();
                 }
                 finally
                 {

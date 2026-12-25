@@ -154,6 +154,13 @@ namespace Fs.Liquid2D
         /// GPU モード：前回 Step 以降に生成された slot リスト（常駐バッファへの増分アップロード用）。
         /// </summary>
         public System.Collections.Generic.List<int> GPUPendingSpawns;
+
+        /// <summary>
+        /// GPU 模式：自上次 Step 以来被 <see cref="Liquid2DSimulation.SetColor"/> 改过颜色的 slot（颜色在 store 里）。CPU 模式忽略。
+        /// GPU mode: slots recolored by <see cref="Liquid2DSimulation.SetColor"/> since the last Step (the colors are in the store). Ignored on CPU.
+        /// GPU モード：前回 Step 以降に <see cref="Liquid2DSimulation.SetColor"/> で色が変わった slot（色は store にある）。CPU では無視。
+        /// </summary>
+        public System.Collections.Generic.HashSet<int> GPUPendingRecolors;
     }
 
     /// <summary>

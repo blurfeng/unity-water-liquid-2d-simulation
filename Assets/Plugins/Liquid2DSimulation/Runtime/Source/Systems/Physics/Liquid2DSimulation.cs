@@ -151,6 +151,12 @@ namespace Fs.Liquid2D
 
         // GPU 模式：自上次 Step 以来新生成的粒子 slot（供 GPU 增量上传到常驻缓冲）。 // GPU mode: slots spawned since last Step. // GPU 増分アップロード用。
         private readonly List<int> _gpuPendingSpawns = new List<int>();
+        // GPU 模式：自上次 Step 以来 SetColor 改过的 slot。用集合去重：暂停时没有 Step，每帧改色也不会越积越多。
+        // GPU mode: slots recolored by SetColor since the last Step. A set, so recoloring every frame while paused (no Step) doesn't pile up.
+        // GPU モード：前回 Step 以降に SetColor された slot。集合なので一時停止中に毎フレーム変更しても増え続けない。
+        private readonly HashSet<int> _gpuPendingRecolors = new HashSet<int>();
+        // GetGroup 的委托，缓存起来免得每步分配。 // Cached GetGroup delegate, so steps don't allocate. // GetGroup のデリゲート（毎ステップの確保を避ける）。
+        private System.Func<string, int> _getGroup;
 
         public Liquid2DParticleStore Store => _store;
         public IReadOnlyList<Liquid2DParticleDescriptor> Descriptors => _descriptors;
@@ -264,6 +270,7 @@ namespace Fs.Liquid2D
             _expiredSlots = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
             _collectCounts = new NativeArray<int>(2, Allocator.Persistent);
             CreateSolver();
+            _getGroup = GetGroup;
             _nameTagToGroup[string.Empty] = 0;
             _createdFrame = Time.frameCount;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -295,7 +302,8 @@ namespace Fs.Liquid2D
             // ソルバー切替前に、旧が GPU 常駐なら状態を store へ回読（切替時の粒子瞬間移動と状態喪失を防ぐ）。
             if (_solver is SphGpuSolver oldGpu && _store != null)
             {
-                oldGpu.ReadbackToStore(_store);
+                // 还没上传的新粒子和改色只在 store 里，回读时跳过。 // Spawns and recolors not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成と色変更は store にしかないため回読で上書きしない。
+                oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingRecolors);
                 _activeDirty = true;
             }
 
@@ -503,8 +511,10 @@ namespace Fs.Liquid2D
             EnforceCap(g, handle.Index);
             CompactGroup(g); // 墓碑过多时回收，避免列表随历史生成数无界增长（仅 Spawn 路径，摊还 O(1)）。 // reclaim tombstones to bound growth. // 墓碑回収。
 
-            // GPU 常驻模式：记录新 slot，待下次 Step 增量上传。 // GPU resident mode: record new slot for incremental upload. // GPU 常駐：新 slot を記録。
-            if (Mode == Liquid2DSimulationMode.Gpu) _gpuPendingSpawns.Add(handle.Index);
+            // GPU 常驻模式：记录新 slot，待下次 Step 增量上传。看实际求解器而不是 Mode：刚把 Mode 设成 Cpu、还没走到下一步时，仍是 GPU 求解器。
+            // GPU resident mode: record new slot for incremental upload. Checks the actual solver, not Mode: right after Mode is set to Cpu the GPU solver is still in place until the next step.
+            // GPU 常駐：新 slot を記録。Mode ではなく実際のソルバーで判定（切替は次のステップで行われるため）。
+            if (_solver is SphGpuSolver) _gpuPendingSpawns.Add(handle.Index);
             return handle;
         }
 
@@ -534,6 +544,7 @@ namespace Fs.Liquid2D
                 g.AliveCount = 0;
             }
             _gpuPendingSpawns.Clear();
+            _gpuPendingRecolors.Clear();
             _activeCount = 0;
             _activeDirty = true;
             // GPU 求解器：渲染计数归零，立即停止残影渲染（CPU 求解器为空操作，与排空早退路径一致）。
@@ -599,7 +610,22 @@ namespace Fs.Liquid2D
         public float2 GetPosition(Liquid2DParticleHandle h) => _store != null ? _store.GetPosition(h) : float2.zero;
         public float2 GetVelocity(Liquid2DParticleHandle h) => _store != null ? _store.GetVelocity(h) : float2.zero;
         public bool IsAlive(Liquid2DParticleHandle h) => _store != null && _store.IsAlive(h);
-        public void SetColor(Liquid2DParticleHandle h, Color c) => _store?.SetColor(h, c);
+
+        /// <summary>
+        /// 改变一个已有粒子的颜色，CPU 与 GPU 模式都有效。CPU 模式立即显示；GPU 模式从下一个物理步起显示，所以暂停（timeScale = 0）时要等恢复。句柄已失效时不做任何事。
+        /// 开着混色的粒子之后仍会与邻居混色；描述符用 Gradient 着色模式时显示的是渐变色，看不到这个颜色。
+        /// Changes the color of an existing particle, in both CPU and GPU mode. CPU mode shows it at once; GPU mode from the next
+        /// physics step on, so while paused (timeScale = 0) it waits until the game resumes. Does nothing if the handle is stale. Particles with color mixing on keep mixing with their neighbors afterwards; with the descriptor's Gradient
+        /// color mode the gradient is shown instead of this color.
+        /// 既存の粒子の色を変更します。CPU・GPU どちらのモードでも有効です。CPU モードでは即時、GPU モードでは次の物理ステップから表示されるため、一時停止中（timeScale = 0）は再開後になります。無効なハンドルでは何もしません。
+        /// 混色が有効な粒子はその後も近傍と混色します。記述子の着色モードが Gradient の場合はグラデーション色が表示され、この色は見えません。
+        /// </summary>
+        public void SetColor(Liquid2DParticleHandle h, Color c)
+        {
+            if (!IsAlive(h)) return;
+            _store.SetColor(h, c);
+            if (_solver is SphGpuSolver) _gpuPendingRecolors.Add(h.Index);
+        }
 
         #endregion
 
@@ -628,23 +654,23 @@ namespace Fs.Liquid2D
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingRecolors.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
             if (Params.H <= 0f) Params.H = SolverParams.Default.H;
 
-            var colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, GetGroup);
+            var colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, _getGroup);
             int bodyCount = math.max(1, _dynamicReceivers.Count);
             var velSum = new NativeArray<float2>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
             var contact = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
             var buoyancy = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-            var forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, GetGroup);
+            var forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
 
             // 销毁区域：扁平化为缓冲，并分配按 active 索引的 killFlags（求解器置位，Step 后回收 slot）。
             // Dead zones: flatten to a buffer and allocate active-indexed killFlags (solver sets them, slots recycled after Step).
             // 破棄領域：バッファに平坦化し、active 索引の killFlags を確保（ソルバーが設定、Step 後に slot 回収）。
-            var deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, GetGroup);
+            var deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
             int deadZoneCount = deadZones.Count;
             // 仅有销毁区域时才分配 killFlags（count 大小、每帧 ClearMemory）。无销毁区域时求解器与 ApplyKills 都不会访问它
             // （均按 deadZoneCount>0 / IsCreated 守卫），传 default 即可；finally 的 IsCreated 守卫照常释放。
@@ -677,6 +703,7 @@ namespace Fs.Liquid2D
                 RenderPersistenceLut = _renderPersistenceLut, // 按类型展开的持久度曲线 LUT。 // per-type persistence-curve LUT. // 型ごとの持続度カーブ LUT。
                 DynamicBodyCount = _dynamicReceivers.Count,
                 GPUPendingSpawns = _gpuPendingSpawns,
+                GPUPendingRecolors = _gpuPendingRecolors,
             };
 
             // try/finally 确保即使 Step 抛异常也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if Step throws. // 例外時もバッファ解放。
@@ -687,6 +714,7 @@ namespace Fs.Liquid2D
 
                 // 增量上传列表本帧已消费，清空。 // Pending spawn list consumed this frame; clear. // 消費したのでクリア。
                 _gpuPendingSpawns.Clear();
+                _gpuPendingRecolors.Clear();
 
                 // 可选：GPU 模式每帧回读到 CPU store（仅为兼容 Gizmos / 查询，开启会严重降速）。
                 // Optional: per-frame GPU→CPU readback in GPU mode (compat for Gizmos/queries only; severe perf hit when on).

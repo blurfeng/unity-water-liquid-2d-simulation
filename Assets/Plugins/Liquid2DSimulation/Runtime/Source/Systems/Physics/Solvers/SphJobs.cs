@@ -414,10 +414,15 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
-    /// 粘性（在 predicted 上邻居搜索）：v_next = v + Σ(vj-vi)·Poly6 · (viscosityStrength + material.viscosity)·dt。
-    /// 写入独立的 velNext 以避免并行读写竞争（随后 CopyVelocityJob 拷回）。
-    /// Viscosity (neighbor search on predicted): writes to a separate velNext buffer to avoid parallel read/write races.
-    /// 粘性。並行読み書き競合を避けるため velNext に書き、後で CopyVelocityJob で戻す。
+    /// 粘性（在 predicted 上邻居搜索）：v_next = v + k·Σ(vj-vi)·Poly6，k = (viscosityStrength + material.viscosity)·dt，
+    /// 上限 1/(Poly6(0) + ΣPoly6)：到了上限，v_next 正好是自己与邻居速度的加权平均，再大就会越过平均值来回放大（少子步 + 高粘度时发散）。
+    /// 写入独立的 velNext 以避免并行读写竞争（随后 CopyVelocityJob 拷回）。与 compute 的 Viscosity 同一公式。
+    /// Viscosity (neighbor search on predicted): v_next = v + k·Σ(vj-vi)·Poly6 with k = (viscosityStrength + material.viscosity)·dt,
+    /// capped at 1/(Poly6(0) + ΣPoly6). At the cap v_next is exactly the weighted average of the particle's and its neighbors'
+    /// velocities; beyond it the result overshoots the average and grows every step (few substeps + high viscosity blew up).
+    /// Writes to a separate velNext buffer to avoid parallel read/write races. Same formula as the compute Viscosity kernel.
+    /// 粘性。k の上限では v_next が自身と近傍の速度の加重平均になり、それを超えると発散する（少サブステップ + 高粘性）。compute と同じ式。
+    /// 並行読み書き競合を避けるため velNext に書き、後で CopyVelocityJob で戻す。
     /// </summary>
     [BurstCompile]
     public struct SphViscosityJob : IJobParallelFor
@@ -448,6 +453,7 @@ namespace Fs.Liquid2D
             float strength = ViscosityStrength + Materials[TypeId[i]].Viscosity;
 
             float2 force = float2.zero;
+            float weight = KernelMath.Poly6(0f, H, c6);
             int2 ci = Liquid2DHashGrid.CellCoord(pi, InvCellSize);
             for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++)
@@ -464,12 +470,13 @@ namespace Fs.Liquid2D
                     if (!Liquid2DHashGrid.CellCoord(pj, InvCellSize).Equals(qc)) continue;
                     float r2 = lengthsq(pi - pj);
                     if (r2 >= h2) continue;
-                    float r = sqrt(r2);
-                    force += (Velocities[j] - vi) * KernelMath.Poly6(r, H, c6);
+                    float w = KernelMath.Poly6(sqrt(r2), H, c6);
+                    force += (Velocities[j] - vi) * w;
+                    weight += w;
                 }
             }
 
-            VelNext[i] = vi + force * strength * DT;
+            VelNext[i] = vi + force * min(strength * DT, 1f / weight);
         }
     }
 
@@ -499,6 +506,36 @@ namespace Fs.Liquid2D
         public float2 VelSum;
         public float4 Contact;  // xy=接触位置，z=接触数，w=流体密度。 // xy=contact pos, z=count, w=fluid density. // 接触位置、数、密度。
         public float4 Buoyancy; // x=接触数，y=流体密度，z=排开体积，w=壳层覆盖。 // x=count, y=fluid density, z=displaced volume, w=shell coverage. // 数、密度、排除体積、殻層被覆。
+    }
+
+    /// <summary>
+    /// 把逐粒子的接触采样累加到各动态体（双向耦合 seam）。
+    /// Sums the per-particle contact samples into the dynamic bodies (two-way coupling seam).
+    /// 粒子ごとの接触サンプルを動的体へ集計（双方向連成 seam）。
+    /// </summary>
+    [BurstCompile]
+    internal struct ReduceContactsJob : IJob
+    {
+        [ReadOnly] public NativeArray<Liquid2DBodyContact> Contacts;
+        public int Count;
+        public int ContactsPerParticle;
+        public NativeArray<float2> VelSum;
+        public NativeArray<float4> Contact;
+        public NativeArray<float4> Buoyancy;
+
+        public void Execute()
+        {
+            for (int k = 0; k < Count; k++)
+            for (int c = 0; c < ContactsPerParticle; c++)
+            {
+                var s = Contacts[k * ContactsPerParticle + c];
+                if (s.Body < 0) break; // 接触从前往后填，遇到空位就没有了。 // Slots are filled front to back. // 前から詰めるため空きで終了。
+                if (s.Body >= VelSum.Length) continue;
+                VelSum[s.Body] += s.VelSum;
+                Contact[s.Body] += s.Contact;
+                Buoyancy[s.Body] += s.Buoyancy;
+            }
+        }
     }
 
     /// <summary>

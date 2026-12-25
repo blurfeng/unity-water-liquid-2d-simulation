@@ -89,7 +89,7 @@ namespace Fs.Liquid2D
         private readonly ComputeShader _cs;
         private readonly bool _valid;
 
-        private readonly int _kSpawn, _kExternal, _kClearGrid, _kCount, _kPrefix, _kScatter, _kDensity, _kPressure,
+        private readonly int _kSpawn, _kScatterColor, _kExternal, _kClearGrid, _kCount, _kPrefix, _kScatter, _kDensity, _kPressure,
             _kViscosity, _kCopyVel, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone;
         // 并行前缀和核（替代串行 _kPrefix）。 // Parallel prefix-sum kernels (replace serial _kPrefix). // 並列前缀和カーネル。
         private readonly int _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kPrefixVerify;
@@ -151,11 +151,19 @@ namespace Fs.Liquid2D
         private const int _accumVelX = 0, _accumVelY = 1, _accumContact = 2, _accumCentX = 3, _accumCentY = 4, _accumDensity = 5, _accumBuoyN = 6, _accumBuoyDensity = 7, _accumBuoyVolume = 8, _accumShellVolume = 9;
 
         private ComputeBuffer _deadZones, _deadZonePoints;
-        // 生成上传（仅动态状态；静态属性由 store 整块 SetData）。 // spawn upload (dynamic only). // 生成アップロード。
+        // 生成上传（仅动态状态；静态属性由 UploadStaticAttributes 直接 SetData）。 // spawn upload (dynamic only). // 生成アップロード。
         private ComputeBuffer _upSlots, _upPos, _upVel, _upColor;
+        // 改色上传。不和生成共用缓冲：同一步里两次派发各用各的数据。 // SetColor upload; separate from the spawn buffers since both dispatch in the same step. // 色変更アップロード（同じステップの生成とは別バッファ）。
+        private ComputeBuffer _recolorSlots, _recolorColor;
 
         private int _capacity;       // 当前容量级缓冲容量。 // current capacity-buffer size.
         private bool _needFullReupload;
+        // ComputeShader 上现在绑的是哪个求解器的缓冲；重建过缓冲就置 null，下一步重绑。绑定留在 ComputeShader 上，不用每步都绑（约 600 次 SetBuffer）。
+        // 必须是静态的：ComputeShader 资源全局只有一份，场景里有两个仿真实例时会互相顶掉绑定。
+        // Whose buffers are bound on the ComputeShader; null after any buffer was recreated, so the next step rebinds. Bindings persist, no need for ~600 SetBuffer calls per step.
+        // Static because the ComputeShader asset is shared: two simulation instances would overwrite each other's bindings.
+        // ComputeShader に現在バインドされているソルバー。バッファ再作成時は null にし次のステップで再バインド。アセットは共有のため静的。
+        private static SphGpuSolver _boundSolver;
         private int _lastCount;
 #pragma warning disable 0414 // 只在 #if UNITY_EDITOR 的诊断里读取，Player 编译时屏蔽 CS0414。 // Read only by editor-only diagnostics.
         private bool _grewThisStep;  // 本步是否发生扩容（供诊断埋点）。 // Whether a grow happened this step (for diagnostics). // 本ステップで扩容したか。
@@ -207,6 +215,7 @@ namespace Fs.Liquid2D
             // 当前图形 API 没编译出某个 kernel 时 FindKernel 会抛异常，先查有没有。 // FindKernel throws when a kernel wasn't compiled for this graphics API; check first. // 未コンパイルの kernel は例外になるため先に確認。
             int Find(string kernel) => cs.HasKernel(kernel) ? cs.FindKernel(kernel) : -1;
             _kSpawn = Find("ScatterSpawn");
+            _kScatterColor = Find("ScatterColor");
             _kExternal = Find("ExternalForces");
             _kClearGrid = Find("ClearGrid");
             _kCount = Find("CountBuckets");
@@ -229,7 +238,7 @@ namespace Fs.Liquid2D
 
             var required = new List<int>
             {
-                _kSpawn, _kExternal, _kClearGrid, _kCount, _kScatter, _kDensity, _kPressure,
+                _kSpawn, _kScatterColor, _kExternal, _kClearGrid, _kCount, _kScatter, _kDensity, _kPressure,
                 _kViscosity, _kCopyVel, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone,
             };
             _serialPrefixSum = DebugUseSerialPrefixSum ||
@@ -267,10 +276,13 @@ namespace Fs.Liquid2D
         private static void Ensure(ref ComputeBuffer b, int count, int stride)
         {
             if (b != null && b.count >= count) return;
+            _boundSolver = null;
+            // 变大时多留一半：粒子持续增加时不用每步都重建。 // Grow with 50% headroom so a steadily rising particle count doesn't recreate buffers every step. // 増加し続けても毎ステップ再作成しないよう 1.5 倍で確保。
+            if (b != null) count = Mathf.Max(count, b.count * 3 / 2);
             b?.Release();
             b = new ComputeBuffer(Mathf.Max(1, count), stride, ComputeBufferType.Structured);
         }
-        private static void EnsureArray<T>(ref T[] a, int n) { if (a == null || a.Length < n) a = new T[Mathf.Max(16, n)]; }
+        private static void EnsureArray<T>(ref T[] a, int n) { if (a == null || a.Length < n) a = new T[Mathf.Max(16, a == null ? n : Mathf.Max(n, a.Length * 3 / 2))]; }
 
         public void Step(in Liquid2DSolveContext ctx, in SolverParams p, float dt)
         {
@@ -287,6 +299,7 @@ namespace Fs.Liquid2D
             // 处理生成（含扩容后的全量重传），即使本帧 active 为 0 也要写入。ScatterSpawn 现把渲染平滑标量置哨兵 (-1)，无需 targetDensity。
             // Handle spawns (and full re-upload after grow). ScatterSpawn now sets the render scalars to a sentinel (-1); no targetDensity needed. // 生成処理。
             DispatchSpawns(ctx, store, count);
+            DispatchRecolors(ctx, store);
 
             if (count <= 0 || dt <= 0f) { _lastCount = 0; return; }
 
@@ -307,7 +320,7 @@ namespace Fs.Liquid2D
             UploadActiveIndices(ctx, count);
             UploadAux(ctx, numTypes, numColliders, numPoints, numForceFields);
             UploadDeadZones(ctx, numDeadZones, numDeadZonePoints);
-            BindAll();
+            if (_boundSolver != this) { BindAll(); _boundSolver = this; }
             SetConstants(p, count, tableSize, numColliders, numBodies, numForceFields);
             _cs.SetInt(_numDeadZones, numDeadZones);
 
@@ -452,6 +465,7 @@ namespace Fs.Liquid2D
             if (cap == _capacity && _positions != null) return;
 
             _grewThisStep = true;
+            _boundSolver = null;
             int oldCap = _positions != null ? _capacity : 0;
 
             // 动态状态缓冲：旧的先留着做拷贝源，拷完再释放。静态属性（radius/invMass/typeId/groupId）以 store 为准，重建后整块重传。
@@ -498,7 +512,7 @@ namespace Fs.Liquid2D
             GrowCopy(oCol, _colors, 4, oldCap); GrowCopy(oColNext, _colorsNext, 4, oldCap); GrowCopy(oLastMix, _lastMix, 1, oldCap);
             oPos.Release(); oPred.Release(); oVel.Release(); oVelNext.Release(); oDens.Release();
             oRs.Release(); oCol.Release(); oColNext.Release(); oLastMix.Release();
-            UploadStaticAttributes(store, cap);
+            UploadStaticAttributes(store, 0, cap);
         }
 
         // 用 CopyGrow{floats} 把 src 的 [0,numCopy) 拷进 dst（floats=每元素 float 数）。 // Copy src[0,numCopy) into dst via CopyGrow{floats}. // GPU コピー。
@@ -543,6 +557,7 @@ namespace Fs.Liquid2D
             if (full) _needFullReupload = false; // 已确定要派发全量重传，此时才清标志。 // clear only now that the full re-upload is committed. // 派遣確定後にクリア。
 
             EnsureArray(ref _upSlotsA, n); EnsureArray(ref _upPosA, n); EnsureArray(ref _upVelA, n); EnsureArray(ref _upColorA, n);
+            int lo = _capacity, hi = 0; // 这批 slot 的范围 [lo,hi)。 // Slot range of this batch. // この分の slot 範囲。
 
             for (int m = 0; m < n; m++)
             {
@@ -550,6 +565,7 @@ namespace Fs.Liquid2D
                 // 越界用哨兵 -1（ScatterSpawn 顶部 slot<0 直接返回，不写任何缓冲）。绝不能用 0——0 是合法且常被占用的 slot，
                 // 会把 0 号真实粒子清成黑/透明。 // Sentinel -1 (ScatterSpawn early-returns on slot<0). Never 0 — slot 0 is a valid, commonly-occupied slot. // 越界は -1（0 は使用禁止）。
                 if (slot < 0 || slot >= store.Capacity) { _upSlotsA[m] = -1; _upPosA[m] = default; _upVelA[m] = default; _upColorA[m] = default; continue; }
+                lo = Mathf.Min(lo, slot); hi = Mathf.Max(hi, slot + 1);
                 _upSlotsA[m] = slot;
                 _upPosA[m] = store.positions[slot];
                 _upVelA[m] = store.velocities[slot];
@@ -562,10 +578,10 @@ namespace Fs.Liquid2D
             _upVel.SetData(_upVelA, 0, 0, n); 
             _upColor.SetData(_upColorA, 0, 0, n);
 
-            // 静态属性（radius/invMass/typeId/groupId）整块上传（slot 索引，与 store 对齐；spawn 后不变，只在有生成时刷新）。
-            // Static attributes uploaded whole (slot-indexed, aligned with store; immutable after spawn).
-            // 静的属性を一括アップロード。
-            UploadStaticAttributes(store, _capacity);
+            // 静态属性（radius/invMass/typeId/groupId）上传这批 slot 所在的一段（slot 索引，与 store 对齐；spawn 后不变，只在有生成时刷新）。
+            // Static attributes: upload the range covering this batch (slot-indexed, aligned with store; immutable after spawn).
+            // 静的属性はこの分の slot を含む範囲をアップロード。
+            UploadStaticAttributes(store, lo, hi);
 
             BindSpawn();
             _cs.SetInt(_numUploads, n);
@@ -576,14 +592,40 @@ namespace Fs.Liquid2D
             _cs.Dispatch(_kSpawn, Groups(n), 1, 1);
         }
 
-        private void UploadStaticAttributes(Liquid2DParticleStore store, int cap)
+        // 上传 slot [lo,hi) 的静态属性。 // Upload static attributes of slots [lo,hi). // slot [lo,hi) の静的属性をアップロード。
+        private void UploadStaticAttributes(Liquid2DParticleStore store, int lo, int hi)
         {
-            if (cap <= 0) return;
-            int c = Mathf.Min(cap, store.radii.Length);
-            _radii.SetData(store.radii, 0, 0, c);
-            _invMass.SetData(store.invMass, 0, 0, c);
-            _typeId.SetData(store.typeId, 0, 0, c);
-            _groupId.SetData(store.groupId, 0, 0, c);
+            int n = hi - lo;
+            if (n <= 0) return;
+            _radii.SetData(store.radii, lo, lo, n);
+            _invMass.SetData(store.invMass, lo, lo, n);
+            _typeId.SetData(store.typeId, lo, lo, n);
+            _groupId.SetData(store.groupId, lo, lo, n);
+        }
+
+        // 把 SetColor 改过的颜色写进常驻缓冲。颜色现在才从 store 取：一步里改几次都是最后一次的值；slot 已被新粒子复用时，取到的是新粒子自己的颜色。
+        // Write colors changed by SetColor into the resident buffers. Colors are read from the store only now: several changes in one
+        // step yield the last one, and a slot already reused by a new particle yields that particle's own color.
+        // SetColor で変更された色を常駐バッファへ書込み。色はこの時点で store から読むため、最後の値になり、再利用された slot は新粒子自身の色になる。
+        private void DispatchRecolors(in Liquid2DSolveContext ctx, Liquid2DParticleStore store)
+        {
+            var pending = ctx.GPUPendingRecolors;
+            int n = pending?.Count ?? 0;
+            if (n == 0) return;
+            EnsureArray(ref _upSlotsA, n); EnsureArray(ref _upColorA, n);
+            int m = 0;
+            foreach (int slot in pending)
+            {
+                _upSlotsA[m] = slot;
+                _upColorA[m++] = store.colors[slot];
+            }
+            Ensure(ref _recolorSlots, n, 4); Ensure(ref _recolorColor, n, 16);
+            _recolorSlots.SetData(_upSlotsA, 0, 0, n);
+            _recolorColor.SetData(_upColorA, 0, 0, n);
+            _cs.SetBuffer(_kScatterColor, _uploadSlots, _recolorSlots); _cs.SetBuffer(_kScatterColor, _uploadColor, _recolorColor);
+            _cs.SetBuffer(_kScatterColor, _colors1, _colors); _cs.SetBuffer(_kScatterColor, _next, _colorsNext);
+            _cs.SetInt(_numUploads, n);
+            _cs.Dispatch(_kScatterColor, Groups(n), 1, 1);
         }
 
         private void BindSpawn()
@@ -887,7 +929,10 @@ namespace Fs.Liquid2D
         /// For debug/query use only (Gizmos, GetPosition/GetVelocity) — a synchronous GPU→CPU stall that severely hurts performance.
         /// 常駐 GPU バッファを毎フレーム CPU store へ全量回読（デバッグ/クエリ用、同期ストールで性能が大幅に低下）。
         /// </summary>
-        public void ReadbackToStore(Liquid2DParticleStore store)
+        /// <param name="store">写入目标。 // Destination. // 書込み先。</param>
+        /// <param name="pendingSpawns">还没上传到 GPU 的新粒子 slot：GPU 上是旧数据，保留 store 的值。 // Slots of new particles not uploaded yet: the GPU holds stale data, so the store's values are kept. // 未アップロードの新粒子 slot：store の値を残す。</param>
+        /// <param name="pendingRecolors">还没上传到 GPU 的改色 slot：只保留 store 的颜色。 // Slots with a color change not uploaded yet: only the store's color is kept. // 未アップロードの色変更 slot：store の色だけ残す。</param>
+        public void ReadbackToStore(Liquid2DParticleStore store, List<int> pendingSpawns = null, HashSet<int> pendingRecolors = null)
         {
             if (!_valid || _positions == null || _capacity <= 0 || store == null) return;
             if (_asyncReadback)
@@ -910,6 +955,16 @@ namespace Fs.Liquid2D
             _velocities.GetData(_vel, 0, 0, cap);
             _colors.GetData(_col, 0, 0, cap);
             _lastMix.GetData(_lastMixA, 0, 0, cap);
+            if (pendingSpawns != null)
+                foreach (int slot in pendingSpawns)
+                {
+                    if (slot >= cap) continue; // 扩容出来的 slot 本来就不会被覆盖。 // Slots beyond the GPU capacity are not overwritten anyway. // GPU 容量外は上書きされない。
+                    _pos[slot] = store.positions[slot]; _vel[slot] = store.velocities[slot];
+                    _col[slot] = store.colors[slot]; _lastMixA[slot] = store.lastMixTime[slot];
+                }
+            if (pendingRecolors != null)
+                foreach (int slot in pendingRecolors)
+                    if (slot < cap) _col[slot] = store.colors[slot];
             for (int slot = 0; slot < cap; slot++)
             {
                 store.positions[slot] = _pos[slot];
@@ -944,7 +999,8 @@ namespace Fs.Liquid2D
             R(_materials); R(_mixDatas); R(_renderGradientKBuf); R(_renderDynamicFoamParamsBuf); R(_renderPersistenceLutBuf); R(_colliders); R(_points); R(_forceFields);
             R(_bodyAccum);
             R(_deadZones); R(_deadZonePoints);
-            R(_upSlots); R(_upPos); R(_upVel); R(_upColor);
+            R(_upSlots); R(_upPos); R(_upVel); R(_upColor); R(_recolorSlots); R(_recolorColor);
+            if (_boundSolver == this) _boundSolver = null;
             _positions = null; _active = null;
             _impulseReqs.Clear(); _killReqs.Clear();
             _capacity = 0; _lastCount = 0; _needFullReupload = false;

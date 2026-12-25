@@ -570,7 +570,11 @@ The component's `Mode` field decides the solve platform. **Unless you have a cle
 - **CPU mode**: Driven by the Job System + Burst, suitable for platforms that truly cannot use Compute Shaders, or debugging scenarios where you need to reliably read CPU-side particle data.
 
 > [!WARNING]
-> In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**, so functions based on CPU data such as `GetPosition` / `GetVelocity` / debug Gizmos are unreliable.  
+> In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**. For the API on `Liquid2DSimulation.Instance` this means:  
+> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, alive-count statistics, and `SetColor` (from the next physics step on).  
+> - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`, debug Gizmos.  
+> - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use `Liquid2DSimulation.SetColor` for colors; to move particles use force fields, or despawn and respawn them.  
+>
 > If you really need to read this data in GPU mode, you can enable `GpuReadbackToStore`, but this incurs a **synchronous GPU→CPU stall** with significant overhead, so **keep it off in production**.  
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.
 

@@ -10,6 +10,7 @@
 // 2D SPH デュアル密度ソルバー Compute Shader（GPU 常駐）。CPU の SphJobs を逐語ミラー。
 
 #pragma kernel ScatterSpawn
+#pragma kernel ScatterColor
 #pragma kernel ExternalForces
 #pragma kernel ClearGrid
 #pragma kernel CountBuckets
@@ -138,7 +139,7 @@ RWStructuredBuffer<int> BlockSums;
 // 对拍校验输出[4]（仅编辑器调度）：[0]=首个不一致 index(-1=无)，[1]=期望，[2]=实得，[3]=种类(0=CellStart,1=Cursor,2=末元素)。 // parity-check output (editor only). // 対拍出力。
 RWStructuredBuffer<int> ScanMismatch;
 
-// ---- 生成上传源（仅 ScatterSpawn 使用，只含动态状态；静态属性由 CPU 整块上传）。 // Spawn upload sources (ScatterSpawn only, dynamic state). ----
+// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）；ScatterColor 只用 UploadSlots、UploadColor。 // Spawn upload sources (ScatterSpawn, dynamic state); ScatterColor uses UploadSlots and UploadColor only. ----
 StructuredBuffer<int>    UploadSlots;
 StructuredBuffer<float2> UploadPos;
 StructuredBuffer<float2> UploadVel;
@@ -352,6 +353,16 @@ void ScatterSpawn(uint3 id : SV_DispatchThreadID)
     // Render scalars: incremental spawn (initRenderScalars=1) sets sentinel (-1), CopyColor snaps to the actual value; the
     // first-creation full upload (0) does NOT overwrite (CPU wrote sentinels); on grow CopyGrow3 carries the smoothed values over. // 哨兵/連続保持。
     if (initRenderScalars != 0) RenderScalars[slot] = float3(-1, -1, 0); // x=y=-1 哨兵（首帧快照密度/速度）；z=0 泡沫累加器起点。 // sentinel x=y=-1; z=0 foam start. // 哨兵。
+}
+
+// 把 SetColor 改过的颜色写到对应 slot。 // Write colors changed by SetColor to their slots. // SetColor で変更された色を slot に書込み。
+[numthreads(NumThreads,1,1)]
+void ScatterColor(uint3 id : SV_DispatchThreadID)
+{
+    int m = (int)id.x; if (m >= numUploads) return;
+    int slot = UploadSlots[m];
+    Colors[slot] = UploadColor[m];
+    ColorsNext[slot] = UploadColor[m];
 }
 
 [numthreads(NumThreads,1,1)]
@@ -632,6 +643,7 @@ void Pressure(uint3 id : SV_DispatchThreadID)
     Velocities[i] += (pressureForce / densityI) * dt;
 }
 
+// 公式与 CPU 的 SphViscosityJob 一致：系数上限 1/(自身权重 + 邻居权重和)，超过就会发散。 // Same formula as the CPU SphViscosityJob: the factor is capped at 1/(own weight + neighbor weights); beyond that it diverges. // CPU の SphViscosityJob と同じ式。係数の上限を超えると発散する。
 [numthreads(NumThreads,1,1)]
 void Viscosity(uint3 id : SV_DispatchThreadID)
 {
@@ -641,6 +653,7 @@ void Viscosity(uint3 id : SV_DispatchThreadID)
     float h2 = h * h; float c6 = Poly6Coef();
     float strength = viscosityStrength + Materials[TypeId[i]].viscosity;
     float2 force = 0;
+    float weight = Poly6(0, c6);
     int budget = MaxScan;
     int2 ci = CellCoord(pi);
     for (int dy = -1; dy <= 1 && budget > 0; dy++)
@@ -656,11 +669,13 @@ void Viscosity(uint3 id : SV_DispatchThreadID)
             if (jc.x != qc.x || jc.y != qc.y) continue;
             float2 r = pi - Predicted[j]; float r2 = dot(r, r);
             if (r2 >= h2) continue;
-            force += (Velocities[j] - vi) * Poly6(sqrt(r2), c6);
+            float w = Poly6(sqrt(r2), c6);
+            force += (Velocities[j] - vi) * w;
+            weight += w;
             if (--budget <= 0) break;
         }
     }
-    VelNext[i] = vi + force * strength * dt;
+    VelNext[i] = vi + force * min(strength * dt, 1.0f / weight);
 }
 
 [numthreads(NumThreads,1,1)]
