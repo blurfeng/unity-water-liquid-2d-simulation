@@ -4,9 +4,16 @@
 ### Changed
 - `Liquid2DFeature` no longer draws for Overlay cameras of a camera stack, preview cameras (Inspector previews) or cameras of type `Reflection` (reflection probes). The liquid used to be drawn a second time over the UI, at the Overlay camera's own position and size. If your Feature is only on the renderer used by an Overlay camera, move it to the Base camera's renderer; the liquid is then drawn from the Base camera's view.
 - `Liquid2DFeature` adds no render pass while there are no particles to draw, so scenes without liquid pay nothing for it.
+- In the editor, exiting Play mode now also clears the last liquid frame in scenes without a `Liquid2DPhysicsConfig`. It stays only when the scene has that component with `Clear Render On Exit Play Mode` turned off.
+- In the editor, entering Play mode resets the plugin's static settings (`Liquid2DSimulation.Mode`, `Params`, `MaxParticlesPerTag` and so on, and the delegates injected into `Loader`) to their defaults, whether or not Domain Reload is on. Set them from `BeforeSceneLoad` or later (`Awake`, `Start`), not from `SubsystemRegistration`.
 ### Fixed
 - The whole camera went black with an error every frame, as soon as there was liquid, whenever URP rendered straight to the screen or to the target texture: the 2D Renderer with HDR and post-processing off, and the Universal Renderer with Intermediate Texture set to Auto with post-processing off and either HDR off or the camera outputting to a RenderTexture. The liquid pass now requests the intermediate color texture it needs. On Unity 2022.3 this costs one extra color copy with the Universal Renderer set to Auto; with Always (the URP default there) nothing changes.
 - Semi-transparent liquid lowered the alpha of the camera's output, so a RenderTexture with an alpha channel shown in the UI was see-through where the liquid was. Over an opaque background the alpha now stays 1.
+- With Domain Reload disabled in the Enter Play Mode settings (the default of the Unity 6.3 2D template), there was no liquid and no error from the second Play on; without a `Liquid2DPhysicsConfig` in the scene, the particles of earlier runs piled up instead.
+- The package failed to compile (`CS0234`) when Active Input Handling was set to New or Both and the Input System package was not installed. `Liquid2DMouseInteractor` then uses the legacy input if it is enabled, and otherwise gets no input. The sample `HandlerUI` compiles without the package too.
+- GPU mode did not check for, and could show frozen or no liquid on, devices that support compute shaders but not everything the GPU solver needs, such as Mali-G52 class phones (at most 384 threads per group) and OpenGL ES devices without storage buffers in the vertex shader. The first kind now runs a serial prefix sum on the GPU, the second falls back to CPU mode with a warning. `Liquid2DSimulation.ActiveMode` tells which mode is in use.
+- `Liquid2DEdgeCollider` ignored runtime changes to `EdgeCollider2D.points` and `edgeRadius` in builds (they only worked in the editor). It now reads them every physics step everywhere.
+- `Liquid2DEdgeCollider` and `Liquid2DCustomCollider` ignored the `offset` of the Unity collider, so the liquid hit a shape that was not where Unity's own outline was. If you moved objects to compensate for this, undo that.
 
 ## [1.6.0] - 2026-12-09
 ### Added

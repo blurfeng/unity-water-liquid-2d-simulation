@@ -96,6 +96,18 @@ namespace Fs.Liquid2D
         private const int ScanBlock = 1024;
         private int _numBlocksValue; // 本 Step 的块数 = ceil(tableSize/ScanBlock)。 // blocks this Step. // 本ステップのブロック数。
 
+        // 本设备跑不了并行前缀和（ScanInBlock 要 512 线程的线程组，Mali-G52 一类 GPU 上限是 384），改用串行的 PrefixSum。
+        // This device can't run the parallel prefix sum (ScanInBlock needs 512-thread groups; GPUs like Mali-G52 stop at 384), so the serial PrefixSum is used.
+        // 並列前缀和（512 スレッドのグループが必要）を実行できない端末では直列の PrefixSum を使用。
+        private readonly bool _serialPrefixSum;
+
+        // Liquid2DParticleGpu 顶点着色器读的 StructuredBuffer 数。 // StructuredBuffers read by the Liquid2DParticleGpu vertex shader. // 頂点シェーダーが読む StructuredBuffer 数。
+        private const int _vertexBufferCount = 6;
+
+        // 测试用：压低设备上限，在能力足够的机器上走一遍串行前缀和与 CPU 回退。 // For tests: lower the device limits to exercise the serial prefix sum and the CPU fallback on capable machines. // テスト用：端末上限を下げる。
+        internal static int DebugMaxWorkGroupSize = int.MaxValue;
+        internal static int DebugMaxVertexBuffers = int.MaxValue;
+
         /// <summary>排错/对照用：改用串行前缀和（默认 false=并行）。 // Debug A/B: use the serial prefix sum instead of the parallel one. // 直列前缀和に切替（A/B）。</summary>
         public static readonly bool DebugUseSerialPrefixSum = false;
 #if UNITY_EDITOR
@@ -187,33 +199,63 @@ namespace Fs.Liquid2D
             _cs = cs;
             if (_cs == null) { Debug.LogError("[SphGpuSolver] Compute shader 'Liquid2DSph' not found; GPU mode unavailable."); _valid = false; return; }
 
-            _kSpawn = _cs.FindKernel("ScatterSpawn");
-            _kExternal = _cs.FindKernel("ExternalForces");
-            _kClearGrid = _cs.FindKernel("ClearGrid");
-            _kCount = _cs.FindKernel("CountBuckets");
-            _kPrefix = _cs.FindKernel("PrefixSum");
-            _kScatter = _cs.FindKernel("ScatterSlots");
-            _kDensity = _cs.FindKernel("Density");
-            _kPressure = _cs.FindKernel("Pressure");
-            _kViscosity = _cs.FindKernel("Viscosity");
-            _kCopyVel = _cs.FindKernel("CopyVelocity");
-            _kClearImpulse = _cs.FindKernel("ClearImpulse");
-            _kIntegrate = _cs.FindKernel("IntegrateCollide");
-            _kMix = _cs.FindKernel("MixColor");
-            _kCopyColor = _cs.FindKernel("CopyColor");
-            _kDeadZone = _cs.FindKernel("DeadZoneKill");
-            _kScanInBlock = _cs.FindKernel("ScanInBlock");
-            _kScanBlockSums = _cs.FindKernel("ScanBlockSums");
-            _kAddOffsets = _cs.FindKernel("AddBlockOffsets");
-            _kPrefixVerify = _cs.FindKernel("PrefixVerify");
-            _allKernels = new[]
+            // 当前图形 API 没编译出某个 kernel 时 FindKernel 会抛异常，先查有没有。 // FindKernel throws when a kernel wasn't compiled for this graphics API; check first. // 未コンパイルの kernel は例外になるため先に確認。
+            int Find(string kernel) => cs.HasKernel(kernel) ? cs.FindKernel(kernel) : -1;
+            _kSpawn = Find("ScatterSpawn");
+            _kExternal = Find("ExternalForces");
+            _kClearGrid = Find("ClearGrid");
+            _kCount = Find("CountBuckets");
+            _kPrefix = Find("PrefixSum");
+            _kScatter = Find("ScatterSlots");
+            _kDensity = Find("Density");
+            _kPressure = Find("Pressure");
+            _kViscosity = Find("Viscosity");
+            _kCopyVel = Find("CopyVelocity");
+            _kClearImpulse = Find("ClearImpulse");
+            _kIntegrate = Find("IntegrateCollide");
+            _kMix = Find("MixColor");
+            _kCopyColor = Find("CopyColor");
+            _kDeadZone = Find("DeadZoneKill");
+            _kScanInBlock = Find("ScanInBlock");
+            _kScanBlockSums = Find("ScanBlockSums");
+            _kAddOffsets = Find("AddBlockOffsets");
+            _kPrefixVerify = Find("PrefixVerify");
+            _kCopyGrow = new[] { Find("CopyGrow1"), Find("CopyGrow2"), Find("CopyGrow3"), Find("CopyGrow4") };
+
+            var required = new List<int>
             {
-                _kSpawn, _kExternal, _kClearGrid, _kCount, _kPrefix, _kScatter, _kDensity, _kPressure,
+                _kSpawn, _kExternal, _kClearGrid, _kCount, _kScatter, _kDensity, _kPressure,
                 _kViscosity, _kCopyVel, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone,
-                _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kPrefixVerify,
             };
-            _kCopyGrow = new[] { _cs.FindKernel("CopyGrow1"), _cs.FindKernel("CopyGrow2"), _cs.FindKernel("CopyGrow3"), _cs.FindKernel("CopyGrow4") };
-            _valid = true;
+            _serialPrefixSum = DebugUseSerialPrefixSum ||
+                               !(IsKernelSupported(_kScanInBlock) && IsKernelSupported(_kScanBlockSums) && IsKernelSupported(_kAddOffsets));
+            if (_serialPrefixSum) required.Add(_kPrefix);
+            else required.AddRange(new[] { _kScanInBlock, _kScanBlockSums, _kAddOffsets });
+
+            _valid = Mathf.Min(SystemInfo.maxComputeBufferInputsVertex, DebugMaxVertexBuffers) >= _vertexBufferCount &&
+                     required.TrueForAll(IsKernelSupported) && System.Array.TrueForAll(_kCopyGrow, IsKernelSupported);
+
+            // 只绑用得到的 kernel：往设备不支持的 kernel 上 SetBuffer 会报错。 // Bind only the kernels in use: SetBuffer on a kernel the device doesn't support logs errors. // 使用する kernel のみバインド。
+#if UNITY_EDITOR
+            if (DebugVerifyPrefixSum) required.Add(_kPrefixVerify);
+#endif
+            _allKernels = required.ToArray();
+        }
+
+        /// <summary>
+        /// 本设备能否运行 GPU 求解与 GPU 粒子绘制；为 false 时应改用 <see cref="SphCpuSolver"/>。
+        /// Whether this device can run the GPU solver and draw GPU particles; use <see cref="SphCpuSolver"/> when false.
+        /// この端末で GPU ソルバーと GPU 粒子描画を実行できるか。false の場合は <see cref="SphCpuSolver"/> を使用。
+        /// </summary>
+        public bool IsSupported => _valid;
+
+        private bool IsKernelSupported(int kernel)
+        {
+            if (kernel < 0 || !_cs.IsSupported(kernel)) return false;
+            _cs.GetKernelThreadGroupSizes(kernel, out uint x, out uint y, out uint z);
+            int max = SystemInfo.maxComputeWorkGroupSize;
+            if (max <= 0) max = int.MaxValue; // 平台没报上限时只看 IsSupported。 // The platform reports no limit: rely on IsSupported alone. // 上限不明なら IsSupported のみ。
+            return x * y * z <= Mathf.Min(max, DebugMaxWorkGroupSize);
         }
 
         private static int Groups(int n) => Mathf.Max(1, (n + 63) / 64);
@@ -358,9 +400,9 @@ namespace Fs.Liquid2D
             _cs.Dispatch(_kClearGrid, gT, 1, 1);
             _cs.Dispatch(_kCount, gP, 1, 1);
 
-            if (DebugUseSerialPrefixSum)
+            if (_serialPrefixSum)
             {
-                // 串行前缀和（兜底/对照）。 // serial prefix sum (fallback / A-B). // 直列。
+                // 串行前缀和（设备不支持并行版时，或对照用）。 // serial prefix sum (device can't run the parallel one, or A-B). // 直列。
                 _cs.Dispatch(_kPrefix, 1, 1, 1);
             }
             else

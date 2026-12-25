@@ -307,11 +307,11 @@ namespace Fs.Liquid2D
                 var cs = Resources.Load<ComputeShader>("Liquid2DSph");
                 if (cs != null && SystemInfo.supportsComputeShaders)
                 {
-                    _solver = new SphGpuSolver(cs);
-                    return;
+                    var gpu = new SphGpuSolver(cs);
+                    if (gpu.IsSupported) { _solver = gpu; return; }
                 }
-                // 计算着色器缺失或硬件不支持，回退 CPU。 // Compute shader missing or unsupported; fall back to CPU. // CS 不在/未対応のため CPU へ。
-                Debug.LogWarning("[Liquid2DSimulation] GPU mode unavailable (compute shader missing or unsupported); falling back to CPU.");
+                // 计算着色器缺失或硬件能力不足，回退 CPU。 // Compute shader missing or not supported by this device; fall back to CPU. // CS 不在/未対応のため CPU へ。
+                Debug.LogWarning("[Liquid2DSimulation] GPU mode unavailable (compute shader missing or not supported by this device); falling back to CPU.");
             }
             _solver = new SphCpuSolver();
         }
@@ -951,6 +951,30 @@ namespace Fs.Liquid2D
         }
 
 #if UNITY_EDITOR
+        // Enter Play Mode 关闭 Domain Reload 时（Unity 6.3 的 2D 模板默认如此），静态字段带着上一次 Play 的值进来：
+        // _isQuitting 会挡住单例创建，旧单例带着旧粒子残留。在最早的 SubsystemRegistration 恢复初始值，
+        // 之后用户在 BeforeSceneLoad 里设的静态配置不受影响。新增静态状态时这里要一起加。
+        // With Domain Reload off (the default of the Unity 6.3 2D template), statics keep the previous Play's values:
+        // _isQuitting would block creating the singleton and the old one lingers with its particles. Restore the initial values
+        // at SubsystemRegistration, the earliest stage, so static config set by users at BeforeSceneLoad is not overwritten.
+        // Any new static state must be added here too.
+        // Domain Reload 無効時は静的フィールドが前回 Play の値を保持するため、最も早い SubsystemRegistration で初期値へ戻します。
+        // その後 BeforeSceneLoad で設定された静的設定には影響しません。静的状態を追加したらここにも追加してください。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            EditorDestroyInstance();
+            _instance = null;
+            _isQuitting = false;
+            MaxParticlesPerTag = 0;
+            ClearOnSceneLoad = true;
+            MaxStepsPerFrame = 3;
+            Params = SolverParams.Default;
+            Mode = Liquid2DSimulationMode.Gpu;
+            ColorMixMode = Liquid2DColorMixMode.Oklab;
+            _gpuReadbackToStore = false;
+        }
+
         // 编辑器中「Play 模式下重新编译脚本」会触发域重载（domain reload）。本单例是运行时创建的
         // HideAndDontSave 对象，域重载时不会走 OnDestroy，导致 SphGpuSolver 的 ComputeBuffer / NativeArray 泄漏。
         // 在域重载前主动 DestroyImmediate 单例，触发 OnDestroy 完成释放。仅编辑器需要，构建中不存在域重载。

@@ -2,10 +2,13 @@ using Fs.Liquid2D.Localization;
 using Unity.Mathematics;
 using UnityEngine;
 
-// 新版 InputSystem 可用时引入命名空间。
-// Import the new InputSystem namespace when available.
-// 新しい InputSystem が利用可能な場合に名前空間をインポートします。
-#if ENABLE_INPUT_SYSTEM
+// 新版 InputSystem 可用时引入命名空间。ENABLE_INPUT_SYSTEM 只表示输入设置选了 New／Both，不保证装了包；
+// ENABLE_INPUT_SYSTEM_PACKAGE 由本程序集的 versionDefines 在装了 com.unity.inputsystem 时定义。
+// Import the new InputSystem namespace when available. ENABLE_INPUT_SYSTEM only reflects the New/Both input setting, not
+// that the package is installed; ENABLE_INPUT_SYSTEM_PACKAGE comes from this asmdef's versionDefines when it is.
+// 新しい InputSystem が利用可能な場合に名前空間をインポートします。ENABLE_INPUT_SYSTEM は入力設定のみを示し、
+// パッケージの有無は asmdef の versionDefines が定義する ENABLE_INPUT_SYSTEM_PACKAGE で判定します。
+#if ENABLE_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM_PACKAGE
 using UnityEngine.InputSystem;
 #endif
 
@@ -73,7 +76,7 @@ namespace Fs.Liquid2D
             pull = false;
             push = false;
             screenPos = Vector2.zero;
-#if ENABLE_INPUT_SYSTEM
+#if ENABLE_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM_PACKAGE
             var touchscreen = Touchscreen.current;
             if (touchscreen != null)
             {

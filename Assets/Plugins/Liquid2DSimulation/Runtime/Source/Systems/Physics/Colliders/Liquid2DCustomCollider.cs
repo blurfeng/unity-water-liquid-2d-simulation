@@ -23,6 +23,7 @@ namespace Fs.Liquid2D
         // Each sub-shape caches its type, radius, and local vertices; the transform is applied each frame in FillAll.
         // 各サブ形状はタイプ・半径・ローカル頂点をキャッシュ。変換は FillAll で毎フレーム適用。
         private CachedShape[] _cachedShapes;
+        private CustomCollider2D _custom;
 
         private struct CachedShape
         {
@@ -57,7 +58,7 @@ namespace Fs.Liquid2D
         /// </summary>
         public void RefreshShapes()
         {
-            var cc = GetComponent<CustomCollider2D>();
+            var cc = _custom = GetComponent<CustomCollider2D>();
             if (!cc) { _cachedShapes = null; return; }
 
             var group = new PhysicsShapeGroup2D();
@@ -119,6 +120,8 @@ namespace Fs.Liquid2D
         {
             if (_cachedShapes == null) return;
 
+            // GetCustomShapes 返回的顶点不含碰撞体的 offset，Unity 物理里则会加上。 // GetCustomShapes returns vertices without the collider's offset, which Unity physics does apply. // GetCustomShapes の頂点には offset が含まれません。
+            Vector2 offset = _custom ? _custom.offset : Vector2.zero;
             float scale = Mathf.Abs(CachedTransform.lossyScale.x); // 用于 Circle/Capsule 半径缩放。 // For Circle/Capsule radius scaling.
 
             for (int s = 0; s < _cachedShapes.Length; s++)
@@ -130,7 +133,7 @@ namespace Fs.Liquid2D
                 {
                     case Liquid2DColliderShape.Circle:
                     {
-                        Vector3 wc = CachedTransform.TransformPoint(cs.LocalPoints[0]);
+                        Vector3 wc = CachedTransform.TransformPoint(cs.LocalPoints[0] + offset);
                         data.Center = new float2(wc.x, wc.y);
                         data.Radius = cs.Radius * scale;
                         break;
@@ -141,8 +144,8 @@ namespace Fs.Liquid2D
                         // 将两端点变换至世界坐标后推导胶囊中心、半长及旋转角。
                         // Derive capsule center, half-length, and rotation from the two world-space endpoints.
                         // 2端点をワールド変換し、カプセルの中心・半長・回転を算出。
-                        Vector3 w0 = CachedTransform.TransformPoint(cs.LocalPoints[0]);
-                        Vector3 w1 = CachedTransform.TransformPoint(cs.LocalPoints[1]);
+                        Vector3 w0 = CachedTransform.TransformPoint(cs.LocalPoints[0] + offset);
+                        Vector3 w1 = CachedTransform.TransformPoint(cs.LocalPoints[1] + offset);
                         float2 fw0 = new float2(w0.x, w0.y);
                         float2 fw1 = new float2(w1.x, w1.y);
                         float2 dir = fw1 - fw0;
@@ -163,7 +166,7 @@ namespace Fs.Liquid2D
                         {
                             for (int i = 0; i < n; i++)
                             {
-                                Vector3 w = CachedTransform.TransformPoint(cs.LocalPoints[i]);
+                                Vector3 w = CachedTransform.TransformPoint(cs.LocalPoints[i] + offset);
                                 pointsAccum.Add(new float2(w.x, w.y));
                             }
                         }
@@ -185,6 +188,7 @@ namespace Fs.Liquid2D
             var group = new PhysicsShapeGroup2D();
             cc.GetCustomShapes(group);
             if (group.shapeCount == 0) return;
+            Vector2 offset = cc.offset;
 
             Gizmos.color = new Color(0.6f, 0.4f, 1f, 0.6f);
             for (int i = 0; i < group.shapeCount; i++)
@@ -194,15 +198,15 @@ namespace Fs.Liquid2D
                 {
                     case PhysicsShapeType2D.Circle:
                     {
-                        Vector3 wc = transform.TransformPoint(group.GetShapeVertex(i, 0));
+                        Vector3 wc = transform.TransformPoint(group.GetShapeVertex(i, 0) + offset);
                         float wr = ps.radius * Mathf.Abs(transform.lossyScale.x);
                         DrawCircle(wc, wr, 32);
                         break;
                     }
                     case PhysicsShapeType2D.Capsule:
                     {
-                        Vector3 w0 = transform.TransformPoint(group.GetShapeVertex(i, 0));
-                        Vector3 w1 = transform.TransformPoint(group.GetShapeVertex(i, 1));
+                        Vector3 w0 = transform.TransformPoint(group.GetShapeVertex(i, 0) + offset);
+                        Vector3 w1 = transform.TransformPoint(group.GetShapeVertex(i, 1) + offset);
                         float wr = ps.radius * Mathf.Abs(transform.lossyScale.x);
                         Gizmos.DrawLine(w0, w1);
                         DrawCircle(w0, wr, 16);
@@ -214,8 +218,8 @@ namespace Fs.Liquid2D
                         int n = ps.vertexCount;
                         for (int j = 0; j < n; j++)
                         {
-                            Vector3 a = transform.TransformPoint(group.GetShapeVertex(i, j));
-                            Vector3 b = transform.TransformPoint(group.GetShapeVertex(i, (j + 1) % n));
+                            Vector3 a = transform.TransformPoint(group.GetShapeVertex(i, j) + offset);
+                            Vector3 b = transform.TransformPoint(group.GetShapeVertex(i, (j + 1) % n) + offset);
                             Gizmos.DrawLine(a, b);
                         }
                         break;
@@ -225,8 +229,8 @@ namespace Fs.Liquid2D
                         int n = ps.vertexCount;
                         for (int j = 0; j < n - 1; j++)
                         {
-                            Vector3 a = transform.TransformPoint(group.GetShapeVertex(i, j));
-                            Vector3 b = transform.TransformPoint(group.GetShapeVertex(i, j + 1));
+                            Vector3 a = transform.TransformPoint(group.GetShapeVertex(i, j) + offset);
+                            Vector3 b = transform.TransformPoint(group.GetShapeVertex(i, j + 1) + offset);
                             Gizmos.DrawLine(a, b);
                         }
                         break;

@@ -40,6 +40,17 @@ namespace Fs.Liquid2D
         private void OnDestroy() { if (_instance == this) _instance = null; }
         private void OnApplicationQuit() => _isQuitting = true;
 
+#if UNITY_EDITOR
+        // 关闭 Domain Reload 时清掉上一次 Play 的残留（见 Liquid2DSimulation.ResetStatics）。 // Clears leftovers of the previous Play when Domain Reload is off (see Liquid2DSimulation.ResetStatics). // 前回 Play の残留をクリア。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            if (_instance) DestroyImmediate(_instance.gameObject);
+            _instance = null;
+            _isQuitting = false;
+        }
+#endif
+
         #endregion
         
         [SerializeField, LocalizationTooltip(
