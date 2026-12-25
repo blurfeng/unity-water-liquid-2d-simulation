@@ -14,7 +14,7 @@ namespace Fs.Liquid2D
     /// <summary>
     /// 2D 流体渲染 Pass（Unity 2022.3 / URP 14 移植版）。
     /// 从 Unity 6 的 Render Graph 版本（RecordRenderGraph）改写为 URP14 Compatibility Mode 的命令式 Execute。
-    /// 流程与 Unity 6 一致：GrabAsBg（双目标 MRT）→ 从仿真绘制粒子（CPU DrawMeshInstanced）→ 迭代模糊+核心保持 →
+    /// 流程与 Unity 6 一致：背景拷贝（按需）与粒子底图 → 从仿真绘制粒子 → 迭代模糊+核心保持 →
     /// 障碍物/遮挡物渲染层纹理 → Liquid2DEffect 合成 → 调试显示 Overlay。
     /// Ported from the Unity 6 Render Graph pass; rewritten imperatively for URP 14 (no Render Graph).
     /// </summary>
@@ -35,7 +35,7 @@ namespace Fs.Liquid2D
             internal static readonly int Cutoff = Shader.PropertyToID("_Cutoff");
             internal static readonly int ObstructorTex = Shader.PropertyToID("_ObstructorTex");
             internal static readonly int OccluderTex = Shader.PropertyToID("_OccluderTex");
-            internal static readonly int OpacityValue = Shader.PropertyToID("_OpacityValue");
+            internal static readonly int OpacityScaleOffset = Shader.PropertyToID("_OpacityScaleOffset");
             internal static readonly int EdgeEnd = Shader.PropertyToID("_EdgeEnd");
             internal static readonly int EdgeMixStart = Shader.PropertyToID("_EdgeMixStart");
             internal static readonly int EdgeColor = Shader.PropertyToID("_EdgeColor");
@@ -228,6 +228,7 @@ namespace Fs.Liquid2D
         private static readonly List<RenderTexture> _idleRTs = new List<RenderTexture>(16);
         private RenderTextureDescriptor _mainDesc; // 全分辨率 HDR。 // Full-res HDR. // 全解像度 HDR。
         private RenderTextureDescriptor _blurDesc; // 按 ScaleFactor 降采样。 // Downscaled by ScaleFactor. // ScaleFactor で縮小。
+        private GraphicsFormat _cameraFormat; // 相机颜色的格式，背景拷贝用。 // Camera color format, for the background copy. // カメラカラーの形式（背景コピー用）。
 
         // 液体受光仅 Universal Renderer 支持；2022 的 2D Renderer 画完 sprite 就释放了光照纹理，取不到。
         // Liquid lighting works under the Universal Renderer only; on 2022 the 2D Renderer releases its light textures right after drawing sprites.
@@ -237,9 +238,10 @@ namespace Fs.Liquid2D
         private static readonly Color[] _ambientResults = new Color[1];
 
         // MRT 目标数组，复用避免每帧分配。 // Reused MRT target arrays.
-        private readonly RenderTargetIdentifier[] _grabMrt = new RenderTargetIdentifier[2];
         private readonly RenderTargetIdentifier[] _particleMrt = new RenderTargetIdentifier[2]; // 粒子绘制 MRT[颜色, 透明度场(RG)]。 // particle MRT[color, opacity field]. // 粒子 MRT。
         private readonly RenderTargetIdentifier[] _blurMrt = new RenderTargetIdentifier[2];     // 模糊 MRT[颜色, 透明度场(RG)]。 // blur MRT[color, opacity field]. // ブラー MRT。
+        private static readonly RenderBufferLoadAction[] _mrtDontLoad = { RenderBufferLoadAction.DontCare, RenderBufferLoadAction.DontCare };
+        private static readonly RenderBufferStoreAction[] _mrtStore = { RenderBufferStoreAction.Store, RenderBufferStoreAction.Store };
 
         private FilteringSettings _obstructorFilteringSettings;
         private FilteringSettings _occluderFilteringSettings;
@@ -304,6 +306,7 @@ namespace Fs.Liquid2D
             blurDesc.height = Mathf.Max(1, camDesc.height / sf);
             _mainDesc = mainDesc;
             _blurDesc = blurDesc;
+            _cameraFormat = camDesc.graphicsFormat;
         }
 
         private RenderTexture GetTempRT(RenderTextureDescriptor desc, string name, GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat)
@@ -365,46 +368,46 @@ namespace Fs.Liquid2D
                     return;
                 }
 
-                // 2. GrabAsBg：一次全屏三角形，双目标 MRT 写背景拷贝 + alpha=0 的粒子底。
-                var background = GetTempRT(_mainDesc, "GrabAsBgSource"); // 背景拷贝（保留 alpha）。
-                var particles = GetTempRT(_mainDesc, "LiquidParticle");  // 粒子绘制目标（alpha→0 的背景底）。
-                ExecuteGrabAsBg(cmd, background, particles);
+                // 2. 背景拷贝：合成时要写相机颜色，又要按偏移采样它。只有扭曲和像素化背景用得到；格式与相机颜色相同，不多占带宽。
+                // 2. Background copy: the composite writes the camera color while sampling it at an offset. Only distortion and the pixelated background use it; it has the camera color's format, so no extra bandwidth.
+                // 2. 背景コピー：合成はカメラカラーへ書き込みつつオフセットして読む。使うのは歪みと背景ピクセル化のみ。カメラカラーと同じ形式。
+                RenderTexture background = null;
+                if (_settings.NeedsBackground)
+                {
+                    background = GetTempRT(_mainDesc, "Background", _cameraFormat);
+                    ExecuteGrabAsBg(cmd, background, 0f);
+                }
 
-                // 3. 从仿真绘制粒子（CPU DrawMeshInstanced）。
+                // 粒子直接画在模糊分辨率，画完就是第一张模糊输入；先按全分辨率混合再缩小，多出来的像素没有用处。不模糊时合成直接采样粒子图，仍用全分辨率。
+                // Particles are drawn at the blur resolution, and the result is the first blur input; blending at full resolution and shrinking afterwards only wastes pixels. Without blur the composite samples the particle texture directly, so it stays at full resolution.
+                // 粒子はブラー解像度で直接描画し、そのまま最初のブラー入力になる。フル解像度で合成してから縮小するとピクセルの無駄になる。ブラー無しでは合成が粒子テクスチャを直接サンプリングするのでフル解像度のまま。
+                var particleDesc = _settings.Blur.Iterations > 0 ? _blurDesc : _mainDesc;
+                var particles = GetTempRT(particleDesc, "LiquidParticle");
+                ExecuteGrabAsBg(cmd, particles, _settings.Blur.BlurBgColorIntensity);
+
+                // 3. 从仿真绘制粒子（CPU 或 GPU 路径）。
                 RenderTexture opacity = null; // 独立透明度场(RG)：R=Σ覆盖×O, G=Σ覆盖。
                 if (useOpacityField)
                 {
                     // 独立透明度场(RG)加性累加，须每帧清零；随后绑定 MRT[粒子色, 透明度场]。粒子色目标已由 GrabAsBg 写入 alpha=0 底，不清。
                     // The opacity field (RG) accumulates additively and must be cleared each frame; then bind MRT[color, opacity]. The color target keeps its GrabAsBg base and is not cleared.
                     // 透明度場(RG)は加算累加のため毎フレーム清零、その後 MRT を束縛。色目標は清零しない。
-                    opacity = GetTempRT(_mainDesc, "LiquidOpacity", GraphicsFormat.R16G16_SFloat);
+                    opacity = GetTempRT(particleDesc, "LiquidOpacity", GraphicsFormat.R16G16_SFloat);
                     CoreUtils.SetRenderTarget(cmd, opacity, ClearFlag.Color, Color.clear);
                     _particleMrt[0] = particles;
                     _particleMrt[1] = opacity;
                     cmd.SetRenderTarget(_particleMrt, particles);
-                }
-                else
-                {
-                    cmd.SetRenderTarget(particles);
                 }
                 ExecuteParticles(cmd, ref renderingData, useOpacityField);
 
                 // 4. 迭代模糊 + 核心保持（独立透明度场并行走完同一条模糊链）。
                 var blurFinal = ExecuteBlur(cmd, particles, opacity, out var blurFinalO);
 
-                // 5. 障碍物渲染层纹理。
-                var obstructor = GetTempRT(_mainDesc, "Obstructor");
-                ExecuteLayerRenderers(context, cmd, ref renderingData, obstructor, ref _obstructorFilteringSettings);
+                // 5. 障碍物、遮挡物渲染层纹理。
+                var obstructor = ExecuteLayerRenderers(context, cmd, ref renderingData, "Obstructor", ref _obstructorFilteringSettings);
+                var occluder = ExecuteLayerRenderers(context, cmd, ref renderingData, "Occluder", ref _occluderFilteringSettings);
 
-                // 6. 遮挡物渲染层纹理（仅当渲染层遮罩非 0）。
-                RenderTexture occluder = null;
-                if (_occluderFilteringSettings.renderingLayerMask != 0)
-                {
-                    occluder = GetTempRT(_mainDesc, "Occluder");
-                    ExecuteLayerRenderers(context, cmd, ref renderingData, occluder, ref _occluderFilteringSettings);
-                }
-
-                // 7. 液体受光（Universal Renderer 的 3D 光源）。 // Liquid lighting (3D lights under the Universal Renderer).
+                // 6. 液体受光（Universal Renderer 的 3D 光源）。 // Liquid lighting (3D lights under the Universal Renderer).
                 bool useLight = _settings.Lighting.Enable && renderingData.cameraData.renderer is UniversalRenderer;
                 RenderTexture lightMod = null; // 光照调制纹理（模糊分辨率）。 // Light modulate texture (blur resolution).
                 if (useLight)
@@ -413,10 +416,10 @@ namespace Fs.Liquid2D
                     ExecuteLighting(cmd, ref renderingData, lightMod);
                 }
 
-                // 8. Liquid2DEffect 合成到相机颜色。
+                // 7. Liquid2DEffect 合成到相机颜色。
                 ExecuteEffect(cmd, ref renderingData, background, blurFinal, blurFinalO, obstructor, occluder, lightMod);
 
-                // 9. 调试显示 Overlay（在 Effect 之后叠加，Editor+Build 一致）。
+                // 8. 调试显示 Overlay（在 Effect 之后叠加，Editor+Build 一致）。
                 var displays = Liquid2DDebugParticleDisplay.Instances;
                 if (displays.Count > 0)
                 {
@@ -439,18 +442,19 @@ namespace Fs.Liquid2D
             }
         }
 
-        // ── GrabAsBg（双目标 MRT）────────────────────────────────────────────
-        private void ExecuteGrabAsBg(CommandBuffer cmd, RenderTexture background, RenderTexture particles)
+        // 整张都会被覆盖的目标：不载入旧内容。 // For targets that get fully overwritten: the old content is not loaded. // 全面を上書きするターゲット：旧内容を読み込まない。
+        private static void SetOverwrittenTarget(CommandBuffer cmd, RenderTexture target) =>
+            cmd.SetRenderTarget(target, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+
+        // ── GrabAsBg：拷贝相机颜色（尺寸可以不同），按强度混入自定义背景色，alpha 置 0。背景拷贝和粒子底图都用它 ──
+        private void ExecuteGrabAsBg(CommandBuffer cmd, RenderTexture target, float bgColorIntensity)
         {
-            _grabMrt[0] = background; // SV_Target0：背景拷贝（保留 alpha）。
-            _grabMrt[1] = particles; // SV_Target1：alpha 置 0 的粒子底。
-            cmd.SetRenderTarget(_grabMrt, background); // 无深度，用 color0 作深度参数占位。
-            // 着色器全屏覆盖，无需清屏。 // Shader overwrites every pixel; no clear.
+            SetOverwrittenTarget(cmd, target);
 
             _mpbGrabAsBg.Clear();
             _mpbGrabAsBg.SetTexture(ShaderIds.MainTexId, _cameraColorRT);
             _mpbGrabAsBg.SetColor(ShaderIds.ColorId, _settings.Blur.BlurBgColor);
-            _mpbGrabAsBg.SetFloat(ShaderIds.ColorIntensityId, _settings.Blur.BlurBgColorIntensity);
+            _mpbGrabAsBg.SetFloat(ShaderIds.ColorIntensityId, bgColorIntensity);
             cmd.DrawProcedural(Matrix4x4.identity, MaterialGrabAsBg, 0, MeshTopology.Triangles, 3, 1, _mpbGrabAsBg);
         }
 
@@ -737,17 +741,11 @@ namespace Fs.Liquid2D
             // 不模糊：Effect 直接采样粒子纹理与原始透明度场。 // No blur: Effect samples the particle texture and raw opacity field directly. // ブラーなし。
             if (iterations <= 0) return particles;
 
-            // 种子：把全分辨率粒子纹理拷进（降采样的）第一张模糊 RT。透明度场同样下采样拷贝到第一张透明度模糊图(RG)。
-            var left = GetTempRT(_blurDesc, "BlurLeft");
+            // 粒子图就是第一张模糊输入。 // The particle texture is the first blur input. // 粒子テクスチャが最初のブラー入力。
+            var left = particles;
             var right = GetTempRT(_blurDesc, "BlurRight");
-            Blit(cmd, particles, left);
-            RenderTexture leftO = null, rightO = null;
-            if (opacity)
-            {
-                leftO = GetTempRT(_blurDesc, "BlurLeftO", GraphicsFormat.R16G16_SFloat);
-                rightO = GetTempRT(_blurDesc, "BlurRightO", GraphicsFormat.R16G16_SFloat);
-                Blit(cmd, opacity, leftO);
-            }
+            RenderTexture leftO = opacity, rightO = null;
+            if (opacity) rightO = GetTempRT(_blurDesc, "BlurRightO", GraphicsFormat.R16G16_SFloat);
 
             bool coreKeep = iterations > 1 && _settings.Blur.CoreKeepIntensity > 0f;
             int coreKeepIteration = Mathf.Clamp(
@@ -777,7 +775,7 @@ namespace Fs.Liquid2D
             _mpbCombineCore.Clear();
             _mpbCombineCore.SetTexture(ShaderIds.MainTexId, left);
             _mpbCombineCore.SetTexture(ShaderIds.SecondTex, core);
-            cmd.SetRenderTarget(combined);
+            SetOverwrittenTarget(cmd, combined);
             cmd.DrawProcedural(Matrix4x4.identity, MaterialBlurCombineTwo, 0, MeshTopology.Triangles, 3, 1, _mpbCombineCore);
 
             // 透明度场不参与 CombineTwo（那是覆盖度/颜色的核心保持锐化，会破坏 R/G 比值）；仅取迭代末的透明度图，与颜色的最终模糊共用同一 PassBlur。
@@ -789,11 +787,11 @@ namespace Fs.Liquid2D
             return final;
         }
 
-        // 缩放拷贝（最近点采样，同 Blitter.BlitCameraTexture 的默认）。 // Scaled copy (point sampling, as Blitter.BlitCameraTexture does by default). // 拡縮コピー（Blitter.BlitCameraTexture の既定と同じ最近傍）。
+        // 同尺寸拷贝。 // Same-size copy. // 同サイズのコピー。
         private static void Blit(CommandBuffer cmd, RenderTexture source, RenderTexture target)
         {
-            cmd.SetRenderTarget(target);
-            Blitter.BlitTexture(cmd, source, new Vector4(1f, 1f, 0f, 0f), Blitter.GetBlitMaterial(source.dimension), 0);
+            SetOverwrittenTarget(cmd, target);
+            Blitter.BlitTexture(cmd, source, new Vector4(1f, 1f, 0f, 0f), Blitter.GetBlitMaterial(target.dimension), 0);
         }
 
         private void ExecuteBlurPass(CommandBuffer cmd, RenderTexture src, RenderTexture dst, int iteration,
@@ -813,20 +811,27 @@ namespace Fs.Liquid2D
                 _mpbBlur.SetTexture(ShaderIds.OpacityTex, opacitySrc);
                 _blurMrt[0] = dst;
                 _blurMrt[1] = opacityDst;
-                cmd.SetRenderTarget(_blurMrt, dst); // 模糊 Blend One Zero 全屏覆盖，无需清屏。 // Blur overwrites (Blend One Zero); no clear. // 上書きのため清零不要。
+                // 模糊整张覆盖，两个目标都不载入旧内容。 // Blur overwrites both targets, so neither loads its old content. // 全面を上書きするため、どちらも旧内容を読み込まない。
+                cmd.SetRenderTarget(new RenderTargetBinding(_blurMrt, _mrtDontLoad, _mrtStore, dst, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store));
             }
             else
             {
-                cmd.SetRenderTarget(dst);
+                SetOverwrittenTarget(cmd, dst);
             }
             cmd.DrawProcedural(Matrix4x4.identity, _materialBlur, 0, MeshTopology.Triangles, 3, 1, _mpbBlur);
         }
 
         // ── 障碍物/遮挡物渲染层纹理：DrawRenderers（须先刷 cmd）────────────────
-        private void ExecuteLayerRenderers(ScriptableRenderContext context, CommandBuffer cmd,
-            ref RenderingData renderingData, RenderTexture target, ref FilteringSettings filtering)
+        // 没设掩码时返回黑图（alpha 为 0，不挡液体），不占 RT。纹理只用 alpha，8 位就够。
+        // With no mask, return the black texture (alpha 0, hides nothing) without using an RT. Only the alpha is used, so 8 bits are enough.
+        // マスク未設定なら黒テクスチャ（alpha 0、液体を隠さない）を返し、RT を使わない。alpha のみ使うので 8 ビットで十分。
+        private Texture ExecuteLayerRenderers(ScriptableRenderContext context, CommandBuffer cmd,
+            ref RenderingData renderingData, string name, ref FilteringSettings filtering)
         {
-            // 绑定并清屏（池里借来的 RT 带着旧内容，未清则残留成移动的黑块）。
+            if (filtering.renderingLayerMask == 0) return Texture2D.blackTexture;
+
+            // 绑定并清屏（池里借来的 RT 带着旧内容，不清的话它的 alpha 会在液体上挖洞）。
+            var target = GetTempRT(_mainDesc, name, GraphicsFormat.R8G8B8A8_UNorm);
             CoreUtils.SetRenderTarget(cmd, target, ClearFlag.Color, Color.clear);
             context.ExecuteCommandBuffer(cmd); // 刷出 SetRenderTarget/Clear，使 DrawRenderers 落到该目标。
             cmd.Clear();
@@ -835,11 +840,12 @@ namespace Fs.Liquid2D
             // CreateDrawingSettings 是 ScriptableRenderPass 继承的 protected 方法（URP14 保证可访问）。
             var drawSettings = CreateDrawingSettings(_layerShaderTags, ref renderingData, sortFlags);
             context.DrawRenderers(renderingData.cullResults, ref drawSettings, ref filtering);
-            if (renderingData.cameraData.renderer is UniversalRenderer) return;
+            if (renderingData.cameraData.renderer is UniversalRenderer) return target;
 
             drawSettings = CreateDrawingSettings(_universal2DTag, ref renderingData, sortFlags);
             var maxBlend = _maxBlend;
             context.DrawRenderers(renderingData.cullResults, ref drawSettings, ref filtering, ref maxBlend);
+            return target;
         }
 
         // ── 液体受光（3D）──────────────────────────────────────────────────
@@ -848,7 +854,7 @@ namespace Fs.Liquid2D
         // 液体を z=0 平面とし、拡散光＋環境光をブラー解像度のライトテクスチャへ描く。
         private void ExecuteLighting(CommandBuffer cmd, ref RenderingData renderingData, RenderTexture target)
         {
-            cmd.SetRenderTarget(target);
+            SetOverwrittenTarget(cmd, target);
 
             _ambientDirs[0] = new Vector3(0f, 0f, renderingData.cameraData.worldSpaceCameraPos.z < 0f ? -1f : 1f);
             RenderSettings.ambientProbe.Evaluate(_ambientDirs, _ambientResults);
@@ -859,17 +865,18 @@ namespace Fs.Liquid2D
         }
 
         // ── Liquid2DEffect 合成 ───────────────────────────────────────────────
-        // blurFinalO、occluder、lightMod 为空表示没开对应的功能。 // blurFinalO, occluder and lightMod are null when that feature is off. // blurFinalO・occluder・lightMod は機能オフ時 null。
+        // background、blurFinalO、lightMod 为空表示没开对应的功能。 // background, blurFinalO and lightMod are null when that feature is off. // background・blurFinalO・lightMod は機能オフ時 null。
         private void ExecuteEffect(CommandBuffer cmd, ref RenderingData renderingData, RenderTexture background, RenderTexture blurFinal, RenderTexture blurFinalO,
-            RenderTexture obstructor, RenderTexture occluder, RenderTexture lightMod)
+            Texture obstructor, Texture occluder, RenderTexture lightMod)
         {
             cmd.SetRenderTarget(_cameraColorRT); // 合成到相机颜色（不清屏，叠加在实景上）。
 
             _mpbEffect.Clear();
             _mpbEffect.SetTexture(ShaderIds.MainTexId, blurFinal);
             _mpbEffect.SetTexture(ShaderIds.ObstructorTex, obstructor);
+            _mpbEffect.SetTexture(ShaderIds.OccluderTex, occluder);
             _mpbEffect.SetFloat(ShaderIds.Cutoff, _settings.Cutoff);
-            _mpbEffect.SetTexture(ShaderIds.BackgroundTex, background);
+            if (background) _mpbEffect.SetTexture(ShaderIds.BackgroundTex, background);
 
             // 独立透明度场：切换关键字并绑定最终透明度图(RG)，shader 内 O=R/G 并入最终 alpha。 // Opacity field: toggle keyword and bind the final RG texture; shader O=R/G into final alpha. // 独立透明度場：キーワード切替 + RG 束縛。
             SetKeyword(_materialEffect, OpacityFieldKeyword, blurFinalO);
@@ -883,17 +890,13 @@ namespace Fs.Liquid2D
                 _mpbEffect.SetTexture(ShaderIds.LightAddTex, Texture2D.blackTexture);
             }
 
-            // 遮挡物关键字。 // Occluder keyword.
-            SetKeyword(_materialEffect, "_OCCLUDER_ENABLE", occluder);
-            if (occluder) _mpbEffect.SetTexture(ShaderIds.OccluderTex, occluder);
-
             // 透明度。 // Opacity.
-            SetKeyword(_materialEffect, "_OPACITY_MULTIPLY", _settings.OpacityMode == EOpacityMode.Multiply);
-            SetKeyword(_materialEffect, "_OPACITY_REPLACE", _settings.OpacityMode == EOpacityMode.Replace);
-            _mpbEffect.SetFloat(ShaderIds.OpacityValue, _settings.OpacityValue);
+            _mpbEffect.SetVector(ShaderIds.OpacityScaleOffset, _settings.OpacityScaleOffset);
 
             // 边缘。 // Edge.
-            SetKeyword(_materialEffect, "_EDGE_ENABLE", _settings.Edge.Enable);
+            bool lerpBlend = _settings.Edge.BlendType == Liquid2DRenderFeatureSettings.EdgeSettings.EdgeBlendType.Lerp;
+            SetKeyword(_materialEffect, "_EDGE_BLEND_SA_OMSA", _settings.Edge.Enable && !lerpBlend);
+            SetKeyword(_materialEffect, "_EDGE_BLEND_LERP", _settings.Edge.Enable && lerpBlend);
             if (_settings.Edge.Enable)
             {
                 float cutoff = _settings.Cutoff;
@@ -904,14 +907,11 @@ namespace Fs.Liquid2D
                 _mpbEffect.SetFloat(ShaderIds.EdgeEnd, edgeEnd);
                 _mpbEffect.SetFloat(ShaderIds.EdgeMixStart, edgeMixStart);
                 _mpbEffect.SetColor(ShaderIds.EdgeColor, _settings.Edge.EdgeColor);
-                bool lerpBlend = _settings.Edge.BlendType == Liquid2DRenderFeatureSettings.EdgeSettings.EdgeBlendType.Lerp;
-                SetKeyword(_materialEffect, "_EDGE_BLEND_SA_OMSA", !lerpBlend);
-                SetKeyword(_materialEffect, "_EDGE_BLEND_LERP", lerpBlend);
             }
 
-            // 像素化。 // Pixelation.
-            SetKeyword(_materialEffect, "_PIXEL_ENABLE", _settings.Pixel.Enable);
-            SetKeyword(_materialEffect, "_PIXEL_BG", _settings.Pixel.Enable && _settings.Pixel.PixelBg); // 无条件解析，避免关键字残留。
+            // 像素化。两个关键字互斥，每次都要设，避免残留。 // Pixelation. The two keywords are mutually exclusive; set them every time so none lingers. // ピクセル化。2 つは排他で、残留しないよう毎回設定する。
+            SetKeyword(_materialEffect, "_PIXEL_ENABLE", _settings.Pixel.Enable && !_settings.Pixel.PixelBg);
+            SetKeyword(_materialEffect, "_PIXEL_BG", _settings.Pixel.Enable && _settings.Pixel.PixelBg);
             if (_settings.Pixel.Enable)
             {
                 var targetDesc = renderingData.cameraData.cameraTargetDescriptor;
@@ -921,9 +921,8 @@ namespace Fs.Liquid2D
                 _mpbEffect.SetVector(ShaderIds.PixelSize, pixelSize);
             }
 
-            // 扭曲（不透明 Replace 时禁用）。 // Distortion (disabled when opaque-replace).
-            bool distortEnable = _settings.Distort.Enable
-                && !(_settings.OpacityMode == EOpacityMode.Replace && _settings.OpacityValue >= 1f);
+            // 扭曲。 // Distortion.
+            bool distortEnable = _settings.IsDistortActive;
             SetKeyword(_materialEffect, "_DISTORT_ENABLE", distortEnable);
             if (distortEnable)
             {

@@ -354,6 +354,20 @@ namespace Fs.Liquid2D
              "流体ライティング設定。液体本色とエッジ色をシーンのライティングの影響を受けるようにします。")]
         public LightingSettings Lighting = new LightingSettings();
 
+        // 扭曲是否生效：透明度模式为 Replace 且值为 1（不透明）时不做，看不到背景。 // Whether distortion takes effect: skipped when Opacity Mode is Replace with value 1 (opaque), as no background shows through. // 歪みが有効か：Opacity Mode が Replace で値が 1（不透明）のときは背景が見えないため行わない。
+        internal bool IsDistortActive => Distort.Enable && !(OpacityMode == EOpacityMode.Replace && OpacityValue >= 1f);
+
+        // 合成要不要采样背景：只有扭曲和像素化背景用得到，用得到才拷贝背景。 // Whether the composite samples the background: only distortion and the pixelated background do, and only then is it copied. // 合成が背景をサンプリングするか：歪みと背景ピクセル化のみ。必要なときだけ背景をコピーする。
+        internal bool NeedsBackground => IsDistortActive || Pixel.Enable && Pixel.PixelBg;
+
+        // 透明度 = 原透明度 × x + y。三种模式写成同一个式子，Shader 不用为它们分变体。 // Opacity = original × x + y. One formula for the three modes, so the shader needs no variants for them. // 透明度 = 元の値 × x + y。3 つのモードを 1 つの式で表し、シェーダーバリアントを不要にする。
+        internal Vector4 OpacityScaleOffset => OpacityMode switch
+        {
+            EOpacityMode.Multiply => new Vector4(OpacityValue, 0f),
+            EOpacityMode.Replace => new Vector4(0f, OpacityValue),
+            _ => new Vector4(1f, 0f),
+        };
+
         /// <summary>
         /// 把 src 的所有字段逐一拷贝到本实例（写入既有的嵌套子对象，不分配新对象）。
         /// 这是 Liquid2DVolume.ResolveSettings 每帧合并 Volume/默认设置的唯一入口——新增配置字段时只需在对应
