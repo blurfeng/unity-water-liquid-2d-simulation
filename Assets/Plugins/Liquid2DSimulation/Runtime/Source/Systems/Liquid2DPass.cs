@@ -2,6 +2,7 @@
 #if UNITY_6000_0_OR_NEWER
 using System.Collections.Generic;
 using Fs.Liquid2D.Volumes;
+using Unity.Collections;
 using UnityEngine;
 using Unity.Mathematics;
 using UnityEngine.Experimental.Rendering;
@@ -82,7 +83,26 @@ namespace Fs.Liquid2D
         private static readonly Vector3[] _ambientDirs = new Vector3[1];
         private static readonly Color[] _ambientResults = new Color[1];
         
-        private static readonly ShaderTagId _shaderTagId = new ShaderTagId("UniversalForward");
+        // 阻挡物、遮挡物按这些 Pass 绘制：URP 的两种 Forward，以及没写 LightMode 的（URP/Unlit、很多自写 Shader）。
+        // Obstructors and occluders are drawn with these passes: URP's two Forward tags, and passes without a LightMode (URP/Unlit, many custom shaders).
+        // 障害物・遮蔽物はこれらの Pass で描画：URP の 2 種類の Forward と、LightMode の無い Pass（URP/Unlit や多くの自作シェーダー）。
+        private static readonly List<ShaderTagId> _layerShaderTags = new List<ShaderTagId>
+        {
+            new ShaderTagId("UniversalForward"),
+            new ShaderTagId("UniversalForwardOnly"),
+            new ShaderTagId("SRPDefaultUnlit"),
+        };
+        // 2D Renderer 下再补画一遍 Universal2D，照顾只写了这个 Pass 的 Shader。Sprite 的 Shader 两种 Pass 都有，正常混合会让半透明边缘变实，所以这一遍取最大值。
+        // Under the 2D Renderer, Universal2D is drawn on top for shaders that only have that pass. Sprite shaders have both, and blending twice would harden their soft edges, so this draw takes the maximum.
+        // 2D Renderer では Universal2D だけを持つシェーダーのためにもう一度描画。Sprite のシェーダーは両方を持ち、二重ブレンドで半透明の縁が濃くなるため、この描画は最大値を取る。
+        private static readonly ShaderTagId _universal2DTag = new ShaderTagId("Universal2D");
+        private static readonly RenderStateBlock _maxBlend = new RenderStateBlock(RenderStateMask.Blend)
+        {
+            blendState = new BlendState
+            {
+                blendState0 = new RenderTargetBlendState(ColorWriteMask.All, BlendMode.One, BlendMode.One, BlendMode.One, BlendMode.One, BlendOp.Max, BlendOp.Max)
+            }
+        };
 
         // 独立透明度场关键字（粒子/模糊/合成三处 shader 共用）。开启时绑定第二渲染目标(RG)：R=Σ覆盖×O, G=Σ覆盖。
         // Independent opacity field keyword (shared by the particle/blur/composite shaders). When on, a second RG target is bound.
@@ -320,13 +340,16 @@ namespace Fs.Liquid2D
             public TextureHandle CombineMainTh;
             public TextureHandle CombineCoreTh;
             
+            // 阻挡物、遮挡物的绘制列表；后一个只在 2D Renderer 下有。 // Renderer lists of obstructors / occluders; the second only under the 2D Renderer. // 障害物・遮蔽物の描画リスト。2 つ目は 2D Renderer のみ。
+            public RendererListHandle LayerRendererList;
+            public RendererListHandle LayerRendererList2D;
+            public bool HasLayerRendererList2D;
+
             // 流体阻挡 Pass 相关。 // Fluid Obstructor Pass related. // 流体オブストラクターパス関連。
-            public RendererListHandle ObstructorRendererListHandle;
             public TextureHandle ObstructorTh;
             
             // 流体遮挡 Pass 相关。 // Fluid occluder Pass related. // 流体オクルーダーパス関連。
             public bool IsHaveOccluder;
-            public RendererListHandle OccluderRendererListHandle;
             public TextureHandle OccluderTh;
             
             // 水体效果 Pass 相关。 // Water effect Pass related. // 水体エフェクトPass関連。
@@ -563,8 +586,8 @@ namespace Fs.Liquid2D
                 // 计算核心保持使用哪次迭代的模糊纹理。
                 // Calculate which iteration of blur texture to use for core keeping.
                 // コア保持にどの反復のブラーテクスチャを使用するかを計算します。
+                bool coreKeep = _settings.Blur.Iterations > 1 && _settings.Blur.CoreKeepIntensity > 0f;
                 int coreKeepIteration = Mathf.Clamp((int)(_settings.Blur.Iterations *  (1 - _settings.Blur.CoreKeepIntensity)), 1, _settings.Blur.Iterations - 1);
-                bool coreKeep = coreKeepIteration < _settings.Blur.Iterations;
                 
                 TextureHandle blurThMain = blurThLeft; // 模糊迭代的最终纹理句柄。 // Final texture handle for blur iterations. // ブラー反復の最終テクスチャハンドル。
                 TextureHandle blurThMainO = blurThLeftO; // 透明度场迭代的最终句柄(RG)。 // Final opacity iteration handle (RG). // 透明度場の最終句柄(RG)。
@@ -698,27 +721,7 @@ namespace Fs.Liquid2D
             liquidObstructorDesc.clearColor = Color.clear;
             TextureHandle liquidObstructorTh = renderGraph.CreateTexture(liquidObstructorDesc);
 
-            using (var builder = renderGraph.AddRasterRenderPass(GetName("liquid 2d Obstructor"), out PassData passData))
-            {
-                // 设置渲染目标纹理为流体阻挡纹理。 // Set render target texture to fluid obstructor texture. // レンダーターゲットテクスチャを流体阻挡テクスチャに設定します。
-                builder.SetRenderAttachment(liquidObstructorTh, 0, AccessFlags.Write);
-
-                // 获取所有 Liquid Obstructor Layer Mask层的 Renderer 列表。
-                // Get the Renderer list of all Liquid Obstructor Layer Mask layers.
-                // Liquid Obstructor Layer Mask レイヤーのすべてのレンダラーリストを取得します。
-                var drawSettings = RenderingUtils.CreateDrawingSettings(_shaderTagId, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
-                var param = new RendererListParams(renderingData.cullResults, drawSettings, _obstructorFilteringSettings);
-                passData.ObstructorRendererListHandle = renderGraph.CreateRendererList(param);
-                builder.UseRendererList(passData.ObstructorRendererListHandle);
-                
-                builder.SetRenderFunc(
-                    (PassData data, RasterGraphContext context) =>
-                    {
-                        // 清屏由 liquidObstructorDesc.clearBuffer 处理。 // Clearing is handled by liquidObstructorDesc.clearBuffer. // クリアは liquidObstructorDesc.clearBuffer が処理します。
-                        context.cmd.DrawRendererList(data.ObstructorRendererListHandle);
-                    }
-                );
-            }
+            PassLayerRenderers(renderGraph, GetName("liquid 2d Obstructor"), liquidObstructorTh, _obstructorFilteringSettings, renderingData, cameraData, lightData);
             #endregion
 
             #region 流体遮挡物 // Fluid occluder // 流体オクルーダー
@@ -744,24 +747,7 @@ namespace Fs.Liquid2D
             // 遮挡層の有無は renderingLayerMask で判定する（layerMask は ~0 固定で常に非ゼロ）。
             bool isHaveOccluder = _occluderFilteringSettings.renderingLayerMask != 0;
             if (isHaveOccluder)
-            {
-                using (var builder = renderGraph.AddRasterRenderPass(GetName("liquid 2d Occluder"), out PassData passData))
-                {
-                    builder.SetRenderAttachment(liquidOccluderTh, 0, AccessFlags.Write);
-                
-                    var drawSettings = RenderingUtils.CreateDrawingSettings(_shaderTagId, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
-                    var param = new RendererListParams(renderingData.cullResults, drawSettings, _occluderFilteringSettings);
-                    passData.OccluderRendererListHandle = renderGraph.CreateRendererList(param);
-                    builder.UseRendererList(passData.OccluderRendererListHandle);
-                
-                    builder.SetRenderFunc(
-                        (PassData data, RasterGraphContext context) => 
-                        {
-                            context.cmd.DrawRendererList(data.OccluderRendererListHandle);
-                        }
-                    );
-                }
-            }
+                PassLayerRenderers(renderGraph, GetName("liquid 2d Occluder"), liquidOccluderTh, _occluderFilteringSettings, renderingData, cameraData, lightData);
             
             #endregion
             
@@ -1477,6 +1463,43 @@ namespace Fs.Liquid2D
 
         #region Layer
 
+        /// <summary>
+        /// 把某些渲染层上的物体画进阻挡或遮挡纹理。清屏由纹理描述的 clearBuffer 处理。
+        /// Draw the objects on the given rendering layers into the obstructor or occluder texture. Clearing is handled by the texture desc's clearBuffer.
+        /// 指定レンダリングレイヤーのオブジェクトを障害物・遮蔽物テクスチャへ描画。クリアはテクスチャ記述子の clearBuffer が処理。
+        /// </summary>
+        private static void PassLayerRenderers(RenderGraph renderGraph, string passName, TextureHandle target, FilteringSettings filtering,
+            UniversalRenderingData renderingData, UniversalCameraData cameraData, UniversalLightData lightData)
+        {
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>(passName, out var passData))
+            {
+                builder.SetRenderAttachment(target, 0, AccessFlags.Write);
+
+                var drawSettings = RenderingUtils.CreateDrawingSettings(_layerShaderTags, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
+                passData.LayerRendererList = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawSettings, filtering));
+                builder.UseRendererList(passData.LayerRendererList);
+
+                passData.HasLayerRendererList2D = !(cameraData.renderer is UniversalRenderer);
+                if (passData.HasLayerRendererList2D)
+                {
+                    drawSettings = RenderingUtils.CreateDrawingSettings(_universal2DTag, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
+                    var tagValues = new NativeArray<ShaderTagId>(1, Allocator.Temp) { [0] = ShaderTagId.none };
+                    var stateBlocks = new NativeArray<RenderStateBlock>(1, Allocator.Temp) { [0] = _maxBlend };
+                    passData.LayerRendererList2D = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawSettings, filtering)
+                    {
+                        tagValues = tagValues, stateBlocks = stateBlocks
+                    });
+                    builder.UseRendererList(passData.LayerRendererList2D);
+                }
+
+                builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
+                {
+                    context.cmd.DrawRendererList(data.LayerRendererList);
+                    if (data.HasLayerRendererList2D) context.cmd.DrawRendererList(data.LayerRendererList2D);
+                });
+            }
+        }
+
         private FilteringSettings _obstructorFilteringSettings;
         
         private FilteringSettings _occluderFilteringSettings;
@@ -1528,33 +1551,11 @@ namespace Fs.Liquid2D
         {
             if (!IsValidMat)
                 return;
-             
-            // 获取 Volume。 // Get Volume. // Volumeを取得。
-            Liquid2DVolume volumeComponent = VolumeManager.instance.stack.GetComponent<Liquid2DVolume>();
-            // 每帧从当前 Volume 组件实时解析数据，避免缓存导致运行时 Volume 变更后读到旧值。
-            // Resolve data from the current Volume component each frame to avoid reading stale values after a runtime Volume change.
-            // 毎フレーム現在のVolumeコンポーネントからデータを解決し、ランタイムでのVolume変更後に古い値を読むことを回避します。
-            Liquid2DVolumeData volumeData = null;
-            // 判断 Volume 是否启用且当前组件是否启用且数据有效。
-            // Check if Volume is enabled and current component is enabled and data is valid.
-            // Volumeが有効で、現在のコンポーネントが有効で、データが有効かを判断。
-            bool isActive =
-                volumeComponent
-                && volumeComponent.IsActive.value
-                && volumeComponent.Liquid2DVolumeDataList.overrideState
-                && volumeComponent.GetData(_settings.NameTag, out volumeData)
-                && volumeData is { IsActive: true };
 
-            // ---- 重载设置。 // Override settings. // 設定をオーバーライド。 ---- //
-            // 整体合并：激活则用 Volume 覆盖数据，否则用默认设置。CopyFrom 逐字段拷贝到 _settings 的既有嵌套实例
-            // （无每帧分配），是合并的唯一入口——新增配置字段只需在 CopyFrom 补一行，避免在此逐字段三元合并时遗漏
-            //（此前 Distort.Magnitude 即因漏写而被静默丢弃）。volumeData 继承自 Liquid2DRenderFeatureSettings，故可直接作源。
-            // Whole-object merge: copy from the Volume override when active, else from the default settings. CopyFrom copies
-            // field-by-field into _settings' existing nested instances (no per-frame allocation) and is the single merge entry
-            // point — adding a config field only needs a line in CopyFrom, preventing the per-field omission that silently
-            // dropped Distort.Magnitude. volumeData derives from Liquid2DRenderFeatureSettings, so it is a valid source.
-            // 全体マージ：有効なら Volume 上書き、無効なら既定から CopyFrom で逐次コピー（無確保）。フィールド追加漏れを防ぐ。
-            _settings.CopyFrom(isActive ? volumeData : _settingsDefault);
+            // 整体合并：Volume 里有本 Feature 标签的启用条目就用它，否则用默认设置。标签取 Feature 当前的，运行时改名立即生效。
+            // Whole-object merge: the Volume entry with this Feature's tag if there is an active one, else the default settings. The tag is the Feature's current one, so renaming at runtime applies at once.
+            // 全体マージ：この Feature のタグの有効な項目が Volume にあればそれを、無ければ既定設定を使用。タグは Feature の現在値なので、実行時の改名もすぐ反映。
+            Liquid2DVolume.ResolveSettings(_settings, _settingsDefault);
 
             // 渲染层掩码变化时重建过滤设置。比较渲染层掩码（renderingLayerMask），而非 GameObject 层掩码（layerMask，恒为 ~0 会每帧无谓重建）。
             // Rebuild filtering settings when the rendering-layer mask changes. Compare the rendering-layer mask, not the

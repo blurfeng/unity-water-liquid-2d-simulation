@@ -170,7 +170,7 @@ namespace Fs.Liquid2D.Editor
                 : "";
             CheckFeatures(liquidRenderer, layersReady, layerNote);
             CheckCameras(renderers, defaultIndex, liquidIndex);
-            CheckVolumes(layersReady, layerNote);
+            CheckVolumes();
 
             Add(MessageType.Info, string.Format(L(
                 "还需要手动做：给阻挡物的 SpriteRenderer → Additional Settings → Rendering Layer Mask 勾选 {0}，遮挡物勾选 {1}。要在物理上挡住流体，还需要加 Liquid2DCollider。",
@@ -364,7 +364,7 @@ namespace Fs.Liquid2D.Editor
             }
         }
 
-        private void CheckVolumes(bool layersReady, string layerNote)
+        private void CheckVolumes()
         {
             var featureTags = GetAllFeatureNameTags();
             var seen = new HashSet<Liquid2DVolume>();
@@ -372,7 +372,7 @@ namespace Fs.Liquid2D.Editor
             foreach (var volume in FindObjectsByType<Volume>(FindObjectsSortMode.None))
             {
                 var profile = volume.sharedProfile;
-                // Only an active component with an overridden data list replaces Feature settings (Liquid2DPass.UpdateSettings).
+                // Only an active component with an overridden data list replaces Feature settings (Liquid2DVolume.ResolveSettings).
                 if (!profile || !profile.TryGet<Liquid2DVolume>(out var component) || !seen.Add(component) || !component.active ||
                     (component.IsActive.overrideState && !component.IsActive.value) ||
                     !component.Liquid2DVolumeDataList.overrideState || component.Liquid2DVolumeDataList.value == null)
@@ -389,21 +389,7 @@ namespace Fs.Liquid2D.Editor
                             "The Liquid2D entry with NameTag \"{1}\" in Volume Profile \"{0}\" matches no Liquid2DFeature and has no effect.",
                             "Volume Profile「{0}」の NameTag「{1}」の Liquid2D エントリは、対応する Liquid2DFeature がないため効果がありません。"),
                             profile.name, entry.NameTag));
-                        continue;
                     }
-
-                    string emptyMasks = DescribeEmptyMasks(entry);
-                    if (emptyMasks == null || !layersReady) continue;
-
-                    Add(MessageType.Warning,
-                        string.Format(L(
-                            "Volume Profile「{0}」里「{1}」条目的阻挡或遮挡层掩码为 Nothing。条目生效时会连同掩码一起覆盖 Feature 的设置，阻挡物、遮挡物随之失效。",
-                            "The \"{1}\" entry in Volume Profile \"{0}\" has an obstructor or occluder mask set to Nothing. While active, the entry overrides the Feature's settings including the masks, so obstructors / occluders stop working.",
-                            "Volume Profile「{0}」のエントリ「{1}」の障害物または遮蔽マスクが Nothing です。エントリが有効な間はマスクを含めて Feature の設定を上書きするため、障害物・遮蔽物が効かなくなります。"),
-                            profile.name, entry.NameTag),
-                        string.Format(L("设置 Volume Profile「{0}」的「{1}」条目：{2}", "Set on the \"{1}\" entry of Volume Profile \"{0}\": {2}",
-                            "Volume Profile「{0}」のエントリ「{1}」に設定：{2}"), profile.name, entry.NameTag, emptyMasks) + layerNote,
-                        () => FillEmptyMasks(component, entry));
                 }
             }
         }

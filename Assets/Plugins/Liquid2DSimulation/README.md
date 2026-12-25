@@ -94,7 +94,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 
 **Universal Renderer**（URP 3D 模板）：用法与 2D Renderer 相同。3D 模板的第 1～7 渲染层被 Light Layer 占用，配置向导会把流体层建在第一个空位（通常是 8 / 9），演示场景按层名自动改写掩码，所以先运行一次配置向导再打开演示场景；演示场景按默认渲染器类型选用 `Liquid2DRenderer2D` 或 `Liquid2DUniversalRenderer`。3D 模板默认开 HDR 与后处理，流体颜色可能偏亮或偏灰；`Light2D` 在 Universal Renderer 下无效，请用 3D 光源。
 
-**nameTag 与 Volume**：描述符、Feature、Volume 通过 `nameTag` 关联。粒子的 `nameTag` 为空时会被所有 Feature 渲染；填写后只由同名 Feature 渲染。`Liquid2DVolume` 可在运行时按 `nameTag` 覆盖对应 Feature 的渲染设置。
+**nameTag 与 Volume**：描述符、Feature、Volume 通过 `nameTag` 关联。粒子的 `nameTag` 为空时会被所有 Feature 渲染；填写后只由同名 Feature 渲染。`Liquid2DVolume` 可在运行时按 `nameTag` 覆盖对应 Feature 的渲染设置；多个 Volume 的条目按 `nameTag` 合并，同标签的以优先级高的为准，不做过渡。
 
 ### 流体粒子描述符（Liquid2DParticleDescriptor）
 描述符是一类粒子的全部定义：
@@ -136,7 +136,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **流体不显示**：打开配置向导检查 Renderer、Feature 和相机。注意物理只在 Play 模式运行，编辑模式下看不到粒子。
 - **流体画在物体上面 / 演示场景的阻挡层显示 `Unnamed Layer`**：渲染层不会随插件导入新工程，运行配置向导创建并分配即可。
 - **流体穿过了物体**：渲染层不阻挡流动，需要给物体加 `Liquid2DCollider`。
-- **加了 Volume 后阻挡 / 遮挡失效**：Volume 条目会连同渲染层掩码一起覆盖 Feature，请在条目里设置同样的掩码（配置向导会找出这类条目）。
+- **Volume 条目的阻挡 / 遮挡掩码**：设为 Nothing 时沿用 Feature 的掩码；要用别的渲染层，就在条目里选上。
 
 ### 支持、致谢与许可
 - Bug 与功能建议：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。
@@ -213,7 +213,7 @@ Main rendering settings:
 
 **Universal Renderer** (URP 3D template): used the same way as the 2D Renderer. In the 3D template rendering layers 1–7 are taken by Light Layers, so the Setup Wizard creates the liquid layers in the first free slots (usually 8 / 9) and the demo scenes rewrite their masks by layer name; run the Setup Wizard once before opening the demo scenes. Each demo scene picks `Liquid2DRenderer2D` or `Liquid2DUniversalRenderer` by the type of the default renderer. The 3D template enables HDR and post-processing, which can make the fluid look brighter or greyer; `Light2D` has no effect under the Universal Renderer, so use 3D lights.
 
-**nameTag and Volumes**: descriptors, Features and Volumes are linked by `nameTag`. Particles with an empty `nameTag` are drawn by every Feature; a set tag restricts them to the Feature with the same tag. `Liquid2DVolume` overrides the matching Feature's rendering settings at runtime.
+**nameTag and Volumes**: descriptors, Features and Volumes are linked by `nameTag`. Particles with an empty `nameTag` are drawn by every Feature; a set tag restricts them to the Feature with the same tag. `Liquid2DVolume` overrides the matching Feature's rendering settings at runtime; the entries of several Volumes are merged by `nameTag`, the higher priority wins for the same tag, and there is no blending.
 
 ### Fluid particle descriptor (Liquid2DParticleDescriptor)
 A descriptor defines one type of particle:
@@ -255,7 +255,7 @@ Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a 
 - **No fluid visible**: run the Setup Wizard to check the Renderer, Feature and cameras. Physics only runs in Play mode, so no particles appear in Edit mode.
 - **Fluid draws over objects / the demo's obstructor layer shows `Unnamed Layer`**: rendering layers are not carried into a new project with the plugin; run the Setup Wizard to create and assign them.
 - **Fluid passes through objects**: rendering layers do not block flow; add a `Liquid2DCollider`.
-- **Obstruction / occlusion stops working after adding a Volume**: a Volume entry overrides the Feature's layer masks too; set the same masks in the entry (the Setup Wizard finds such entries).
+- **Obstructor / occluder masks of a Volume entry**: when set to Nothing, the Feature's masks are used; pick layers in the entry to use different ones.
 
 ### Support, acknowledgements & license
 - Bug reports and feature requests: [GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues).
@@ -332,7 +332,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 
 **Universal Renderer**（URP 3D テンプレート）：使い方は 2D Renderer と同じです。3D テンプレートでは第 1～7 レンダリングレイヤーが Light Layer で使われているため、セットアップウィザードは流体用レイヤーを最初の空きスロット（通常は 8 / 9）に作成し、デモシーンはレイヤー名でマスクを書き換えます。デモシーンを開く前にセットアップウィザードを一度実行してください。デモシーンは既定のレンダラーの種類に応じて `Liquid2DRenderer2D` または `Liquid2DUniversalRenderer` を使います。3D テンプレートは HDR とポストプロセスが既定で有効なため、流体が明るく、または灰色がかって見えることがあります。`Light2D` は Universal Renderer では効かないので 3D ライトを使ってください。
 
-**nameTag と Volume**：ディスクリプタ・Feature・Volume は `nameTag` で結び付きます。`nameTag` が空のパーティクルはすべての Feature で描画され、設定すると同じタグの Feature だけで描画されます。`Liquid2DVolume` は実行時に、対応する Feature の描画設定を上書きします。
+**nameTag と Volume**：ディスクリプタ・Feature・Volume は `nameTag` で結び付きます。`nameTag` が空のパーティクルはすべての Feature で描画され、設定すると同じタグの Feature だけで描画されます。`Liquid2DVolume` は実行時に、対応する Feature の描画設定を上書きします。複数の Volume の項目は `nameTag` ごとにマージされ、同じタグは優先度の高い方が使われます（補間はしません）。
 
 ### 流体パーティクルディスクリプタ（Liquid2DParticleDescriptor）
 ディスクリプタは 1 種類のパーティクルを定義します。
@@ -374,7 +374,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **流体が表示されない**：セットアップウィザードで Renderer・Feature・カメラを確認します。物理は Play モードでのみ動くため、Edit モードではパーティクルは表示されません。
 - **流体がオブジェクトの上に描かれる / デモの遮断レイヤーが `Unnamed Layer` と表示される**：レンダリングレイヤーはプラグインと一緒に新しいプロジェクトへ持ち込まれません。セットアップウィザードで作成・割り当てしてください。
 - **流体がオブジェクトをすり抜ける**：レンダリングレイヤーは流れをせき止めません。`Liquid2DCollider` を追加してください。
-- **Volume を追加したら遮断 / 遮蔽が効かなくなった**：Volume のエントリーはレイヤーマスクごと Feature を上書きします。エントリーにも同じマスクを設定してください（セットアップウィザードが該当エントリーを検出します）。
+- **Volume エントリーの遮断 / 遮蔽マスク**：Nothing の場合は Feature のマスクが使われます。別のレイヤーを使う場合だけエントリーで選択してください。
 
 ### サポート・謝辞・ライセンス
 - 不具合報告・機能要望：[GitHub Issues](https://github.com/blurfeng/unity-water-liquid-2d-simulation/issues)。

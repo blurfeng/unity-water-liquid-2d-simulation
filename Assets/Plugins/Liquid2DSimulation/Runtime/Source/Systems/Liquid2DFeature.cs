@@ -87,6 +87,10 @@ namespace Fs.Liquid2D
         public override void Create()
         {
             CheckSettings();
+
+            // URP 会重复调用 Create()，先释放上一次的 Pass（连同它的材质与网格）。 // URP calls Create() repeatedly; release the previous pass (with its materials and mesh) first. // URP は Create() を繰り返し呼ぶため、前回の Pass（マテリアルとメッシュ含む）を先に解放。
+            _liquid2DPass?.Dispose();
+            _liquid2DPass = null;
             
             // 检查 Shader 是否可用。 // Check if Shader is available. // シェーダーが利用可能かチェック。
             if (!shaderBlur || !shaderBlur.isSupported ||
