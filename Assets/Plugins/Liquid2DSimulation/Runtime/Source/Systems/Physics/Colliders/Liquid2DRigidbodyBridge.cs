@@ -89,6 +89,9 @@ namespace Fs.Liquid2D
         private static readonly List<Liquid2DColliderData> _areaData = new List<Liquid2DColliderData>(8);
         private static readonly List<float2> _areaPoints = new List<float2>(32);
 
+        // 有 OnEnable，Inspector 才显示启用勾选框。 // OnEnable is what makes the Inspector show the enable checkbox. // OnEnable があると Inspector に有効チェックが表示される。
+        private void OnEnable() { }
+
         protected virtual void Awake()
         {
             _rb = GetComponent<Rigidbody2D>();
@@ -184,6 +187,11 @@ namespace Fs.Liquid2D
             // 本フレームの内部被覆率（0~1）= 浮力排除体積（水没は全方向内部被覆）/ 体積を記録、四周施力ゲートに使用。浮力浸水率と同源。
             float effVol = EffectiveVolume();
             _lastCoverage01 = effVol > 1e-6f ? Mathf.Clamp01(force.BuoyancySubmergedVolume / effVol) : 0f;
+            // 本组件禁用、或刚体不是 Dynamic 时，液体不改变刚体的速度；上面的覆盖率仍要更新，它门控物体对液体的作用。
+            // With this component disabled or a non-Dynamic body, the liquid never changes the body's velocity; the coverage above is still tracked because it gates the body's effect on the liquid.
+            // 本コンポーネント無効時や Dynamic 以外の剛体では、液体は剛体の速度を変えない。上の被覆率は液体への作用のゲートなので更新する。
+            if (!isActiveAndEnabled || _rb.bodyType != RigidbodyType2D.Dynamic) return;
+
             // 浸没比例（0..1）。阻力/阻尼用「全向接触数」（四周浸没即受阻）；浮力用「物体下方接触数」（仅下方粒子托起物体），
             // 避免压在物体顶部的粒子产生虚假上浮——这正是「低密度方块被顶部流体一起带飞」问题的根因。
             // Submerged fraction (0..1). Drag/damping use all-direction contacts; buoyancy uses below-body contacts only (only

@@ -489,6 +489,19 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// 一个粒子对一个动态体的接触贡献，规约时直接累加。各字段的分量与 <see cref="Liquid2DSolveContext"/> 的 ColliderVelSum / ColliderContact / ColliderBuoyancy 相同。
+    /// One particle's contact contribution to one dynamic body, summed as is in the reduce. Components match ColliderVelSum / ColliderContact / ColliderBuoyancy in <see cref="Liquid2DSolveContext"/>.
+    /// 1 粒子が 1 動的体に与える接触寄与。規約時にそのまま加算する。成分は <see cref="Liquid2DSolveContext"/> の各累積配列と同じ。
+    /// </summary>
+    public struct Liquid2DBodyContact
+    {
+        public int Body;        // 动态体序号，-1 表示空位。 // dynamic body index, -1 = empty. // 動的体番号、-1 は空き。
+        public float2 VelSum;
+        public float4 Contact;  // xy=接触位置，z=接触数，w=流体密度。 // xy=contact pos, z=count, w=fluid density. // 接触位置、数、密度。
+        public float4 Buoyancy; // x=接触数，y=流体密度，z=排开体积，w=壳层覆盖。 // x=count, y=fluid density, z=displaced volume, w=shell coverage. // 数、密度、排除体積、殻層被覆。
+    }
+
+    /// <summary>
     /// 积分 + 碰撞：pos += v·dt；遍历碰撞体 <see cref="Liquid2DColliderMath.Project"/> 推出、沿法线反射速度
     /// （回弹 = restitution × collisionDamping）、切向摩擦（friction）；命中动态体时记录入射流体速度+接触位置（相对速度阻力/浮力用，双向耦合）。
     /// Integrate + collide: pos += v·dt; project out of colliders, reflect normal velocity (bounce = restitution ×
@@ -516,16 +529,20 @@ namespace Fs.Liquid2D
         public float MaxSpeed;
         public byte HasColliders;
         public byte Accumulate;                            // 1 时记录接触采样。 // record contact samples when 1. // 1 のとき接触サンプル記録。
-        [WriteOnly] public NativeArray<float2> OutVelSum;   // 长度 activeCount，命中动态体时记录入射流体速度（相对速度阻力用）。 // incoming fluid velocity on dynamic hit (relative-velocity drag). // 入射流体速度。
-        [WriteOnly] public NativeArray<int> OutBody;        // 长度 activeCount，-1 表示无。 // length activeCount, -1 = none.
-        [WriteOnly] public NativeArray<float2> OutContact;  // 长度 activeCount，命中动态体时的接触位置（浮力质心用）。 // contact pos on dynamic hit (buoyancy centroid). // 接触位置。
-        [WriteOnly] public NativeArray<float> OutNormalY;   // 长度 activeCount，最后命中动态体的接触法线 y 分量（n.y<0=粒子在物体下方，浮力方向过滤用）。 // contact normal y of the last dynamic hit (n.y<0 = particle below body; buoyancy direction filter). // 接触法線 y。
-        [WriteOnly] public NativeArray<float> OutDensityFactor; // 长度 activeCount，最后命中动态体的密度门控因子（Submerge 用，规约时缩放浮力排开体积/壳层覆盖；Push=1）。 // density-gate factor of the last dynamic hit (Submerge; reduce scales buoyancy displaced/shell volume by it; Push=1). // 密度ゲート係数。
+        /// <summary>每个粒子的接触位数。 // Contact slots per particle. // 粒子ごとの接触枠数。</summary>
+        public int ContactsPerParticle;
+        // 长度 activeCount × ContactsPerParticle，粒子 k 占 [k × ContactsPerParticle, …)。 // length activeCount × ContactsPerParticle. // 長さ activeCount × ContactsPerParticle。
+        [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<Liquid2DBodyContact> OutContacts;
 
         public void Execute(int k)
         {
             int i = ActiveIndices[k];
             float2 v = Velocities[i];
+
+            // 非有限值保护（与 compute 一致）：异常速度清零，异常位置回原点，否则粒子永远占着名额、销毁区域也清不掉。
+            // Non-finite guard (same as the compute shader): zero a bad velocity, move a bad position to the origin; otherwise the particle holds its slot forever and dead zones can't remove it.
+            // 非有限値の保護（compute と同じ）：異常な速度は 0、異常な位置は原点へ。放置すると枠を占有し続け、破棄領域でも消えない。
+            if (!all(isfinite(v))) v = float2.zero;
 
             // 速度限幅：防止压力爆炸导致粒子速度失控乱飞。
             // Speed clamp: prevents runaway particle velocities from pressure explosions.
@@ -537,15 +554,17 @@ namespace Fs.Liquid2D
                     v = v * (MaxSpeed / sqrt(spd2));
             }
 
-            float2 p = Positions[i] + v * DT;
+            float2 oldP = Positions[i];
+            if (!all(isfinite(oldP))) { oldP = float2.zero; v = float2.zero; }
+            float2 p = oldP + v * DT;
 
             // 入射来流速度（碰撞反射前），作为该粒子处局部流速的估计，用于相对速度阻力。 // Incoming flow velocity (pre-collision), local fluid-velocity estimate for relative-velocity drag. // 入射流速。
             float2 vIncoming = v;
-            float2 fluidVel = float2.zero;
-            float2 contactPos = float2.zero;
-            int hitBody = -1;
-            float hitNormalY = 0f; // 最后命中动态体的接触法线 y（默认 0=不计浮力）。 // contact normal y of last dynamic hit (0 = no buoyancy). // 接触法線 y。
-            float hitDensityFactor = 1f; // 最后命中动态体的密度门控因子（缩放浮力排开体积/壳层覆盖）。 // density-gate factor of last dynamic hit. // 密度ゲート係数。
+
+            // 正在结算的动态体（同一物体的碰撞器在列表里相邻）。 // The dynamic body being settled (a body's colliders are adjacent in the list). // 集計中の動的体。
+            var hit = new BodyHit { Body = -1 };
+            int outNext = k * ContactsPerParticle;
+            int outEnd = outNext + ContactsPerParticle;
 
             if (HasColliders == 1)
             {
@@ -560,8 +579,8 @@ namespace Fs.Liquid2D
                 for (int ci = 0; ci < Colliders.Length; ci++)
                 {
                     var col = Colliders[ci];
-                    // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 GroupMask 命中位的粒子组（第 gi 位）。 // Group filter (bitmask). // グループ絞り込み（ビットマスク）。
-                    if (col.MatchAll == 0 && (col.GroupMask & (1 << gi)) == 0) continue;
+                    // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 GroupMask 命中位的粒子组（第 gi 位）。掩码只有 32 位，更后面的组不命中。 // Group filter (bitmask; groups past the 32nd never match). // グループ絞り込み（ビットマスク、33 番目以降は不一致）。
+                    if (col.MatchAll == 0 && (gi >= 32 || (col.GroupMask & (1 << gi)) == 0)) continue;
 
                     // Submerge 用膨胀探测半径 pr+band（band=1.5×粒子半径）多探出一圈，用于区分「表面外壳层」与「内部覆盖」；Push 用真实半径。
                     // Submerge inflates the query radius to pr+band (band = 1.5×particle radius) to also catch a ring outside the surface, used to tell the outer shell from interior coverage; Push uses the true radius.
@@ -638,35 +657,69 @@ namespace Fs.Liquid2D
 
                     if (Accumulate == 1 && col.Dynamic == 1 && col.BodyIndex >= 0)
                     {
-                        // 记录入射流体速度与接触位置（归属最后命中的动态体），供桥接器求平均流速做相对速度阻力、求质心。
-                        // Record incoming fluid velocity and contact position (attributed to the last hit body) for the bridge's
-                        // average-flow drag and centroid.
-                        // 入射流速と接触位置を記録（最後に命中した動的体に帰属）。
-                        fluidVel = vIncoming;
-                        contactPos = p;
-                        hitBody = col.BodyIndex;
-                        // 用 hitNormalY 编码该接触的归类（规约阶段据此分发）：Push → 真实法线 y（y<0 才计浮力）；Submerge 壳层 → 哨兵 +2（计 drag/质心 + 壳层覆盖，不计浮力）；
-                        // Submerge 内部覆盖 → 哨兵 -2（全方向计浮力排开体积，物体被流体包裹的整体浮力；覆盖率门控由桥接器据排开体积/体积把关空中误浮）。
-                        // Encode this contact's role in hitNormalY (the reduce dispatches on it): Push → real normal y (buoyancy only if y<0); Submerge shell → sentinel +2 (drag/centroid + shell coverage, no buoyancy);
-                        // Submerge interior → sentinel -2 (all-direction buoyancy displaced-volume; whole-body buoyancy for an enveloped body; the coverage gate via displaced-volume/volume guards the airborne case).
-                        // hitNormalY に役割を符号化：Push は実法線 y、Submerge 殻層 +2、Submerge 内部 -2（全方向浮力）。
-                        hitNormalY = col.ColliderMode == 0 ? n.y : (submergeShell ? 2f : -2f);
-                        hitDensityFactor = df; // 规约时用其缩放浮力排开体积/壳层覆盖（低密度水滴→≈0→不计入刚体力）。 // reduce scales displaced/shell volume by it (low-density droplet → ≈0). // 密度ゲート。
+                        // 换了物体：结算上一个。同一物体的多个碰撞器合并成一次接触，拆成几块、叠放几份都不会多算。
+                        // The body changed: settle the previous one. Hits on several colliders of one body merge into a single contact, so splitting or stacking colliders never counts twice.
+                        // 物体が変わったら前の分を集計。同一物体の複数コライダーへの命中は 1 回の接触にまとめる。
+                        if (hit.Body != col.BodyIndex)
+                        {
+                            WriteContact(hit, vIncoming, pr, mat.Density, ref outNext, outEnd);
+                            hit = new BodyHit { Body = col.BodyIndex };
+                        }
+                        hit.Position = p;
+                        if (col.ColliderMode == 0) { hit.Push = true; hit.PushY += corr.y; }
+                        else
+                        {
+                            if (submergeShell) hit.Shell = true; else hit.Interior = true;
+                            hit.DensityFactor = max(hit.DensityFactor, df);
+                        }
                     }
                 }
             }
 
+            if (!all(isfinite(p))) { p = oldP; v = float2.zero; }
             Positions[i] = p;
             Velocities[i] = v;
 
             if (Accumulate == 1)
             {
-                OutVelSum[k] = fluidVel;
-                OutBody[k] = hitBody;
-                OutContact[k] = contactPos;
-                OutNormalY[k] = hitNormalY;
-                OutDensityFactor[k] = hitDensityFactor;
+                WriteContact(hit, vIncoming, Radii[i], Materials[TypeId[i]].Density, ref outNext, outEnd);
+                for (; outNext < outEnd; outNext++) OutContacts[outNext] = new Liquid2DBodyContact { Body = -1 };
             }
+        }
+
+        // 一个粒子对一个动态体的命中汇总（该物体全部碰撞器合并）。 // One particle's merged hits on one dynamic body (all its colliders). // 1 粒子の 1 動的体への命中集計。
+        private struct BodyHit
+        {
+            public int Body;
+            public bool Push, Shell, Interior;
+            public float PushY;         // Push 各次推出量的 y 之和：<0 = 粒子在物体下方。 // summed y of the Push corrections: <0 = particle below the body. // 押し出し量 y の和。
+            public float DensityFactor; // Submerge 的密度门控因子。 // density-gate factor of the Submerge hits. // Submerge の密度ゲート係数。
+            public float2 Position;
+        }
+
+        // 归类（与 compute 的 AddBodyContact 一致）：
+        //   阻力、质心：Push，或 Submerge 只碰到表面外壳层；浮力：Push 只算物体下方的，Submerge 算内部覆盖（全方向）；壳层覆盖：Submerge 壳层。
+        //   粒子在一块碰撞器内部、又在相邻一块的壳层里时，它在整个物体的内部，不算壳层。
+        // Roles (same as AddBodyContact in the compute shader): drag/centroid = Push, or Submerge outer shell only; buoyancy = Push below the body,
+        // Submerge interior (all directions); shell coverage = Submerge shell. A particle inside one piece and in the shell of the next is inside the body, not shell.
+        // 役割（compute の AddBodyContact と同じ）：抗力/質心＝Push または Submerge 殻層、浮力＝Push は下方のみ・Submerge は内部、殻層被覆＝Submerge 殻層。内部が殻層より優先。
+        private void WriteContact(in BodyHit hit, float2 vIncoming, float radius, float density, ref int next, int end)
+        {
+            // shortcut: 一个粒子同时碰到的动态体超过 ContactsPerParticle 个时，多出的不计；真需要时调大 SphCpuSolver 的 _maxContactsPerParticle。
+            // shortcut: bodies beyond ContactsPerParticle touched by one particle at once are not counted; raise _maxContactsPerParticle in SphCpuSolver if that ever matters.
+            if (hit.Body < 0 || next >= end) return;
+            bool shell = hit.Shell && !hit.Interior;
+            bool pushBelow = hit.Push && hit.PushY < 0f;
+            float area = 4f * radius * radius; // 每粒子排开面积 (2r)²，Submerge 再乘密度门控。 // per-particle displaced area, density-gated for Submerge. // 粒子ごとの排除面積（Submerge は密度ゲートを乗算）。
+            var c = new Liquid2DBodyContact { Body = hit.Body };
+            if (hit.Push || shell)
+            {
+                c.VelSum = vIncoming;
+                c.Contact = new float4(hit.Position, 1f, density);
+            }
+            if (pushBelow || hit.Interior) c.Buoyancy = new float4(1f, density, pushBelow ? area : area * hit.DensityFactor, 0f);
+            if (shell) c.Buoyancy.w = area * hit.DensityFactor;
+            OutContacts[next++] = c;
         }
     }
 

@@ -65,6 +65,7 @@ namespace Fs.Liquid2D
         private static readonly int _predictionFactor = Shader.PropertyToID("predictionFactor");
         private static readonly int _gravity = Shader.PropertyToID("gravity");
         private static readonly int _impulseScale = Shader.PropertyToID("impulseScale");
+        private static readonly int _volumeScale = Shader.PropertyToID("volumeScale");
         private static readonly int _numCopy = Shader.PropertyToID("numCopy");
         // CopyGrow1..4 的源/目标缓冲名，按每元素 float 数索引（下标 = floats-1）。 // CopyGrow1..4 src/dst names, indexed by floats-1. // コピー元/先。
         private static readonly int[] _copySrc =
@@ -80,6 +81,10 @@ namespace Fs.Liquid2D
         public void ResetRenderCount() => _lastCount = 0;
 
         private const float ImpulseScale = 256f;
+        // 体积通道（Σ4r²）的定点倍率，每步按 2048 / H² 取：精度与上限都跟着世界尺度走。H=0.35 时约 16700，半径 0.01 的误差约 7%、0.03 以上不到 1%。
+        // Fixed-point scale of the volume channels (Σ4r²), set each step to 2048 / H² so precision and headroom follow the world scale. At H=0.35 it is about 16700: ~7% error at radius 0.01, under 1% from 0.03 up.
+        // 体積チャンネル（Σ4r²）の定点倍率。毎ステップ 2048 / H² とし、精度と上限をワールド尺度に追従させる。
+        private float _volumeScaleValue;
 
         private readonly ComputeShader _cs;
         private readonly bool _valid;
@@ -730,6 +735,8 @@ namespace Fs.Liquid2D
             _cs.SetFloat(_predictionFactor, p.PredictionFactor);
             _cs.SetVector(_gravity, new Vector4(p.Gravity.x, p.Gravity.y, 0f, 0f));
             _cs.SetFloat(_impulseScale, ImpulseScale);
+            _volumeScaleValue = 2048f / math.max(1e-8f, p.H * p.H);
+            _cs.SetFloat(_volumeScale, _volumeScaleValue);
         }
 
         private void ReadbackImpulse(in Liquid2DSolveContext ctx, int numBodies)
@@ -781,7 +788,7 @@ namespace Fs.Liquid2D
                 // 浮力 + 殻層被覆：x=接触数、y=密度和、z=内部排除体積、w=殻層被覆体積。
                 if (buoyOut.IsCreated && b < buoyOut.Length)
                     buoyOut[b] += new float4(_accumA[ab + _accumBuoyN], _accumA[ab + _accumBuoyDensity] / ImpulseScale,
-                        _accumA[ab + _accumBuoyVolume] / ImpulseScale, _accumA[ab + _accumShellVolume] / ImpulseScale);
+                        _accumA[ab + _accumBuoyVolume] / _volumeScaleValue, _accumA[ab + _accumShellVolume] / _volumeScaleValue);
             }
         }
 

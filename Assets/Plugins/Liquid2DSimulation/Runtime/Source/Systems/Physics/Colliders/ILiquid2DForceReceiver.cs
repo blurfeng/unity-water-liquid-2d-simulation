@@ -20,7 +20,7 @@ namespace Fs.Liquid2D
         /// <summary>接触质心（世界坐标）。仅当 <see cref="ContactCount"/> &gt; 0 时有效。 // Contact centroid (world). Valid only when ContactCount &gt; 0. // 接触質心（ワールド）。</summary>
         public float2 ContactCenter;
 
-        /// <summary>本帧与该物体接触的流体粒子数（用于浮力/阻力缩放，0 表示未接触）。 // Fluid particles contacting the body this frame (scales buoyancy/drag; 0 = no contact). // 接触粒子数。</summary>
+        /// <summary>本帧与该物体接触的流体粒子数（用于浮力/阻力缩放，0 表示未接触）。一个粒子碰到该物体的几个碰撞器都只计一次。 // Fluid particles contacting the body this frame (scales buoyancy/drag; 0 = no contact). A particle counts once no matter how many of the body's colliders it touches. // 接触粒子数。複数のコライダーに触れても 1 粒子は 1 回だけ数える。</summary>
         public int ContactCount;
 
         /// <summary>接触处的平均流体密度（按全部接触粒子的材质 Density 求平均，用于参考/兼容；阿基米德浮力请改用 <see cref="BuoyancyFluidDensity"/>）。 // Average fluid mass density over all contacts (reference/compat; use BuoyancyFluidDensity for Archimedes buoyancy). // 全接触の平均流体密度（参考・互換）。</summary>

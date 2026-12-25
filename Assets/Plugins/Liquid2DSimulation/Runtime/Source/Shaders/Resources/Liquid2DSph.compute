@@ -97,13 +97,13 @@ StructuredBuffer<float2> ColliderPoints;
 struct ForceField { float2 center; float radius; float strength; float velocityDamping; float swirlStrength; float gravityAttenuation; float falloff; int mode; int groupId; int matchAll; };
 StructuredBuffer<ForceField> ForceFields;
 
-// 动态体接触累积（合并为单个 UAV，规避 D3D11 每 kernel 8 UAV 上限）。按 body 索引，每体占 ACCUM_STRIDE 个 int 通道，均定点化 × impulseScale。
-// 通道：0=入射流速和 x，1=入射流速和 y，2=全向接触数，3=接触质心和 x，4=接触质心和 y，5=全向接触密度和，6=浮力接触数，7=浮力接触密度和，8=浮力接触排开体积和(Σπr²×scale)。
+// 动态体接触累积（合并为单个 UAV，规避 D3D11 每 kernel 8 UAV 上限）。按 body 索引，每体占 ACCUM_STRIDE 个 int 通道，定点化 × impulseScale，体积通道（8、9）× volumeScale。
+// 通道：0=入射流速和 x，1=入射流速和 y，2=全向接触数，3=接触质心和 x，4=接触质心和 y，5=全向接触密度和，6=浮力接触数，7=浮力接触密度和，8=浮力接触排开体积和，9=壳层覆盖。
 // Per-dynamic-body contact accumulation merged into one UAV (works around D3D11's 8-UAV-per-kernel limit). Indexed by body,
-// ACCUM_STRIDE int channels each (fixed-point × impulseScale). Channels: 0=velSum.x, 1=velSum.y, 2=contactCount, 3=centroidSum.x,
+// ACCUM_STRIDE int channels each (fixed-point × impulseScale; the volume channels 8 and 9 use volumeScale). Channels: 0=velSum.x, 1=velSum.y, 2=contactCount, 3=centroidSum.x,
 // 4=centroidSum.y, 5=densitySum, 6=buoyCount(n.y<0), 7=buoyDensitySum.
-// 動的体の接触累積を単一 UAV に統合（D3D11 の 8 UAV/kernel 制限回避）。body ごとに ACCUM_STRIDE チャンネル（定点化 × impulseScale）。
-// 通道 8 = 浮力排开体积和(Σ4r²×scale×densityFactor)：Submerge 为全方向内部覆盖，同时作覆盖率信号回读门控四周施力；Push 为下方接触。通道 9 = 壳层覆盖。
+// 動的体の接触累積を単一 UAV に統合（D3D11 の 8 UAV/kernel 制限回避）。body ごとに ACCUM_STRIDE チャンネル（定点化 × impulseScale、体積チャンネル 8・9 は × volumeScale）。
+// 通道 8 = 浮力排开体积和(Σ4r²×volumeScale×densityFactor)：Submerge 为全方向内部覆盖，同时作覆盖率信号回读门控四周施力；Push 为下方接触。通道 9 = 壳层覆盖。
 // Channel 8 = buoyancy displaced volume (Σ4r²): Submerge = all-direction interior coverage, also read back as the coverage signal for the surrounding-force gate; Push = below-contacts. Channel 9 = shell coverage.
 // チャンネル 8 = 浮力排除体積（Submerge は全方向内部被覆、被覆率信号兼用）、9 = 殻層被覆。
 #define ACCUM_STRIDE 10
@@ -174,6 +174,7 @@ float2 gravity;
 float dt;
 float time;
 float impulseScale;
+float volumeScale; // 体积通道的定点倍率，比 impulseScale 大：4r² 很小，小粒子会被截成 0。 // fixed-point scale of the volume channels, larger than impulseScale: 4r² is tiny and small particles would truncate to 0. // 体積チャンネルの定点倍率。
 int colorMixMode; // 0=LinearRgb, 1=Oklab, 2=Ryb
 int persistenceLutSize; // 持久度曲线 LUT 每类型长度（= Liquid2DParticleRenderSettings.PersistenceCurveLutSize）。 // per-type persistence-curve LUT length. // 持続度カーブ LUT 長。
 int initRenderScalars; // ScatterSpawn 是否初始化 RenderScalars：1=增量生成置哨兵；0=首次建缓冲的全量上传（CPU 已写好哨兵，不覆盖）。 // whether ScatterSpawn inits RenderScalars: 1=incremental (sentinel), 0=first-creation full upload (CPU already wrote sentinels). // 初期化フラグ。
@@ -678,6 +679,46 @@ void ClearImpulse(uint3 id : SV_DispatchThreadID)
     [unroll] for (int c = 0; c < ACCUM_STRIDE; c++) BodyAccum[accBase + c] = 0;
 }
 
+// 结算一个粒子对一个动态体的接触（该物体全部碰撞器的命中已合并），每个粒子对每个物体最多调用一次。归类与 CPU 的 SphIntegrateCollideJob.WriteContact 一致：
+//   阻力、质心：Push，或 Submerge 只碰到表面外壳层；浮力：Push 只算物体下方的（pushY<0），Submerge 算内部覆盖（全方向）；壳层覆盖：Submerge 壳层。
+//   粒子在一块碰撞器内部、又在相邻一块的壳层里时，它在整个物体的内部，不算壳层。
+// Settle one particle's contact with one dynamic body (hits on all its colliders already merged); at most once per particle and body. Roles match SphIntegrateCollideJob.WriteContact on the CPU:
+//   drag/centroid = Push, or Submerge outer shell only; buoyancy = Push below the body (pushY<0), Submerge interior (all directions); shell coverage = Submerge shell.
+//   A particle inside one piece and in the shell of the next is inside the body, not shell.
+// 1 粒子と 1 動的体の接触を集計（全コライダーの命中は統合済み、粒子・物体ごとに最大 1 回）。役割は CPU の WriteContact と同じ。
+void AddBodyContact(int body, bool push, bool shell, bool interior, float pushY, float densityFactor, float2 pos, float2 vIncoming, float pr, float density)
+{
+    if (body < 0) return;
+    if (interior) shell = false;
+    int accBase = body * ACCUM_STRIDE;
+    bool pushBelow = push && pushY < 0;
+    // 每粒子排开面积 (2r)²=4r²（定点）；Submerge 再乘密度门控：低密度粘着水滴→≈0→不计入浮力/阻尼/drag，物体照常自由下落。 // Per-particle displaced area 4r² (fixed-point), density-gated for Submerge: low-density stuck droplets → ≈0. // 排除面積（Submerge は密度ゲートを乗算）。
+    float area = 4.0 * pr * pr * volumeScale;
+    int gatedArea = (int)round(area * densityFactor);
+    int densFixed = (int)(density * impulseScale);
+    if (push || shell)
+    {
+        InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_X], (int)(vIncoming.x * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_Y], (int)(vIncoming.y * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CONTACT], 1);
+        // ⚠ 接触质心以定点 int(p·impulseScale=256) 原子累加。在「远离原点的大世界 + 高接触数 + 开启 applyTorque」时
+        // 可能溢出 int32：安全包络约 |p| · 接触数 < 2^31/256 ≈ 8.4e6（如 |p|~2000、接触数 < ~4200）。超出会让质心回绕
+        // 致力矩作用点错乱（仅 applyTorque 时有影响；速度/密度通道远更安全；CPU 浮点累加不受影响）。HLSL 无原子浮点加，
+        // 暂以定点保留；如需更大世界请减小 impulseScale 或改为相对某基准累加。 // Fixed-point centroid can overflow int32 in huge worlds with many contacts + applyTorque; safe envelope |p|·count < ~8.4e6. // 大世界+高接触+applyTorque で溢れ得る。
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_X], (int)(pos.x * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_Y], (int)(pos.y * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_DENSITY], densFixed);
+    }
+    if (shell)
+        InterlockedAdd(BodyAccum[accBase + ACCUM_SHELL_VOLUME], gatedArea);
+    if (pushBelow || interior)
+    {
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_N], 1);
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_DENSITY], densFixed);
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_VOLUME], pushBelow ? (int)round(area) : gatedArea);
+    }
+}
+
 [numthreads(NumThreads,1,1)]
 void IntegrateCollide(uint3 id : SV_DispatchThreadID)
 {
@@ -704,11 +745,17 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
     float rho0 = targetDensity * mat.targetDensityScale;
     float densityRatio = rho0 > 1e-6 ? Densities[i].x / rho0 : 1.0;
 
+    // 正在结算的动态体与它的命中汇总（同一物体的碰撞器在列表里相邻）。 // The dynamic body being settled and its merged hits (a body's colliders are adjacent in the list). // 集計中の動的体と命中集計。
+    int hitBody = -1;
+    bool hitPush = false, hitShell = false, hitInterior = false;
+    float hitPushY = 0, hitDensityFactor = 0;
+    float2 hitPos = 0;
+
     for (int ci = 0; ci < numColliders; ci++)
     {
         GpuCollider col = Colliders[ci];
-        // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。 // Group filter (bitmask). // グループ絞り込み（ビットマスク）。
-        if (col.matchAll == 0 && (col.groupMask & (1 << gi)) == 0) continue;
+        // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。掩码只有 32 位，更后面的组不命中。 // Group filter (bitmask; groups past the 32nd never match). // グループ絞り込み（ビットマスク、33 番目以降は不一致）。
+        if (col.matchAll == 0 && (gi >= 32 || (col.groupMask & (1 << gi)) == 0)) continue;
         // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
         float band = pr * 1.5;
         float queryR = col.colliderMode == 0 ? pr : pr + band;
@@ -759,48 +806,27 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
         }
         if (accumulateImpulse == 1 && col.dynamic == 1 && col.bodyIndex >= 0)
         {
-            // 合并累积缓冲：每体 ACCUM_STRIDE 个 int 通道（见顶部宏）。 // Merged accumulation: ACCUM_STRIDE int channels per body. // 統合累積バッファ。
-            int accBase = col.bodyIndex * ACCUM_STRIDE;
-            // 排开/壳层面积乘密度门控：低密度粘着水滴→≈0→不计入浮力/阻尼/drag，物体照常自由下落。 // Displaced/shell area ×density-gate: low-density stuck droplets → ≈0. // 排除/殻層面積×密度ゲート。
-            int volFixed = (int)(4.0 * pr * pr * impulseScale * densityFactor); // 每粒子排开面积 (2r)²=4r²（定点化、密度加权）。 // per-particle displaced area (fixed-point, density-weighted). // 排除面積。
-            int densFixed = (int)(mat.density * impulseScale);
-
-            // 归类：Push → drag(全部) + 浮力(下方接触)；Submerge 内部覆盖 → 仅浮力；Submerge 壳层 → drag + 壳层覆盖（不计浮力）。
-            // Role: Push → drag(all) + buoyancy(below-contacts); Submerge interior → buoyancy only; Submerge shell → drag + shell coverage (no buoyancy).
-            // 役割：Push、Submerge 内部=浮力のみ、Submerge 殻層=drag+殻層被覆。
-            bool isPush = col.colliderMode == 0;
-            bool interiorSub = !isPush && !submergeShell; // Submerge 内部覆盖。 // Submerge interior. // 内部。
-
-            // 入射流速 + 全向接触（drag 冲走 + 质心 + 缩放）：Push 全部、Submerge 仅壳层；内部覆盖不计入 drag（空中重叠粒子不拖住物体）。
-            // Incoming velocity + all-direction contact (drag + centroid): Push all, Submerge shell only; interior excluded from drag.
-            // 入射流速 + 接触：Push 全部、Submerge 殻層のみ。
-            if (!interiorSub)
+            // 换了物体：结算上一个。同一物体的多个碰撞器合并成一次接触，拆成几块、叠放几份都不会多算。
+            // The body changed: settle the previous one. Hits on several colliders of one body merge into a single contact, so splitting or stacking colliders never counts twice.
+            // 物体が変わったら前の分を集計。同一物体の複数コライダーへの命中は 1 回の接触にまとめる。
+            if (hitBody != col.bodyIndex)
             {
-                InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_X], (int)(vIncoming.x * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_Y], (int)(vIncoming.y * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CONTACT], 1);
-                // ⚠ 接触质心以定点 int(p·impulseScale=256) 原子累加。在「远离原点的大世界 + 高接触数 + 开启 applyTorque」时
-                // 可能溢出 int32：安全包络约 |p| · 接触数 < 2^31/256 ≈ 8.4e6（如 |p|~2000、接触数 < ~4200）。超出会让质心回绕
-                // 致力矩作用点错乱（仅 applyTorque 时有影响；速度/密度通道远更安全；CPU 浮点累加不受影响）。HLSL 无原子浮点加，
-                // 暂以定点保留；如需更大世界请减小 impulseScale 或改为相对某基准累加。 // Fixed-point centroid can overflow int32 in huge worlds with many contacts + applyTorque; safe envelope |p|·count < ~8.4e6. // 大世界+高接触+applyTorque で溢れ得る。
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_X], (int)(p.x * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_Y], (int)(p.y * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_DENSITY], densFixed);
+                AddBodyContact(hitBody, hitPush, hitShell, hitInterior, hitPushY, hitDensityFactor, hitPos, vIncoming, pr, mat.density);
+                hitBody = col.bodyIndex;
+                hitPush = false; hitShell = false; hitInterior = false;
+                hitPushY = 0; hitDensityFactor = 0;
             }
-            // 壳层覆盖（drag/阻尼缩放用，Σ4r²）：仅 Submerge 壳层。 // Shell coverage (Σ4r², for drag/damping scale): Submerge shell only. // 殻層被覆。
-            if (submergeShell)
-                InterlockedAdd(BodyAccum[accBase + ACCUM_SHELL_VOLUME], volFixed);
-            // 浮力（排开体积）：Push 仅下方接触（n.y<0）；Submerge 内部覆盖全方向计入=被流体包裹的整体浮力（z 同时作覆盖率信号，桥接器据 z/体积 门控空中误浮）。
-            // Buoyancy (displaced volume): Push below-contacts only (n.y<0); Submerge interior all directions = whole-body buoyancy of an enveloped body (z doubles as the coverage signal; the bridge gates the airborne case by z/volume).
-            // 浮力：Push は下方接触のみ、Submerge 内部は全方向（整体浮力、z は被覆率信号兼用）。
-            if ((isPush && n.y < 0) || interiorSub)
+            hitPos = p;
+            if (col.colliderMode == 0) { hitPush = true; hitPushY += corr.y; }
+            else
             {
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_N], 1);
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_DENSITY], densFixed);
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_VOLUME], volFixed);
+                if (submergeShell) hitShell = true; else hitInterior = true;
+                hitDensityFactor = max(hitDensityFactor, densityFactor);
             }
         }
     }
+
+    AddBodyContact(hitBody, hitPush, hitShell, hitInterior, hitPushY, hitDensityFactor, hitPos, vIncoming, pr, mat.density);
 
     if (!isfinite(p.x) || !isfinite(p.y)) { p = oldP; v = float2(0, 0); }
     Positions[i] = p;

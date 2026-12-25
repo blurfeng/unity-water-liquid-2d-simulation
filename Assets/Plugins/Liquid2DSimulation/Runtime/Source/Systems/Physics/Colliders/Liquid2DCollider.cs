@@ -177,13 +177,28 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 碰撞体的力接收者（同物体或父级上的 <see cref="ILiquid2DForceReceiver"/>，OnEnable 缓存；为 null 时碰撞体为静态）。
+        /// 重写时启用期间不要改变返回值：注册时按它把同一物体的碰撞器排在一起。
         /// Force receiver of this collider (an <see cref="ILiquid2DForceReceiver"/> on the same object or a parent, cached on
-        /// enable; the collider is static when null).
+        /// enable; the collider is static when null). An override must keep returning the same receiver while enabled: colliders
+        /// of one body are grouped by it on registration.
         /// コライダーの力レシーバー（同オブジェクトまたは親の実装、OnEnable でキャッシュ。null なら静的）。
+        /// オーバーライドする場合、有効な間は同じ値を返すこと（登録時にこの値で同一物体のコライダーをまとめる）。
         /// </summary>
         public virtual ILiquid2DForceReceiver ForceReceiver => _forceReceiver;
 
-        protected float ZRotationRadians => CachedTransform.eulerAngles.z * Mathf.Deg2Rad;
+        /// <summary>
+        /// 碰撞体在 XY 平面内的角度（弧度），取世界空间的局部 X 轴方向。不用 eulerAngles.z：绕 Y 轴翻面（rotation.y = 180）时它的倾斜方向是反的。
+        /// In-plane angle (radians), taken from the local X axis in world space. Not eulerAngles.z: its tilt is reversed when the object is flipped around Y (rotation.y = 180).
+        /// XY 平面内の角度（ラジアン）。ワールド空間のローカル X 軸から求める。eulerAngles.z は Y 軸反転（rotation.y = 180）時に傾きが逆になるため使わない。
+        /// </summary>
+        protected float ZRotationRadians => PlanarAngle(CachedTransform);
+
+        internal static float PlanarAngle(Transform t)
+        {
+            Vector3 x = t.right;
+            return Mathf.Atan2(x.y, x.x);
+        }
+
         protected float2 WorldCenter => new float2(CachedTransform.position.x, CachedTransform.position.y);
     }
 }

@@ -27,6 +27,9 @@ namespace Fs.Liquid2D
         private NativeArray<float2> _velNext;
         private int _capacity;
 
+        // 一个粒子一步里最多记几个动态体的接触。 // Max dynamic bodies recorded per particle per step. // 1 粒子が 1 ステップで記録する動的体の上限。
+        private const int _maxContactsPerParticle = 4;
+
         private void EnsureCapacity(int cap)
         {
             if (_capacity >= cap && _densities.IsCreated) return;
@@ -118,12 +121,8 @@ namespace Fs.Liquid2D
                 // 积分 + 碰撞（仅末子步、且存在动态体时才累积接触采样）。无动态体时碰撞照常发生，只是不分配 count 大小的
                 // 接触缓冲、不跑串行规约（静态碰撞器无需双向耦合）。 // Accumulate contact samples only on the last substep AND when a dynamic body exists; collision still happens, we just skip the count-sized contact arrays and serial reduce. // 動的体がある時のみ接触採取。
                 bool accumulate = lastStep && hasColliders && ctx.DynamicBodyCount > 0;
-                int outLen = accumulate ? count : 1;
-                NativeArray<float2> outVelSum = new NativeArray<float2>(outLen, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-                NativeArray<int> outBody = new NativeArray<int>(outLen, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-                NativeArray<float2> outContact = new NativeArray<float2>(outLen, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-                NativeArray<float> outNormalY = new NativeArray<float>(outLen, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-                NativeArray<float> outDensityFactor = new NativeArray<float>(outLen, Allocator.TempJob, NativeArrayOptions.ClearMemory);
+                int perParticle = accumulate ? math.min(ctx.DynamicBodyCount, _maxContactsPerParticle) : 0;
+                var contacts = new NativeArray<Liquid2DBodyContact>(math.max(1, count * perParticle), Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
 
                 // try/finally 释放本子步接触采样缓冲（同样防 h.Complete() 抛异常泄漏）。 // Free this substep's contact arrays even on a Complete throw. // 接触バッファを解放。
                 try
@@ -137,8 +136,7 @@ namespace Fs.Liquid2D
                     Densities = _densities, TargetDensity = p.TargetDensity,
                     CollisionDamping = p.CollisionDamping, MaxSpeed = p.MaxSpeed,
                     HasColliders = (byte)(hasColliders ? 1 : 0),
-                    Accumulate = (byte)(accumulate ? 1 : 0), OutVelSum = outVelSum, OutBody = outBody, OutContact = outContact,
-                    OutNormalY = outNormalY, OutDensityFactor = outDensityFactor,
+                    Accumulate = (byte)(accumulate ? 1 : 0), ContactsPerParticle = perParticle, OutContacts = contacts,
                 }.Schedule(count, 64, h);
 
                 // 末子步：在最终位置上重建网格并做一次邻居混色。 // Last substep: rebuild grid on final positions and mix colors. // 末サブステップで混色。
@@ -201,48 +199,15 @@ namespace Fs.Liquid2D
                     {
                         bool hasContact = contactOut.IsCreated;
                         bool hasBuoy = buoyOut.IsCreated;
-                        var materials = ctx.Materials;
-                        var typeIds = store.typeId;
-                        var radii = store.radii;
                         for (int kk = 0; kk < count; kk++)
+                        for (int c = 0; c < perParticle; c++)
                         {
-                            int body = outBody[kk];
-                            if (body < 0 || body >= velSumOut.Length) continue;
-                            int slot = ctx.ActiveIndices[kk];
-                            float density = materials[typeIds[slot]].Density;
-                            float r = radii[slot];
-                            // 归类哨兵（见 collide job）：Submerge 内部覆盖=-2（全方向计浮力，不计 drag）、壳层=+2（仅 drag+壳层覆盖）；Push 为真实法线 y。
-                            // Role sentinel (see collide job): Submerge interior=-2 (all-direction buoyancy, no drag), shell=+2 (drag + shell coverage only); Push = real normal y.
-                            // 役割哨兵：Submerge 内部=-2（全方向浮力）、殻層=+2、Push=実法線 y。
-                            float ny = outNormalY[kk];
-                            bool interiorSub = ny == -2f; // Submerge 内部覆盖：全方向计浮力、不计 drag（避免空中重叠粒子拖住物体）。 // interior: buoyancy only. // 内部：浮力のみ、drag 除外。
-                            bool shellSub = ny == 2f;     // Submerge 表面外壳层：计 drag/质心 + 壳层覆盖。 // shell: drag + shell coverage. // 殻層。
-                            // 密度门控因子：缩放浮力排开体积/壳层覆盖（低密度粘着水滴→≈0→不计入浮力/阻尼/drag，物体照常自由下落）。 // density-gate factor scaling buoyancy displaced/shell volume (low-density droplet → ≈0). // 密度ゲート。
-                            float df = outDensityFactor[kk];
-
-                            // 入射流体速度 + 接触累积（drag 冲走 + 力矩质心）：Push 全部接触、Submerge 仅壳层；内部覆盖不计入 drag。
-                            // Incoming fluid velocity + contact accumulation (drag wash + torque centroid): Push all contacts, Submerge shell only; interior excluded from drag.
-                            // 入射流速 + 接触累積（drag）：Push は全接触、Submerge は殻層のみ。
-                            if (!interiorSub)
-                            {
-                                velSumOut[body] += outVelSum[kk];
-                                if (hasContact && body < contactOut.Length)
-                                    contactOut[body] += new float4(outContact[kk].x, outContact[kk].y, 1f, density);
-                            }
-                            // 浮力累积（排开体积）：Submerge 内部覆盖（哨兵 -2）全方向计入=被流体包裹的整体浮力（z 同时作覆盖率信号，桥接器据 z/体积 门控空中误浮）；Push 仍仅下方接触（真实 n.y<0）。
-                            // 哨兵 -2 与 Push 真实 n.y<0 均通过 `ny<0`；壳层 +2 排除。x=接触数、y=密度和、z=排开面积和(Σ4r²)。
-                            // Buoyancy accum (displaced volume): Submerge interior (sentinel -2) all directions = whole-body buoyancy of an enveloped body (z doubles as the coverage signal; the bridge gates the airborne case by z/volume); Push still below-contacts only (real n.y<0).
-                            // Sentinel -2 and Push real n.y<0 pass `ny<0`; shell +2 excluded. x=count, y=density sum, z=Σ4r².
-                            // 浮力累積：Submerge 内部は全方向（整体浮力、z は被覆率信号兼用）、Push は下方のみ。
-                            if (hasBuoy && body < buoyOut.Length && ny < 0f)
-                                buoyOut[body] += new float4(1f, density, 4f * r * r * df, 0f);
-                            // 壳层覆盖累积（w 通道，Σ4r²）：Submerge 壳层。桥接器用「壳层覆盖 / 物体体积」缩放 drag/阻尼——
-                            // 空中零散粒子壳层稀疏→drag≈0→直接坠落；真正被流体包住→壳层饱满→正常受阻。
-                            // Shell-coverage accum (w channel, Σ4r²): Submerge shell. The bridge scales drag/damping by (shell coverage / body volume) —
-                            // sparse shell in the air → ~0 drag → free fall; truly enveloped → full shell → normal resistance.
-                            // 殻層被覆累積（w、Σ4r²）：Submerge 殻層。橋は drag/減衰を殻層被覆でスケール。
-                            if (hasBuoy && body < buoyOut.Length && shellSub)
-                                buoyOut[body] += new float4(0f, 0f, 0f, 4f * r * r * df);
+                            var s = contacts[kk * perParticle + c];
+                            if (s.Body < 0) break; // 接触从前往后填，遇到空位就没有了。 // Slots are filled front to back. // 前から詰めるため空きで終了。
+                            if (s.Body >= velSumOut.Length) continue;
+                            velSumOut[s.Body] += s.VelSum;
+                            if (hasContact && s.Body < contactOut.Length) contactOut[s.Body] += s.Contact;
+                            if (hasBuoy && s.Body < buoyOut.Length) buoyOut[s.Body] += s.Buoyancy;
                         }
                     }
                 }
@@ -250,11 +215,7 @@ namespace Fs.Liquid2D
                 }
                 finally
                 {
-                    if (outVelSum.IsCreated) outVelSum.Dispose();
-                    if (outBody.IsCreated) outBody.Dispose();
-                    if (outContact.IsCreated) outContact.Dispose();
-                    if (outNormalY.IsCreated) outNormalY.Dispose();
-                    if (outDensityFactor.IsCreated) outDensityFactor.Dispose();
+                    contacts.Dispose();
                 }
             } // for
             } // try
