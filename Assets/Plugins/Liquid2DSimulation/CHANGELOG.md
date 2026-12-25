@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `Liquid2DFeature` no longer draws for Overlay cameras of a camera stack, preview cameras (Inspector previews) or cameras of type `Reflection` (reflection probes). The liquid used to be drawn a second time over the UI, at the Overlay camera's own position and size. If your Feature is only on the renderer used by an Overlay camera, move it to the Base camera's renderer; the liquid is then drawn from the Base camera's view.
+- `Liquid2DFeature` adds no render pass while there are no particles to draw, so scenes without liquid pay nothing for it.
+### Fixed
+- The whole camera went black with an error every frame, as soon as there was liquid, whenever URP rendered straight to the screen or to the target texture: the 2D Renderer with HDR and post-processing off, and the Universal Renderer with Intermediate Texture set to Auto with post-processing off and either HDR off or the camera outputting to a RenderTexture. The liquid pass now requests the intermediate color texture it needs. On Unity 2022.3 this costs one extra color copy with the Universal Renderer set to Auto; with Always (the URP default there) nothing changes.
+- Semi-transparent liquid lowered the alpha of the camera's output, so a RenderTexture with an alpha channel shown in the UI was see-through where the liquid was. Over an opaque background the alpha now stays 1.
+
 ## [1.6.0] - 2026-12-09
 ### Added
 - **Universal Renderer support.** The plugin now officially supports the URP Universal Renderer (the default renderer of the URP 3D template) as well as the 2D Renderer. Add `Liquid2DFeature` to the Universal Renderer Data, or let the Setup Wizard do it. Nothing changes for projects that use the 2D Renderer.

@@ -185,6 +185,12 @@ namespace Fs.Liquid2D
             
             // 设置 Pass 执行时机。 // Set the execution timing of the Pass. // パスの実行タイミングを設定します。
             renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
+
+            // 要读写相机颜色，必须有中间纹理；否则 URP 可能直接画到后备缓冲或目标 RT（如关 HDR、输出到 RenderTexture），整个相机黑屏。
+            // Reads and writes the camera color, so an intermediate texture is required; otherwise URP may render straight to the back
+            // buffer or target RT (HDR off, output to a RenderTexture) and the whole camera goes black.
+            // カメラカラーを読み書きするため中間テクスチャが必須。無いと URP がバックバッファや RT へ直接描画し、カメラ全体が黒くなる。
+            requiresIntermediateTexture = true;
         }
         
         public void Dispose()

@@ -15,7 +15,10 @@ Shader "Custom/URP/2D/Liquid2DEffect"
         {
             Name "Liquid2DEffect"
             
-            Blend SrcAlpha OneMinusSrcAlpha
+            // alpha 单独混合：不透明背景上的液体保持 alpha 为 1，输出到带 alpha 的 RenderTexture 时不会变透明。
+            // Alpha blends separately so liquid over an opaque background keeps alpha 1 in a RenderTexture with alpha.
+            // alpha は別ブレンド：不透明背景上の液体は alpha 1 のままで、alpha 付き RenderTexture でも透けない。
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             Cull Off
             ZWrite Off
             
