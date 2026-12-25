@@ -43,7 +43,8 @@ namespace Fs.Liquid2D
             if (IsInit) return;
             
             IsInit = true;
-            Weight = 1;
+            // 只给 Inspector 新增的空元素填默认值，脚本里设好的权重保持原样。 // Default only the empty element the Inspector adds; keep weights set by script. // Inspector が追加した空要素のみ既定値を設定。
+            if (Weight == 0 && !Descriptor) Weight = 1;
         }
 
         public static void TryInitOnEditorForList(IEnumerable<Liquid2DParticleConfig> list)

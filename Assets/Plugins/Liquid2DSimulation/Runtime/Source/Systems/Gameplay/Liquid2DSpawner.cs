@@ -87,9 +87,9 @@ namespace Fs.Liquid2D
         
         [Header("Liquid Particle Settings")]
         [SerializeField, LocalizationTooltip(
-             "流体粒子预制体（需挂载Liquid2DParticleRenderer）", 
-             "Fluid particle prefab (requires Liquid2DParticleRenderer component)", 
-             "流体パーティクルプレハブ（Liquid2DParticleRendererコンポーネントが必要）")]
+             "要喷射的粒子配置列表，每次按权重随机选一项（描述符、权重、寿命）。",
+             "Particle configs to spawn from; one is picked by weight per particle (descriptor, weight, lifetime).",
+             "噴射するパーティクル設定のリスト。粒子ごとに重みで 1 つ選びます（記述子、重み、寿命）。")]
         private List<Liquid2DParticleConfig> liquidParticles = new List<Liquid2DParticleConfig>();
 
         [SerializeField, Range(0.01f, 100f), LocalizationTooltip("喷嘴宽度。", "Nozzle width.", "ノズル幅。")]
@@ -194,6 +194,7 @@ namespace Fs.Liquid2D
         /// Parent transform for fluid particles.
         /// 流体パーティクルの親トランスフォーム。
         /// </summary>
+        [Obsolete("Particles have no GameObjects, the plugin does not use this transform. It will be removed in a future version.")]
         public Transform ParticleParentTs
         {
             get
@@ -211,7 +212,8 @@ namespace Fs.Liquid2D
         private float _flowRateUse; // 实际流量。 // Actual flow rate. // 実際の流量。
         private float _flowRateInterval; // 流量间隔时间。 // Flow rate interval time. // 流量間隔時間。
         
-        private float _ejectForceUse; // 实际喷射力。 // Actual ejection force. // 実際の噴射力。
+        // 实际喷射力，用时现算：在 Start 之前调 SpawnOne 也有初速度。 // Actual ejection force, computed on use so SpawnOne works before Start. // 実際の噴射力（使用時に計算。Start 前の SpawnOne でも有効）。
+        private float EjectForceUse => Mathf.Max(0f, ejectForce) * ejectForceFactor;
 
         private bool _isDelayedStarted; // 是否已延迟启动。 // Whether delayed start has occurred. // 遅延スタートが発生したかどうか。
         private bool _isFirstStart = true; // 是否首次启动。 // Whether it is the first start. // 初回開始かどうか。
@@ -219,8 +221,7 @@ namespace Fs.Liquid2D
         private float _flowTimer; // 流量累积计时器。 // Flow rate accumulation timer. // 流量蓄積タイマー。
         private float _durationTimer; // 持续时间计时器。 // Duration timer. // 持続時間タイマー。
         private float _swingTime; // 摆动时间计时器。 // Swing time timer. // スイング時間タイマー。
-        private bool _checkDelayStart = true; // 是否检查启动延迟。 // Whether to check start delay. // 開始遅延をチェックするかどうか。
-        private bool _checkDuration = true; // 是否检查持续时间。 // Whether to check duration. // 持続時間をチェックするかどうか。
+        private long _skippedSteps; // 上一步看到的 SkippedStepCount。 // SkippedStepCount seen last step. // 前ステップで見た SkippedStepCount。
         private int _spawnedCount; // 已生成粒子总数。 // Total spawned particle count. // 生成済みパーティクル総数。
 
         private int   _waypointCurrentIndex;  // 当前目标路径点索引。 // Current target waypoint index. // 現在の目標ウェイポイントインデックス。
@@ -283,9 +284,6 @@ namespace Fs.Liquid2D
 
             // 重置生成计数器。 // Reset spawn counter. // 生成カウンターをリセット。
             if (resetSpawnCount) ResetSpawnCount();
-            
-            // 标记非首次启动。 // Mark as not first start. // 初回開始ではないことをマーク。
-            _isFirstStart = false;
         }
         
         /// <summary>
@@ -297,10 +295,6 @@ namespace Fs.Liquid2D
         {
             if (!IsSpawning) return;
             IsSpawning = false;
-            
-            // 当调用停止生成时，不会再检查延迟和持续时间。
-            _checkDelayStart = false;
-            _checkDuration = false;
         }
 
         /// <summary>
@@ -351,15 +345,7 @@ namespace Fs.Liquid2D
         /// <param name="aEjectForce"></param>
         public void SetEjectForce(float aEjectForce)
         {
-            if (aEjectForce <= 0f)
-            {
-                ejectForce = 0f;
-                _ejectForceUse = 0f;
-                return;
-            }
-
-            ejectForce = aEjectForce;
-            _ejectForceUse = ejectForce * ejectForceFactor;
+            ejectForce = Mathf.Max(0f, aEjectForce);
         }
         
         /// <summary>
@@ -370,15 +356,7 @@ namespace Fs.Liquid2D
         /// <param name="aEjectForceFactor"></param>
         public void SetEjectForceFactor(float aEjectForceFactor)
         {
-            if (aEjectForceFactor <= 0f)
-            {
-                this.ejectForceFactor = 0f;
-                _ejectForceUse = 0f;
-                return;
-            }
-            
-            ejectForceFactor = aEjectForceFactor;
-            _ejectForceUse = ejectForce * this.ejectForceFactor;
+            ejectForceFactor = Mathf.Max(0f, aEjectForceFactor);
         }
 
         /// <summary>
@@ -386,7 +364,6 @@ namespace Fs.Liquid2D
         /// </summary>
         public void ResetDelayStart()
         {
-            _checkDelayStart = true;
             _isDelayedStarted = false;
             _delayTimer = 0f;
             _flowTimer = 0f;
@@ -410,7 +387,6 @@ namespace Fs.Liquid2D
         /// </summary>
         public void ResetDuration()
         {
-            _checkDuration = true;
             _durationTimer = 0f;
         }
 
@@ -456,9 +432,8 @@ namespace Fs.Liquid2D
 
         protected virtual void Start()
         {
-            // 初始化流量和喷射力。 // Initialize flow rate and ejection force. // 流量と噴射力を初期化します。
+            // 初始化流量。 // Initialize the flow rate. // 流量を初期化します。
             SetFlowRate(flowRate);
-            SetEjectForce(ejectForce);
 
             if (startOnAwake)
             {
@@ -483,14 +458,25 @@ namespace Fs.Liquid2D
                 UpdateMovement(dt);
             }
 
+            // 模拟跳过了这一步（超出 MaxStepsPerFrame）时，喷射和计时也跳过，否则粒子叠在喷口上。模拟的执行顺序靠前，这里读到的是本步的结果。
+            // When the simulation skipped this step (over MaxStepsPerFrame), skip spawning and timers too, or particles stack up at the nozzle. The simulation runs earlier, so this is already this step's result.
+            // シミュレーションがこのステップをスキップした場合（MaxStepsPerFrame 超過）、噴射とタイマーもスキップします（噴射口に粒子が重なるのを防ぐ）。
+            bool stepSkipped = false;
+            if (Liquid2DSimulation.HasInstance)
+            {
+                long skipped = Liquid2DSimulation.Instance.SkippedStepCount;
+                stepSkipped = skipped != _skippedSteps;
+                _skippedSteps = skipped;
+            }
+
             // 总开关关闭时暂停，不影响内部状态。 // Master toggle off: pause without touching internal state. // マスタースイッチがオフのとき、内部状態を変えずに一時停止。
-            if (!spawningEnabled) return;
+            if (!spawningEnabled || stepSkipped) return;
 
             // 未在喷射中。 // Not spawning. // 噴射中ではない。
             if (!IsSpawning) return;
 
             // 延迟启动。 // Delayed start. // 遅延スタート。
-            if (_checkDelayStart && !_isDelayedStarted)
+            if (!_isDelayedStarted)
             {
                 float currentDelay = _isFirstStart ? firstStartDelay : startDelay;
                 if (currentDelay > 0f)
@@ -506,11 +492,13 @@ namespace Fs.Liquid2D
                 {
                     _isDelayedStarted = true;
                 }
+                // 首次延迟走完才算启动过。 // Only a completed first delay counts as the first start. // 初回の遅延が終わって初めて「起動済み」とします。
+                if (_isDelayedStarted) _isFirstStart = false;
                 return;
             }
 
             // 持续时间检查。 // Duration check. // 持続時間チェック。
-            if (_checkDuration && duration > 0f)
+            if (duration > 0f)
             {
                 _durationTimer += dt;
                 if (_durationTimer >= duration)
@@ -528,8 +516,10 @@ namespace Fs.Liquid2D
             if (_flowRateUse > 0f)
             {
                 _flowTimer += dt;
+                const int maxSpawnPerStep = 256;
                 int spawnCount = 0;
-                while (_flowTimer >= _flowRateInterval)
+                // 数到超过上限就停：流量极大时间隔小到减了也不变，不限次数会死循环。 // Stop once over the cap: at huge flow rates the interval is too small to change the timer, so an unbounded loop never ends. // 上限を超えたら終了（流量が極端に大きいと減算が効かず無限ループになる）。
+                while (_flowTimer >= _flowRateInterval && spawnCount <= maxSpawnPerStep)
                 {
                     _flowTimer -= _flowRateInterval;
                     spawnCount++;
@@ -537,7 +527,6 @@ namespace Fs.Liquid2D
 
                 // 单帧生成数钳上限：极高 flowRate 或卡顿后累积的大 _flowTimer 会要求单帧一次性生成过多 → 尖峰/SPH 压力爆炸。
                 // 超出部分直接丢弃 _flowTimer（不结转累加器），避免「追帧式」雪崩。 // Cap per-step spawns; drop the excess accumulator to avoid a catch-up avalanche. // 単フレーム生成数を制限。
-                const int maxSpawnPerStep = 256;
                 if (spawnCount > maxSpawnPerStep)
                 {
                     spawnCount = maxSpawnPerStep;
@@ -694,7 +683,7 @@ namespace Fs.Liquid2D
                 sizeScale = UnityEngine.Random.Range(sizeRandomRange.x, sizeRandomRange.y);
 
             // 喷射力 → 初速度（冲量/质量）。 // Ejection force → initial velocity (impulse/mass). // 噴射力 → 初速度（力積/質量）。
-            float forceEject = _ejectForceUse;
+            float forceEject = EjectForceUse;
             if (ejectForceRandomRange.y > ejectForceRandomRange.x && ejectForceRandomRange.x >= 0f)
                 forceEject *= UnityEngine.Random.Range(ejectForceRandomRange.x, ejectForceRandomRange.y);
 
@@ -726,6 +715,13 @@ namespace Fs.Liquid2D
             var sim = Liquid2DSimulation.Instance;
             if (!sim) return;
 
+            // 到过上限后又 StartSpawn：直接停，不再多喷一个。 // StartSpawn after reaching the cap: stop without spawning one more. // 上限到達後の StartSpawn：1 個も追加せず停止。
+            if (maxSpawnCount > 0 && _spawnedCount >= maxSpawnCount)
+            {
+                StopSpawn();
+                return;
+            }
+
             Vector2 dir = GetCurrentEjectDirection();
             Vector2 normal = new Vector2(-dir.y, dir.x);
 
@@ -751,7 +747,7 @@ namespace Fs.Liquid2D
                     sizeScale = UnityEngine.Random.Range(sizeRandomRange.x, sizeRandomRange.y);
 
                 // 喷射力 → 初速度（冲量/质量）。 // Ejection force → initial velocity (impulse/mass). // 噴射力 → 初速度（力積/質量）。
-                float forceEject = _ejectForceUse;
+                float forceEject = EjectForceUse;
                 if (ejectForceRandomRange.y > ejectForceRandomRange.x && ejectForceRandomRange.x >= 0f)
                     forceEject *= UnityEngine.Random.Range(ejectForceRandomRange.x, ejectForceRandomRange.y);
 
@@ -815,7 +811,8 @@ namespace Fs.Liquid2D
             const float cubeSizePixels = 20f; // 方块尺寸。 // Cube size. // キューブのサイズ。
 
             // 获取场景视图相机。 // Get scene view camera. // シーンビューカメラを取得します。
-            Camera cam = UnityEditor.SceneView.lastActiveSceneView.camera;
+            var sceneView = UnityEditor.SceneView.lastActiveSceneView; // 没开过 Scene 视图时为 null。 // Null when no Scene view exists. // Scene ビューがない場合は null。
+            Camera cam = sceneView ? sceneView.camera : null;
 
             // 计算像素到世界单位的换算（以物体与相机的距离处为基准）。
             // Calculate pixel to world unit conversion (based on the distance between the object and the camera).

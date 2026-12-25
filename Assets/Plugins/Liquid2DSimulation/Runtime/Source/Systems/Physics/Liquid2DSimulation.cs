@@ -553,6 +553,15 @@ namespace Fs.Liquid2D
             _solver?.ResetRenderCount();
         }
 
+        // 该描述符所在的 nameTag 组是否已到 MaxParticlesPerTag（再生成会淘汰最旧的）。 // Whether the descriptor's nameTag group is at MaxParticlesPerTag (spawning more evicts the oldest). // 記述子のグループが上限に達しているか。
+        internal bool IsTagFull(Liquid2DParticleDescriptor d)
+        {
+            if (MaxParticlesPerTag <= 0 || !d) return false;
+            string tag = d.RenderSettings != null ? d.RenderSettings.NameTag : null;
+            return _nameTagToGroup.TryGetValue(tag ?? string.Empty, out int group)
+                   && _groupSlots.TryGetValue(group, out var g) && g.AliveCount >= MaxParticlesPerTag;
+        }
+
         // 超出每组上限时按 LRU 淘汰最旧的存活粒子。推进 Head 跳过墓碑（已 Free 或 slot 被复用 → 句柄失效），找到最旧存活者淘汰。
         // Evict the oldest alive particle (LRU) when the per-group cap is exceeded. Advance Head past tombstones (freed or slot-reused → stale handle) to the oldest alive one.
         // グループ上限超過時、最旧の生存粒子を LRU で淘汰。Head を進めて墓碑をスキップ。
