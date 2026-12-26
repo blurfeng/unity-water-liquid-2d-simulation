@@ -25,7 +25,7 @@ namespace Fs.Liquid2D.Editor
         {
             public MessageType Type;
             public string Message;
-            public string FixLabel;
+            public System.FormattableString FixLabel;
             public System.Action Fix;
             // Not part of "Fix All": it changes something the user may have set on purpose.
             public bool Manual;
@@ -112,11 +112,10 @@ namespace Fs.Liquid2D.Editor
 
         private void Apply(List<Check> checks)
         {
-            string list = "• " + string.Join("\n• ", checks.Select(c => c.FixLabel));
-            if (!EditorUtility.DisplayDialog(Title, string.Format(L(
-                        "将进行以下修改：\n\n{0}\n\n项目设置和资源会立即保存；场景里的修改需要你自己保存。",
-                        "The following changes will be made:\n\n{0}\n\nProject settings and assets are saved immediately; save scene changes yourself.",
-                        "次の変更を行います：\n\n{0}\n\nプロジェクト設定とアセットはすぐに保存されます。シーンの変更はご自身で保存してください。"), list),
+            if (!EditorUtility.DisplayDialog(Title, DialogText(
+                        DialogLine(L("将进行以下修改：\n{0}", "The following changes will be made:\n{0}", "次の変更を行います：\n{0}"), checks.ConvertAll(c => c.FixLabel)),
+                        DialogLine(L("项目设置和资源会立即保存；场景里的修改需要你自己保存。", "Project settings and assets are saved immediately; save scene changes yourself.",
+                            "プロジェクト設定とアセットはすぐに保存されます。シーンの変更はご自身で保存してください。"))),
                     L("执行", "Apply", "実行"), L("取消", "Cancel", "キャンセル")))
                 return;
 
@@ -126,7 +125,7 @@ namespace Fs.Liquid2D.Editor
             Repaint();
         }
 
-        private void Add(MessageType type, string message, string fixLabel = null, System.Action fix = null, bool manual = false)
+        private void Add(MessageType type, string message, System.FormattableString fixLabel = null, System.Action fix = null, bool manual = false)
         {
             _checks.Add(new Check { Type = type, Message = message, FixLabel = fixLabel, Fix = fix, Manual = manual });
         }
@@ -327,7 +326,7 @@ namespace Fs.Liquid2D.Editor
                         "Missing rendering layer(s) {0}. The samples and Liquid2DFeature use them to mark obstructors and occluders; unnamed layers cannot be picked in the Inspector (they show as Unnamed Layer).",
                         "レンダリングレイヤー {0} がありません。サンプルと Liquid2DFeature は障害物・遮蔽物の指定に使います。名前のないレイヤーは Inspector で選べません（Unnamed Layer と表示）。"),
                         string.Join(", ", missing.Select(l => l.Name))),
-                    string.Format(L("在 {0} 中创建渲染层：{1}", "Create rendering layer(s) in {0}: {1}", "{0} にレンダリングレイヤーを作成：{1}"),
+                    DialogLine(L("在 {0} 中创建渲染层：{1}", "Create rendering layer(s) in {0}: {1}", "{0} にレンダリングレイヤーを作成：{1}"),
                         _layerSettingsLocation, string.Join(", ", missing.Select(Describe))),
                     () => EnsureLiquidRenderingLayers(true, out _, out _));
             }
@@ -343,11 +342,11 @@ namespace Fs.Liquid2D.Editor
                     string.Format(L("{0} 上没有 Liquid2DFeature，流体不会被渲染。", "{0} has no Liquid2DFeature, so liquid is not rendered.",
                         "{0} に Liquid2DFeature がないため、流体が描画されません。"), renderer.name),
                     layersReady
-                        ? string.Format(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」，阻挡层 {1}，遮挡层 {2}）",
+                        ? DialogLine(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」，阻挡层 {1}，遮挡层 {2}）",
                             "Add a Liquid2DFeature to {0} (NameTag \"Liquid2D\", obstructor layer {1}, occluder layer {2})",
-                            "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」、障害物レイヤー {1}、遮蔽レイヤー {2}）"),
-                            renderer.name, ObstructorLayerName, OccluderLayerName) + layerNote
-                        : string.Format(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」）",
+                            "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」、障害物レイヤー {1}、遮蔽レイヤー {2}）") + layerNote,
+                            renderer.name, ObstructorLayerName, OccluderLayerName)
+                        : DialogLine(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」）",
                             "Add a Liquid2DFeature to {0} (NameTag \"Liquid2D\")", "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」）"),
                             renderer.name),
                     () =>
@@ -380,8 +379,7 @@ namespace Fs.Liquid2D.Editor
                         "Liquid2DFeature \"{0}\" has an obstructor or occluder mask set to Nothing, so those objects will not block or cover the liquid.",
                         "Liquid2DFeature「{0}」の障害物または遮蔽マスクが Nothing のため、該当オブジェクトが流体を遮ったり覆ったりしません。"),
                         feature.NameTag),
-                    string.Format(L("设置 Liquid2DFeature「{0}」：{1}", "Set on Liquid2DFeature \"{0}\": {1}", "Liquid2DFeature「{0}」に設定：{1}"),
-                        feature.NameTag, emptyMasks) + layerNote,
+                    DialogLine(L("设置 Liquid2DFeature「{0}」：", "Set on Liquid2DFeature \"{0}\": ", "Liquid2DFeature「{0}」に設定：") + emptyMasks + layerNote, feature.NameTag),
                     () => FillEmptyMasks(feature, settings));
             }
         }
@@ -394,7 +392,7 @@ namespace Fs.Liquid2D.Editor
                     string.Format(L("{1} 上的 Liquid2DFeature「{0}」被取消了勾选，它的流体不会被渲染。",
                         "Liquid2DFeature \"{0}\" on {1} is unticked, so its liquid is not rendered.",
                         "{1} の Liquid2DFeature「{0}」のチェックが外れているため、その流体は描画されません。"), feature.NameTag, renderer.name),
-                    string.Format(L("勾选 {1} 上的 Liquid2DFeature「{0}」", "Enable Liquid2DFeature \"{0}\" on {1}",
+                    DialogLine(L("勾选 {1} 上的 Liquid2DFeature「{0}」", "Enable Liquid2DFeature \"{0}\" on {1}",
                         "{1} の Liquid2DFeature「{0}」を有効にする"), feature.NameTag, renderer.name),
                     () =>
                     {
@@ -432,7 +430,7 @@ namespace Fs.Liquid2D.Editor
                         "Camera \"{0}\" uses renderer {1}, which has no Liquid2DFeature, so it will not show liquid.",
                         "カメラ「{0}」が使う Renderer {1} に Liquid2DFeature がないため、流体が映りません。"),
                         camera.name, renderer ? renderer.name : "-"),
-                    string.Format(L("把相机「{0}」的 Renderer 改为 {1}", "Set the renderer of camera \"{0}\" to {1}",
+                    DialogLine(L("把相机「{0}」的 Renderer 改为 {1}", "Set the renderer of camera \"{0}\" to {1}",
                         "カメラ「{0}」の Renderer を {1} に変更"), camera.name, liquidRenderer.name),
                     () => SetCameraRenderer(camera, targetIndex), manual: true);
             }

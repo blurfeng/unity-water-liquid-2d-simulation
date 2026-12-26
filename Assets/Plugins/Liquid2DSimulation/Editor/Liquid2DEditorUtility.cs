@@ -1,7 +1,10 @@
 using System.Collections.Generic;
+using System.Linq;
 #if !UNITY_6000_0_OR_NEWER
 using System.Reflection;
 #endif
+using System.Runtime.CompilerServices;
+using System.Text;
 using Fs.Liquid2D.Localization;
 using UnityEditor;
 using UnityEngine;
@@ -446,5 +449,81 @@ namespace Fs.Liquid2D.Editor
         /// <see cref="EditorLanguage"/> で文言を選びます（システムに従う場合：中国語 / 日本語、それ以外は英語）。
         /// </summary>
         public static string L(string zh, string en, string ja) => LocalizationTooltipAttribute.Localize(zh, en, ja);
+
+        // EditorUtility.DisplayDialog cuts its message at 512 characters (Unity 6000.3) or about 512 UTF-8 bytes (2022.3) and shows only
+        // "(For the full message, see the editor log file)" in place of the rest. UTF-8 bytes are the stricter of the two; a little is left spare.
+        private const int _maxDialogBytes = 480;
+
+        /// <summary>
+        /// <see cref="DialogText"/> 的一段或清单里的一行：<see cref="string.Format(string, object[])"/> 的格式和参数。段落的参数可以是一份清单（一组这样的行）。
+        /// A paragraph of <see cref="DialogText"/>, or a line of a list in it: format and arguments as for <see cref="string.Format(string, object[])"/>. An argument of a paragraph can be a list of such lines.
+        /// <see cref="DialogText"/> の 1 段落、またはその中の一覧の 1 行：<see cref="string.Format(string, object[])"/> と同じ書式と引数。段落の引数には、このような行の一覧も渡せます。
+        /// </summary>
+        public static System.FormattableString DialogLine(string format, params object[] args) => FormattableStringFactory.Create(format, args);
+
+        /// <summary>
+        /// 拼出系统弹框的正文，保证 Unity 能完整显示（太长时 Unity 会把后面的截掉）。放不下时缩短参数里的文字、再截短清单并写明还有几项（靠前的清单优先显示），完整内容打到 Console；段落本身的文字不会缩短，所以要写得简短。
+        /// Builds the message of a system dialog so that Unity shows all of it (Unity cuts off the end of a long one). When it does not fit, text arguments are shortened, then lists are cut with a note of how many
+        /// items are left out (earlier lists get the room first), and the complete text goes to the Console. The wording of the paragraphs themselves is never shortened, so keep it brief.
+        /// システムダイアログの本文を、Unity が全文を表示できる長さで組み立てます（長すぎると Unity が末尾を切り捨てます）。収まらない場合は引数の文字列を短縮し、次に一覧を途中までにして残りの件数を示し（前にある一覧を優先）、
+        /// 全文を Console に出力します。段落自体の文言は短縮しないため、簡潔に書いてください。
+        /// </summary>
+        public static string DialogText(params System.FormattableString[] paragraphs)
+        {
+            var lists = paragraphs.SelectMany(p => p.GetArguments()).OfType<IReadOnlyList<System.FormattableString>>().ToList();
+            var shown = lists.Select(l => l.Count).ToArray();
+
+            string Compose(int maxArgBytes)
+            {
+                string Fill(System.FormattableString text) => string.Format(text.Format, text.GetArguments().Select(a => a switch
+                {
+                    IReadOnlyList<System.FormattableString> list => (object)List(list),
+                    string s => Shorten(s, maxArgBytes),
+                    _ => a
+                }).ToArray());
+                string List(IReadOnlyList<System.FormattableString> list)
+                {
+                    int count = shown[lists.IndexOf(list)];
+                    var lines = list.Take(count).Select(l => "• " + Fill(l));
+                    if (count < list.Count) lines = lines.Append(count == 0 ? "…" : string.Format(L("… 另有 {0} 项", "… and {0} more", "… ほか {0} 件"), list.Count - count));
+                    return string.Join("\n", lines);
+                }
+                return string.Join("\n\n", paragraphs.Select(Fill));
+            }
+            bool Fits(string text) => Encoding.UTF8.GetByteCount(text) <= _maxDialogBytes;
+
+            string full = Compose(int.MaxValue);
+            if (Fits(full)) return full;
+
+            Debug.Log("[Liquid 2D] " + full);
+            string Cut(int maxArgBytes) => Compose(maxArgBytes) + "\n\n" + L("（关闭后可在 Console 看全文）", "(Full text in the Console after closing this)", "（全文は閉じて Console で）");
+            const int minArgBytes = 44;
+            foreach (int maxArgBytes in new[] { 160, 120, 80, 60, minArgBytes })
+                if (Cut(maxArgBytes) is var shorter && Fits(shorter)) return shorter;
+
+            // Still too long: show as many lines as there is room for, from the first list on.
+            System.Array.Clear(shown, 0, shown.Length);
+            for (int i = 0; i < lists.Count; i++)
+            {
+                while (shown[i] < lists[i].Count && Fits(Cut(minArgBytes))) shown[i]++;
+                while (shown[i] > 0 && !Fits(Cut(minArgBytes))) shown[i]--;
+                // Details of a later list would make it look like the more important one.
+                if (shown[i] == 0 && lists[i].Count > 0) break;
+            }
+            return Cut(minArgBytes);
+        }
+
+        // Cuts the middle out: the ends tell paths and lists of names apart best.
+        private static string Shorten(string text, int maxBytes)
+        {
+            if (Encoding.UTF8.GetByteCount(text) <= maxBytes) return text;
+            int half = (maxBytes - 3) / 2, head = 0, tail = text.Length;
+            while (Encoding.UTF8.GetByteCount(text.Substring(0, head + 1)) <= half) head++;
+            while (Encoding.UTF8.GetByteCount(text.Substring(tail - 1)) <= half) tail--;
+            // Not through the middle of a surrogate pair.
+            if (head > 0 && char.IsHighSurrogate(text[head - 1])) head--;
+            if (tail < text.Length && char.IsLowSurrogate(text[tail])) tail++;
+            return text.Substring(0, head) + "…" + text.Substring(tail);
+        }
     }
 }
