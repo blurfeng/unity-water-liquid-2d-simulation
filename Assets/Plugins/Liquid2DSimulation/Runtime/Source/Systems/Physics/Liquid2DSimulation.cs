@@ -109,15 +109,16 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// GPU 模式下，销毁区域与刚体受力的结果改为异步回读（默认关闭）。默认是同步回读：场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完。
-        /// 打开后主线程不等 GPU（只有 GPU 落后满 3 帧时才等一下），代价是结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的。
+        /// 打开后主线程不等 GPU（只有 GPU 落后满 3 帧时才等一下），代价是结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的（浮力会按刚体这期间的移动修正，浮体照样停得住）。
         /// 可随时切换，从下一个物理步起生效。WebGPU 只能异步，与本设置无关；不支持异步回读的设备仍然同步。CPU 模式不受影响。
         /// Under GPU mode, read dead-zone results and body forces back asynchronously (off by default). The default is a synchronous readback: with
         /// dead zones or dynamic bodies in the scene, the main thread waits for the GPU on every physics step. When on, the main thread doesn't wait
-        /// (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering a dead zone, and bodies feel fluid forces from 1–3 frames ago.
+        /// (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering a dead zone, and bodies feel fluid forces from 1–3 frames ago
+        /// (buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest).
         /// Can be switched at any time; takes effect on the next physics step. WebGPU is always asynchronous regardless of this setting; devices without
         /// async readback support stay synchronous. CPU mode is unaffected.
         /// GPU モードで破棄領域と剛体への力の結果を非同期で回読します（既定オフ）。既定の同期回読では、破棄領域や動的剛体があると毎物理ステップでメインスレッドが GPU を待ちます。
-        /// オンにすると待たなくなりますが（GPU が 3 フレーム分遅れた場合のみ待ちます）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力）。いつでも切替可能で、次の物理ステップから有効。
+        /// オンにすると待たなくなりますが（GPU が 3 フレーム分遅れた場合のみ待ちます）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力。浮力はその間の剛体の移動量で補正）。いつでも切替可能で、次の物理ステップから有効。
         /// WebGPU は本設定に関係なく常に非同期、非同期回読に未対応の端末では同期のままです。CPU モードには影響しません。
         /// </summary>
         public static bool GpuAsyncReadback { get; set; }
@@ -322,14 +323,7 @@ namespace Fs.Liquid2D
             {
                 // 还没上传的新粒子和改色只在 store 里，回读时跳过。 // Spawns and recolors not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成と色変更は store にしかないため回読で上書きしない。
                 oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingRecolors);
-                // 渲染用的平滑密度、速度和泡沫不回读，store 里是上一段 CPU 期的旧值；重置成刚生成时的样子，否则会闪出假泡沫。
-                // The smoothed render density, speed and foam are not read back; the store holds values from an earlier CPU period. Reset them to the just-spawned state, or false foam flashes up.
-                // 描画用の平滑密度・速度・泡は回読されず、store は以前の CPU 期の値のまま。生成直後の状態へ戻さないと偽の泡が一瞬出る。
-                for (int i = 0; i < _store.HighWater; i++)
-                {
-                    _store.densities[i] = _store.renderSpeeds[i] = -1f;
-                    _store.renderFoam[i] = 0f;
-                }
+                oldGpu.ReadbackRenderScalars(_store, _gpuPendingSpawns);
                 _activeDirty = true;
             }
 
@@ -870,6 +864,7 @@ namespace Fs.Liquid2D
         // 本フレームの接触サンプルを Liquid2DBodyForce にまとめ各動的体へ派遣。浮力は「下方接触」で別集計し、上に乗る粒子の偽浮力を防ぐ。
         private void DispatchBodyForces(NativeArray<float2> velSum, NativeArray<float4> contact, NativeArray<float4> buoyancy, float dt)
         {
+            var gpu = _solver as SphGpuSolver;
             for (int b = 0; b < _dynamicReceivers.Count && b < velSum.Length; b++)
             {
                 var r = _dynamicReceivers[b];
@@ -882,7 +877,7 @@ namespace Fs.Liquid2D
                 // 无接触 = 物体不在流体中：仍派发一个零力包，让接收者重置内部状态（如覆盖率归 0，避免出水后门控残留）；接收者据 ContactCount≤0 早退、不施任何力。
                 // No contact = body not in fluid: still dispatch a zero force so the receiver resets internal state (e.g. coverage → 0, so the gate doesn't linger after leaving water); the receiver early-returns on ContactCount ≤ 0, applying no force.
                 // 非接触＝流体外：ゼロ力を派遣しレシーバーの状態（被覆率を 0 等）をリセット。レシーバーは ContactCount≤0 で早退。
-                if (contactCount <= 0) { r.ApplyLiquidForces(new Liquid2DBodyForce { Dt = dt }); continue; }
+                if (contactCount <= 0) { r.ApplyLiquidForces(new Liquid2DBodyForce { BuoyancyScale = 1f, Dt = dt }); continue; }
 
                 float invCount = 1f / contactCount;
                 float2 fluidVel = velSum[b] * invCount;
@@ -907,6 +902,7 @@ namespace Fs.Liquid2D
                     BuoyancyFluidDensity = buoyancyDensity,
                     BuoyancySubmergedVolume = buoy.z,
                     ShellCoverageVolume = buoy.w,
+                    BuoyancyScale = gpu != null ? gpu.BuoyancyScale(b) : 1f,
                     Dt = dt,
                 });
             }

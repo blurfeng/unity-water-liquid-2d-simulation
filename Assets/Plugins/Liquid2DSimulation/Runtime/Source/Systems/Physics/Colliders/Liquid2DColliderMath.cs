@@ -46,6 +46,27 @@ namespace Fs.Liquid2D
             return 0.5f * abs(a); // 鞋带公式（绝对值，朝向无关）。 // shoelace (absolute, orientation-independent). // 靴ひも公式。
         }
 
+        /// <summary>形状的世界包围盒。 // World bounding box of a shape. // 形状のワールド境界ボックス。</summary>
+        internal static void ComputeBounds(in Liquid2DColliderData c, in NativeArray<float2> points, out float2 lower, out float2 upper)
+        {
+            if (c.Shape == Liquid2DColliderShape.Polygon || c.Shape == Liquid2DColliderShape.EdgeChain)
+            {
+                lower = float.MaxValue; upper = float.MinValue;
+                for (int i = c.PointStart; i < c.PointStart + c.PointCount; i++) { lower = min(lower, points[i]); upper = max(upper, points[i]); }
+                lower -= c.Radius; upper += c.Radius; // 边链的扩展半径；多边形是 0。 // An edge chain's own radius; 0 for polygons. // エッジの拡張半径（多角形は 0）。
+                return;
+            }
+            float2 half = c.Radius;
+            if (c.Shape != Liquid2DColliderShape.Circle)
+            {
+                float cs = abs(cos(c.Rotation)), sn = abs(sin(c.Rotation));
+                half = c.Shape == Liquid2DColliderShape.Capsule
+                    ? new float2(cs, sn) * c.Size.x + c.Radius
+                    : new float2(cs * c.Size.x + sn * c.Size.y, sn * c.Size.x + cs * c.Size.y);
+            }
+            lower = c.Center - half; upper = c.Center + half;
+        }
+
         /// <summary>
         /// 计算把位置 p（半径 particleRadius）推出碰撞体所需的修正向量与表面外法线。
         /// Compute the correction vector and outward surface normal needed to push position p (radius particleRadius) out of the collider.

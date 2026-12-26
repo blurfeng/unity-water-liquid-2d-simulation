@@ -183,7 +183,7 @@ float impulseScale;
 float volumeScale; // 体积通道的定点倍率，比 impulseScale 大：4r² 很小，小粒子会被截成 0。 // fixed-point scale of the volume channels, larger than impulseScale: 4r² is tiny and small particles would truncate to 0. // 体積チャンネルの定点倍率。
 int colorMixMode; // 0=LinearRgb, 1=Oklab, 2=Ryb
 int persistenceLutSize; // 持久度曲线 LUT 每类型长度（= Liquid2DParticleRenderSettings.PersistenceCurveLutSize）。 // per-type persistence-curve LUT length. // 持続度カーブ LUT 長。
-int initRenderScalars; // ScatterSpawn 是否初始化 RenderScalars：1=增量生成置哨兵；0=首次建缓冲的全量上传（CPU 已写好哨兵，不覆盖）。 // whether ScatterSpawn inits RenderScalars: 1=incremental (sentinel), 0=first-creation full upload (CPU already wrote sentinels). // 初期化フラグ。
+int initRenderScalars; // ScatterSpawn 是否初始化 RenderScalars：1=增量生成置哨兵；0=首次建缓冲的全量上传（CPU 已写好，不覆盖）。 // whether ScatterSpawn inits RenderScalars: 1=incremental (sentinel), 0=first-creation full upload (already written by the CPU). // 初期化フラグ。
 
 // ============ 核函数。 ============
 float Poly6Coef()     { return 4.0f  / (PI * pow(h, 8.0f)); }
@@ -378,9 +378,9 @@ void ScatterSpawn(uint3 id : SV_DispatchThreadID)
     LastMixTime[slot] = time;
     Densities[slot] = 0;
     // 渲染平滑标量：增量生成（initRenderScalars=1）置哨兵 (-1)，CopyColor 检测到 <0 即快照到本帧真实值；
-    // 首次建缓冲的全量上传（initRenderScalars=0）不覆盖——CPU 已把整块写成哨兵（见 SphGpuSolver.HandleCapacity）；扩容时现有粒子的平滑值由 CopyGrow3 在 GPU 上拷过去。
+    // 首次建缓冲的全量上传（initRenderScalars=0）不覆盖——CPU 已从 store 写好整块（见 SphGpuSolver.HandleCapacity）；扩容时现有粒子的平滑值由 CopyGrow3 在 GPU 上拷过去。
     // Render scalars: incremental spawn (initRenderScalars=1) sets sentinel (-1), CopyColor snaps to the actual value; the
-    // first-creation full upload (0) does NOT overwrite (CPU wrote sentinels); on grow CopyGrow3 carries the smoothed values over. // 哨兵/連続保持。
+    // first-creation full upload (0) does NOT overwrite (the CPU wrote them from the store); on grow CopyGrow3 carries the smoothed values over. // 哨兵/連続保持。
     if (initRenderScalars != 0) RenderScalars[slot] = float3(-1, -1, 0); // x=y=-1 哨兵（首帧快照密度/速度）；z=0 泡沫累加器起点。 // sentinel x=y=-1; z=0 foam start. // 哨兵。
 }
 

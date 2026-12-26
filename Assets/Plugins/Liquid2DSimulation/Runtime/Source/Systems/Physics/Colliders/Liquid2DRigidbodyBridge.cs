@@ -204,16 +204,17 @@ namespace Fs.Liquid2D
             // displaced volume / bodyVolume, so buoyancy scales linearly with depth (stable equilibrium at the density-matched depth),
             // avoiding the bobbing caused by count-based early saturation.
             // 浮力浸水率：Push は下方接触数、Submerge は真の排除体積 / 体積（深さに比例、安定平衡）。
-            float submergedBuoyancy;
+            float wet; // 没封顶的浸没比例。 // Not capped yet. // 上限適用前。
             if (IsSubmergeBody)
             {
                 float vol = EffectiveVolume();
-                submergedBuoyancy = vol > 1e-6f ? Mathf.Clamp01(force.BuoyancySubmergedVolume / vol) : 0f;
+                wet = vol > 1e-6f ? force.BuoyancySubmergedVolume / vol : 0f;
             }
             else
             {
-                submergedBuoyancy = fullSubmersionContacts > 0f ? Mathf.Clamp01(force.BuoyancyContactCount / fullSubmersionContacts) : 1f;
+                wet = fullSubmersionContacts > 0f ? force.BuoyancyContactCount / fullSubmersionContacts : 1f;
             }
+            float submergedBuoyancy = Mathf.Clamp01(wet);
 
             // drag/阻尼缩放比例。Push 用全向接触数比例；Submerge 用「壳层覆盖率」= 表面外壳层带覆盖面积 / 物体体积——
             // 只有物体真正被流体包住时壳层才饱满（drag/阻尼正常），空中擦过零散粒子壳层稀疏 → drag/阻尼≈0 → 物体直接自由下落。
@@ -275,7 +276,8 @@ namespace Fs.Liquid2D
             {
                 float gMag = Physics2D.gravity.magnitude;
                 Vector2 up = gMag > 1e-6f ? -Physics2D.gravity / gMag : Vector2.up;
-                float buoyForce = force.BuoyancyFluidDensity * gMag * EffectiveVolume() * submergedBuoyancy; // 阿基米德浮力幅值。 // magnitude. // 浮力の大きさ。
+                // 阿基米德浮力幅值；异步时先把几帧之前的浸没比例修正到现在。 // Magnitude; in async mode the submerged fraction of a few frames ago is brought up to now first. // 浮力の大きさ。非同期時は浸水率を現在に合わせる。
+                float buoyForce = force.BuoyancyFluidDensity * gMag * EffectiveVolume() * Mathf.Clamp01(wet * force.BuoyancyScale);
                 if (buoyForce > 0f) _rb.AddForce(up * buoyForce, ForceMode2D.Force);
             }
 

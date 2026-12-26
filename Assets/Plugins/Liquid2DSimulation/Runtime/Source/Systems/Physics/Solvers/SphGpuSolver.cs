@@ -171,23 +171,35 @@ namespace Fs.Liquid2D
         private bool _readbackToStoreWarned;
         private int _stepId;          // Step 计数（从 1 起），给异步请求打时间戳。 // Step counter (from 1), timestamps async requests. // ステップ番号。
 
-        // 在途的异步回读（按发出顺序完成）。冲量带上发出时的刚体和体积倍率：结果晚几帧才到，这期间刚体可能增删、H 可能改过。
-        // In-flight async readbacks (they complete in issue order). Impulse requests carry the bodies and volume scale at issue: bodies may come and go, and H may change, before the result lands.
-        // 非同期回読キュー（発行順に完了）。結果が届くまでに剛体や H が変わり得るため、発行時の剛体と倍率を一緒に保持。
+        // 在途的异步回读（按发出顺序完成）。冲量带上发出时的刚体、它们的中心和体积倍率：结果晚几帧才到，这期间刚体可能增删、移动，H 可能改过。
+        // In-flight async readbacks (they complete in issue order). Impulse requests carry the bodies, their centers and the volume scale at issue: bodies may come, go and move, and H may change, before the result lands.
+        // 非同期回読キュー（発行順に完了）。結果が届くまでに剛体の増減・移動や H の変更があり得るため、発行時の剛体・中心・倍率を一緒に保持。
         private struct ImpulseReadback
         {
             public AsyncGPUReadbackRequest Request;
-            public int Frame;
-            public List<ILiquid2DForceReceiver> Bodies;
+            public int Frame, Step;
+            public List<(ILiquid2DForceReceiver Receiver, float2 Center)> Bodies;
             public float VolumeScale;
         }
         private readonly Queue<ImpulseReadback> _impulseReqs = new Queue<ImpulseReadback>();
         private readonly Queue<(AsyncGPUReadbackRequest Request, int Frame, int Step)> _killReqs = new Queue<(AsyncGPUReadbackRequest, int, int)>();
-        private readonly Stack<List<ILiquid2DForceReceiver>> _bodyListPool = new Stack<List<ILiquid2DForceReceiver>>(); // 复用，免得每步分配。 // Reused to avoid per-step allocations. // 再利用。
+        private readonly Stack<List<(ILiquid2DForceReceiver Receiver, float2 Center)>> _bodyListPool = new Stack<List<(ILiquid2DForceReceiver, float2)>>(); // 复用，免得每步分配。 // Reused to avoid per-step allocations. // 再利用。
         // _accumA 里现有的结果：每行对应的刚体（同步时为 null，行号就是刚体序号）和体积倍率。
         // The result now in _accumA: the body of each row (null when synchronous, rows are body indices then) and its volume scale.
         // _accumA にある結果の剛体（同期時は null）と体積倍率。
-        private List<ILiquid2DForceReceiver> _accumBodies;
+        private List<(ILiquid2DForceReceiver Receiver, float2 Center)> _accumBodies;
+        private int _accumStep; // 异步时用：_accumA 是哪一步的结果。 // Async only: the step _accumA was measured in. // 非同期用：_accumA がどのステップの結果か。
+        // 异步时用：各动态体这一步的包围盒、碰撞器平均速度，和浮力要乘的倍数。 // Async only: bounds, mean collider velocity and buoyancy factor of each dynamic body this step. // 非同期用：各動的体の境界、コライダーの平均速度、浮力の倍率。
+        private struct BodyPose
+        {
+            public float2 Lower, Upper, SizeSum, VelocitySum;
+            public int Colliders;
+            public bool Submerge;
+            public float BuoyancyScale;
+            public float2 Center => (Lower + Upper) * 0.5f;
+            public float2 Size => math.min(SizeSum, Upper - Lower); // 几个碰撞器隔得远时，中间的空当不算。 // Leaves out the gaps between colliders that are far apart. // 離れたコライダー間の隙間は含めない。
+        }
+        private BodyPose[] _bodyPoses;
         private float _accumVolumeScale;
         private int[] _slotSpawnStep = System.Array.Empty<int>(); // 逐 slot：最近一次生成的 _stepId（0=异步打开之前就有）。 // Per slot: _stepId of the latest spawn (0 = there before async was turned on). // slot ごとの生成ステップ。
 
@@ -203,7 +215,8 @@ namespace Fs.Liquid2D
 
         // 托管暂存。 // Managed scratch.
         private float2[] _pos, _vel; private float4[] _col; private float[] _lastMixA;
-        private float3[] _rsA; // 渲染平滑标量哨兵的上传暂存 float3 (x=密度, y=速度, z=泡沫F)（建缓冲时整块写哨兵）。 // scratch for the RenderScalars (float3) sentinel upload on buffer creation. // 哨兵アップロード用暂存 float3。
+        private float3[] _rsA; // 渲染平滑标量的上传与回读暂存 float3 (x=密度, y=速度, z=泡沫F)。 // Scratch for uploading and reading back the RenderScalars (float3). // アップロード・回読用。
+        private static readonly float3 _newRenderScalars = new float3(-1f, -1f, 0f); // 新粒子的渲染平滑标量（哨兵）。 // Render scalars of a new particle (sentinel). // 新粒子の値（哨兵）。
         private Liquid2DGpuCollider[] _colA; private Liquid2DGpuMixData[] _mixA; private float2[] _pointsA;
         private Liquid2DGpuForceField[] _ffA;
         private Liquid2DGpuDeadZone[] _dzA; private float2[] _dzPointsA; private int[] _killA;
@@ -362,7 +375,7 @@ namespace Fs.Liquid2D
             if (numDeadZones > 0) _cs.Dispatch(_kDeadZone, gP, 1, 1);
 
             // 仅有动态碰撞体时回读接触采样（双向耦合）；否则不产生 CPU 同步点。 // Read contact samples only when dynamic bodies exist. // 動的体がある時のみ回読。
-            if (hasBodies) ReadbackImpulse(ctx); else DropImpulses();
+            if (hasBodies) ReadbackImpulse(ctx, p, dt); else DropImpulses();
 
             // 有销毁区域时回读销毁标记（小数组，count 字节级）。 // Read back kill flags when dead zones exist (small array). // 破棄領域がある時のみ回読。
             if (numDeadZones > 0) ReadbackKillFlags(ctx, count);
@@ -465,14 +478,14 @@ namespace Fs.Liquid2D
             // 新規 ComputeBuffer の VRAM は未定義。全 slot バッファをゼロ初期化し、未カバーの活動 slot がゴミ値（≈黒）を読むのを防ぎます。
             ClearSlotBuffers(cap);
 
-            // 渲染平滑标量整块先写哨兵：x=y=-1（首帧快照密度/速度），z（泡沫累加器）=0 起点。扩容时 [0,oldCap) 随后被 GPU 拷贝覆盖为现有粒子的平滑值
-            // （保持连续，避免扩容那帧从平滑值跳成瞬时值）；本帧 pending 由增量 ScatterSpawn 再置哨兵。
-            // Fill the render scalars with the sentinel first: x=y=-1 (snap density/speed), z (foam accumulator)=0. On grow
-            // [0,oldCap) is then overwritten by the GPU copy with existing particles' smoothed values (continuous across the grow);
-            // this frame's pending get the sentinel again from the incremental ScatterSpawn. // 哨兵で埋め、扩容時は GPU コピーで連続保持。
+            // 渲染平滑标量。首次创建时取 store 的值：从 CPU 模式切过来时画面才接得上，新粒子在 store 里就是哨兵（x=y=-1：首帧快照密度/速度，z=0：泡沫从 0 起）。
+            // 扩容时先整块写哨兵，[0,oldCap) 随后被 GPU 拷贝覆盖为现有粒子的平滑值（保持连续，避免扩容那帧从平滑值跳成瞬时值）；本帧 pending 由增量 ScatterSpawn 再置哨兵。
+            // Render scalars. On first creation take the store's values, so the picture carries on when switching from CPU mode; new particles hold the sentinel there (x=y=-1: snap density/speed, z=0: foam starts at 0).
+            // On grow fill with the sentinel first; [0,oldCap) is then overwritten by the GPU copy with existing particles' smoothed values (continuous across the grow);
+            // this frame's pending get the sentinel again from the incremental ScatterSpawn.
+            // 初回作成時は store の値を使い、CPU モードからの切替で描画を連続させる。扩容時は哨兵で埋めた後 GPU コピーで連続保持。
             EnsureArray(ref _rsA, cap);
-            var sentinel = new float3(-1f, -1f, 0f);
-            for (int s = 0; s < cap; s++) _rsA[s] = sentinel;
+            for (int s = 0; s < cap; s++) _rsA[s] = oldCap == 0 ? new float3(store.densities[s], store.renderSpeeds[s], store.renderFoam[s]) : _newRenderScalars;
             _renderScalars.SetData(_rsA, 0, 0, cap);
 
             if (oldCap == 0) { _needFullReupload = true; return; }
@@ -513,8 +526,8 @@ namespace Fs.Liquid2D
             System.Array.Clear(_zero1, 0, cap); System.Array.Clear(_zeroI, 0, cap);
             _positions.SetData(_zero2, 0, 0, cap); _predicted.SetData(_zero2, 0, 0, cap); _velocities.SetData(_zero2, 0, 0, cap);
             _densities.SetData(_zero1, 0, 0, cap);
-            // _renderScalars 无需在此清零：HandleCapacity 紧接着会对全部 [0,cap) 槽写回（现有=读回保连续、其余=哨兵），完整覆盖。
-            // No need to clear _renderScalars here: HandleCapacity writes back all [0,cap) slots right after (existing=preserved, rest=sentinel), fully covering it. // クリア不要。
+            // _renderScalars 无需在此清零：HandleCapacity 紧接着会写满全部 [0,cap) 槽。
+            // No need to clear _renderScalars here: HandleCapacity fills all [0,cap) slots right after. // クリア不要。
             _colors.SetData(_zero4, 0, 0, cap); _colorsNext.SetData(_zero4, 0, 0, cap);
             _lastMix.SetData(_zero1, 0, 0, cap); _radii.SetData(_zero1, 0, 0, cap); _invMass.SetData(_zero1, 0, 0, cap);
             _typeId.SetData(_zeroI, 0, 0, cap); _groupId.SetData(_zeroI, 0, 0, cap);
@@ -762,16 +775,18 @@ namespace Fs.Liquid2D
         // 回读合并的接触累积缓冲（每体 _accumStride 个 int 通道），按通道去定点化后分发到 velSum/contact/buoyancy。异步时用的是最近一份已完成的结果（见 CollectReadbacks）。
         // Reads back the merged accumulation buffer (_accumStride int channels per body), de-fixed-point and split into velSum/contact/buoyancy. In async mode it applies the newest completed result (see CollectReadbacks).
         // 統合累積バッファを回読し、通道ごとに分配。非同期時は最新の完了結果を使う。
-        private void ReadbackImpulse(in Liquid2DSolveContext ctx)
+        private void ReadbackImpulse(in Liquid2DSolveContext ctx, in SolverParams p, float dt)
         {
             int numBodies = ctx.DynamicBodyCount, n = numBodies * _accumStride;
+            float2 up = math.normalizesafe(-p.Gravity);
             if (_asyncReadback)
             {
-                var bodies = _bodyListPool.Count > 0 ? _bodyListPool.Pop() : new List<ILiquid2DForceReceiver>();
-                bodies.AddRange(ctx.DynamicReceivers);
+                CollectBodyPoses(ctx);
+                var bodies = _bodyListPool.Count > 0 ? _bodyListPool.Pop() : new List<(ILiquid2DForceReceiver Receiver, float2 Center)>();
+                for (int b = 0; b < numBodies; b++) bodies.Add((ctx.DynamicReceivers[b], _bodyPoses[b].Center));
                 _impulseReqs.Enqueue(new ImpulseReadback
                 {
-                    Request = AsyncGPUReadback.Request(_bodyAccum, n * sizeof(int), 0), Frame = Time.frameCount, Bodies = bodies, VolumeScale = _volumeScaleValue,
+                    Request = AsyncGPUReadback.Request(_bodyAccum, n * sizeof(int), 0), Frame = Time.frameCount, Step = _stepId, Bodies = bodies, VolumeScale = _volumeScaleValue,
                 });
             }
             else
@@ -802,6 +817,53 @@ namespace Fs.Liquid2D
                 if (buoyOut.IsCreated && b < buoyOut.Length)
                     buoyOut[b] += new float4(_accumA[ab + _accumBuoyN], _accumA[ab + _accumBuoyDensity] / ImpulseScale,
                         _accumA[ab + _accumBuoyVolume] / _accumVolumeScale, _accumA[ab + _accumShellVolume] / _accumVolumeScale);
+                if (_asyncReadback)
+                    _bodyPoses[b].BuoyancyScale = CatchUp(_bodyPoses[b], _accumBodies[row].Center, (_stepId - _accumStep) * dt, up, p.TargetDensity, _accumA[ab + _accumContact], _accumA[ab + _accumBuoyN]);
+            }
+        }
+
+        /// <summary>
+        /// 这一步算出的浮力要乘的倍数：异步时把几步之前的结果修正到现在，同步时恒为 1。
+        /// Factor for the buoyancy of this step: brings results from a few steps ago up to now in async mode; always 1 when synchronous.
+        /// このステップの浮力に掛ける倍率。非同期時は数ステップ前の結果を現在に合わせる。同期時は常に 1。
+        /// </summary>
+        internal float BuoyancyScale(int body) => _asyncReadback && body < _bodyPoses.Length ? _bodyPoses[body].BuoyancyScale : 1f;
+
+        // 结果是 age 秒之前的。直接用的话，浮力像一根反应迟钝的弹簧，每弹一次都让物体多得一点能量，轻的浮体会越弹越高。
+        // 浸没深度 = 粒子数 ÷ 静止密度 ÷ 碰到水的宽度，按物体这期间升降了多少推算到现在。上升时再按现在的速度多减一些，当作阻尼：只推算位移不够稳，入水的头几步还没有结果，粒子又是一排一排地进出（所以越浅坡度越大）。系数 3 是实测定的。
+        // 几种情况不推算：下沉超过自身高度（当作瞬移）；下沉时碰到水的宽度不到物体的一半（空中擦到几颗水滴）；Push 物体四周都是水（升降不改变浮力，而它只数得到贴着自己的一圈粒子，看不出有多深）。Submerge 物体不能这样豁免，否则从高处扎进水里又会弹起来。
+        // The result is age seconds old. Used as it is, buoyancy acts like a spring that reacts late: every bounce adds a little energy, and light floating bodies bounce higher and higher.
+        // Submerged depth = particles / rest density / wetted width, extrapolated to now by how far the body has risen or sunk since. While rising, its current speed takes off some more, as damping: the displacement alone is not stable, as the first steps after entering the water have no result yet and particles come and go a whole row at a time (hence the steeper slope when shallow). The 3 is tuned by measurement.
+        // Not extrapolated: a body that sank by more than its own height (a teleport); a sinking body with less than half its width wet (a few droplets brushed in the air); a Push body with water all around it (moving doesn't change its buoyancy, and it only counts the ring of particles touching it, so the depth is unknown). Submerge bodies get no such exemption, or they bounce again after diving in from high up.
+        // 結果は age 秒前のもの。そのまま使うと浮力が遅れて効くばねになり、軽い浮体が弾み続ける。その間の上下移動から浸水の深さを現在まで外挿し、上昇中は現在の速度による減衰も加える。
+        private static float CatchUp(in BodyPose body, float2 centerThen, float age, float2 up, float restDensity, float contacts, float count)
+        {
+            float2 size = body.Size;
+            float height = math.dot(size, math.abs(up)), full = math.dot(size, math.abs(up.yx)), rise = math.dot(body.Center - centerThen, up);
+            if (count <= 0f || rise < -height) return 1f;
+            float spacing = 1f / math.sqrt(math.max(1e-4f, restDensity)), width = math.min(full, count * spacing), depth = count * spacing * spacing / width;
+            if (!body.Submerge && contacts * spacing > 1.7f * math.csum(size)) return 1f; // 1.7 × (宽 + 高) 是周长的 85%。 // 1.7 × (width + height) is 85% of the perimeter. // 周長の 85%。
+            rise += 3f * age * math.max(0f, math.dot(body.VelocitySum, up) / body.Colliders);
+            if (rise > 0f) return math.max(0f, 1f - (1f + spacing / depth) * rise / depth);
+            return width < 0.5f * full ? 1f : 1f - rise / depth;
+        }
+
+        private void CollectBodyPoses(in Liquid2DSolveContext ctx)
+        {
+            EnsureArray(ref _bodyPoses, ctx.DynamicBodyCount);
+            for (int b = 0; b < ctx.DynamicBodyCount; b++) _bodyPoses[b] = new BodyPose { Lower = float.MaxValue, Upper = float.MinValue, BuoyancyScale = 1f };
+            for (int i = 0; i < ctx.Colliders.Count; i++)
+            {
+                var c = ctx.Colliders.Colliders[i];
+                if (c.BodyIndex < 0) continue;
+                Liquid2DColliderMath.ComputeBounds(c, ctx.Colliders.Points, out float2 lower, out float2 upper);
+                ref var body = ref _bodyPoses[c.BodyIndex];
+                body.Lower = math.min(body.Lower, lower);
+                body.Upper = math.max(body.Upper, upper);
+                body.SizeSum += math.max(0f, upper - lower); // 没有顶点的形状，下界大于上界。 // A shape without points has lower > upper. // 頂点のない形状は下限 > 上限。
+                body.VelocitySum += c.Velocity;
+                body.Colliders++;
+                body.Submerge |= c.ColliderMode != 0;
             }
         }
 
@@ -809,8 +871,8 @@ namespace Fs.Liquid2D
         private int AccumRow(ILiquid2DForceReceiver body, int index)
         {
             if (_accumBodies == null) return -1;
-            if (index < _accumBodies.Count && ReferenceEquals(_accumBodies[index], body)) return index;
-            for (int i = 0; i < _accumBodies.Count; i++) if (ReferenceEquals(_accumBodies[i], body)) return i;
+            if (index < _accumBodies.Count && ReferenceEquals(_accumBodies[index].Receiver, body)) return index;
+            for (int i = 0; i < _accumBodies.Count; i++) if (ReferenceEquals(_accumBodies[i].Receiver, body)) return i;
             return -1;
         }
 
@@ -853,6 +915,7 @@ namespace Fs.Liquid2D
                 Recycle(_accumBodies);
                 _accumBodies = r.Bodies;
                 _accumVolumeScale = r.VolumeScale;
+                _accumStep = r.Step;
             }
 
             if (_killReqs.Count == 0) return;
@@ -888,7 +951,7 @@ namespace Fs.Liquid2D
                 if (slot < _slotSpawnStep.Length) _slotSpawnStep[slot] = step;
         }
 
-        private void Recycle(List<ILiquid2DForceReceiver> bodies)
+        private void Recycle(List<(ILiquid2DForceReceiver Receiver, float2 Center)> bodies)
         {
             if (bodies == null) return;
             bodies.Clear();
@@ -966,6 +1029,28 @@ namespace Fs.Liquid2D
                 store.velocities[slot] = _vel[slot];
                 store.colors[slot] = _col[slot];
                 store.lastMixTime[slot] = _lastMixA[slot];
+            }
+        }
+
+        /// <summary>
+        /// 从 GPU 切到 CPU 时，把渲染用的平滑密度、速度和泡沫也带回 store，画面才接得上；重置的话，下一步所有粒子都没有泡沫，整片液体会闪一帧。
+        /// When switching from GPU to CPU, brings the smoothed render density, speed and foam back into the store too, so the picture carries on; resetting them would leave every particle without foam on the next step, a one-frame flash.
+        /// GPU から CPU への切替時に描画用の平滑密度・速度・泡も store へ戻し、描画を連続させる（リセットすると 1 フレーム泡が消えて一瞬色が変わる）。
+        /// </summary>
+        internal void ReadbackRenderScalars(Liquid2DParticleStore store, List<int> pendingSpawns)
+        {
+            if (_renderScalars == null) return;
+            int cap = Mathf.Min(_capacity, store.Capacity);
+            EnsureArray(ref _rsA, cap);
+            if (!_noSyncReadback) _renderScalars.GetData(_rsA, 0, 0, cap);
+            else for (int s = 0; s < cap; s++) _rsA[s] = _newRenderScalars; // WebGPU 读不回来，只能重新开始。 // Can't be read back on WebGPU: start over. // WebGPU は回読不可のため初期化。
+            if (pendingSpawns != null)
+                foreach (int slot in pendingSpawns) if (slot < cap) _rsA[slot] = _newRenderScalars; // 还没上传的新粒子，GPU 上是旧值。 // Not uploaded yet: the GPU holds stale values. // 未アップロードのため GPU 上は古い値。
+            for (int slot = 0; slot < cap; slot++)
+            {
+                store.densities[slot] = _rsA[slot].x;
+                store.renderSpeeds[slot] = _rsA[slot].y;
+                store.renderFoam[slot] = _rsA[slot].z;
             }
         }
 

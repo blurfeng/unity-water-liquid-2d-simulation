@@ -129,12 +129,12 @@ namespace Fs.Liquid2D
 
         [SerializeField, LocalizationTooltip(
              "GPU 模式下，销毁区域与刚体受力的结果改为异步回读。关闭时（默认），场景里有销毁区域或动态刚体的话，主线程每个物理步都要等 GPU 算完。" +
-             "打开后不用等（只有 GPU 落后满 3 帧时才等一下），但结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的。WebGPU 只能异步，与本开关无关。",
+             "打开后不用等（只有 GPU 落后满 3 帧时才等一下），但结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的（浮力会按刚体这期间的移动修正，浮体照样停得住）。WebGPU 只能异步，与本开关无关。",
              "Under GPU mode, read dead-zone results and body forces back asynchronously. When off (default), the main thread waits for the GPU on every physics step " +
              "if the scene has dead zones or dynamic bodies. When on it doesn't wait (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering " +
-             "a dead zone, and bodies feel fluid forces from 1–3 frames ago. WebGPU is always asynchronous regardless of this switch.",
+             "a dead zone, and bodies feel fluid forces from 1–3 frames ago (buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest). WebGPU is always asynchronous regardless of this switch.",
              "GPU モードで破棄領域と剛体への力の結果を非同期で回読します。オフ（既定）では、破棄領域や動的剛体があると毎物理ステップでメインスレッドが GPU を待ちます。" +
-             "オンにすると待ちませんが（GPU が 3 フレーム分遅れた場合のみ待つ）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力）。WebGPU は本設定に関係なく常に非同期です。")]
+             "オンにすると待ちませんが（GPU が 3 フレーム分遅れた場合のみ待つ）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力。浮力はその間の剛体の移動量で補正され、浮体はきちんと静止します）。WebGPU は本設定に関係なく常に非同期です。")]
         private bool _gpuAsyncReadback;
 
         [SerializeField, LocalizationTooltip("重力加速度。", "Gravity acceleration.", "重力加速度。")]
