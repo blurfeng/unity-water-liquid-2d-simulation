@@ -207,9 +207,9 @@ namespace Fs.Liquid2D
         private bool _clearOnSceneLoad = true;
 
         [SerializeField, LocalizationTooltip(
-             "是否覆盖物理固定时间步长（fixedDeltaTime）。",
-             "Whether to override the physics fixed timestep (fixedDeltaTime).",
-             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。")]
+             "是否覆盖物理固定时间步长（fixedDeltaTime）。运行中关掉时恢复成覆盖之前的值。",
+             "Whether to override the physics fixed timestep (fixedDeltaTime). Turning it off while running restores the value from before the override.",
+             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。実行中にオフにすると上書き前の値へ戻ります。")]
         private bool overrideFixedTimestep;
 
         [SerializeField, Min(0.001f), LocalizationTooltip(
@@ -247,6 +247,13 @@ namespace Fs.Liquid2D
 
         // 第一个启用且 applyOnAwake 的实例，只用来提示重复。 // The first enabled auto-applying instance, only to report a second one. // 重複警告用の最初のインスタンス。
         private static Liquid2DPhysicsConfig _first;
+
+        // 覆盖固定步长之前的值（0 = 没有覆盖过）。静态的：场景重载后由新实例关掉覆盖时，也能回到真正的原值。
+        // The fixed timestep before it was overridden (0 = never). Static, so an instance from a reloaded scene still restores the real original.
+        // 上書き前の固定タイムステップ（0 = 未上書き）。静的なので、シーン再ロード後のインスタンスでも本来の値へ戻せます。
+        private static float _originalFixedDeltaTime;
+        // 本实例正在覆盖。没覆盖过的实例不去动别的实例或脚本设的值。 // This instance is overriding; one that never did leaves the value alone. // このインスタンスが上書き中か。
+        private bool _overridesFixedTimestep;
 
         private void Awake()
         {
@@ -296,10 +303,25 @@ namespace Fs.Liquid2D
             };
 
             if (overrideFixedTimestep && fixedTimestep > 0f)
+            {
+                if (_originalFixedDeltaTime <= 0f) _originalFixedDeltaTime = Time.fixedDeltaTime;
                 Time.fixedDeltaTime = fixedTimestep;
+                _overridesFixedTimestep = true;
+            }
+            else if (_overridesFixedTimestep)
+            {
+                // 0：另一个实例已经恢复过。 // 0: another instance has already restored it. // 0：別のインスタンスが復元済み。
+                if (_originalFixedDeltaTime > 0f) Time.fixedDeltaTime = _originalFixedDeltaTime;
+                _originalFixedDeltaTime = 0f;
+                _overridesFixedTimestep = false;
+            }
         }
 
 #if UNITY_EDITOR
+        // 关闭 Domain Reload 时静态字段会带进下一次 Play。 // Statics survive into the next Play when Domain Reload is off. // Domain Reload 無効時は静的フィールドが次の Play に残ります。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => _originalFixedDeltaTime = 0f;
+
         private void OnValidate()
         {
             if (applyOnAwake && Application.isPlaying)

@@ -145,7 +145,8 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
             Add(MessageType.None, "✓ " + string.Format(L("URP 资产：{0}", "URP asset: {0}", "URP アセット：{0}"), urpAsset.name));
-            CheckQualityLevels(urpAsset);
+            var liquidTags = SceneLiquidTags();
+            CheckQualityLevels(urpAsset, liquidTags);
 
             var renderers = GetRendererDataArray(urpAsset, out int defaultIndex);
             int liquidIndex = FindLiquidRendererIndex(renderers, defaultIndex);
@@ -171,6 +172,14 @@ namespace Fs.Liquid2D.Editor
                 ? L("（会一并创建缺少的渲染层）", " (also creates the missing rendering layers)", "（不足しているレンダリングレイヤーも作成）")
                 : "";
             CheckFeatures(liquidRenderer, layersReady, layerNote);
+            // With no Feature at all, CheckFeatures has already said so.
+            var missingTags = HasLiquidFeature(liquidRenderer) ? MissingTags(urpAsset, liquidTags) : new List<string>();
+            if (missingTags.Count > 0)
+                Add(MessageType.Warning, string.Format(L(
+                    "打开的场景里有喷射器使用 NameTag 为 {0} 的液体，但 {1} 上没有同名的 Liquid2DFeature，这些液体不会被渲染。请在 {1} 上添加同名的 Liquid2DFeature，或改描述符的 NameTag。",
+                    "Spawners in the open scenes use liquids with NameTag {0}, but {1} has no Liquid2DFeature with that NameTag, so those liquids are not rendered. Add one to {1}, or change the descriptor's NameTag.",
+                    "開いているシーンのスポナーが NameTag {0} の液体を使っていますが、{1} に同名の Liquid2DFeature がないため描画されません。{1} に同名の Liquid2DFeature を追加するか、記述子の NameTag を変更してください。"),
+                    string.Join(", ", missingTags), liquidRenderer.name));
             CheckCameras(renderers, defaultIndex, liquidIndex);
             CheckVolumes();
 
@@ -181,10 +190,11 @@ namespace Fs.Liquid2D.Editor
                 ObstructorLayerName, OccluderLayerName));
         }
 
-        private void CheckQualityLevels(RenderPipelineAsset current)
+        private void CheckQualityLevels(RenderPipelineAsset current, List<string> liquidTags)
         {
             var others = new List<string>();
             var configured = new List<string>();
+            var untagged = new List<string>();
             var levels = QualitySettings.names;
             for (int i = 0; i < levels.Length; i++)
             {
@@ -192,13 +202,23 @@ namespace Fs.Liquid2D.Editor
                 if (!asset) asset = GraphicsSettings.defaultRenderPipeline;
                 if (asset == current) continue;
                 // Levels already set up by an earlier run on that level no longer warn, so the warning can be cleared.
-                (IsConfigured(asset as UniversalRenderPipelineAsset) ? configured : others).Add(levels[i]);
+                var urp = asset as UniversalRenderPipelineAsset;
+                if (!IsConfigured(urp)) { others.Add(levels[i]); continue; }
+                var missing = MissingTags(urp, liquidTags);
+                if (missing.Count == 0) configured.Add(levels[i]);
+                else untagged.Add($"{levels[i]} ({asset.name}): {string.Join(", ", missing)}");
             }
             if (configured.Count > 0)
                 Add(MessageType.None, "✓ " + string.Format(L(
                     "质量等级 {0} 的渲染管线资产已配置好 Liquid2DFeature",
                     "Quality level(s) {0}: their render pipeline asset already has Liquid2DFeature set up",
                     "品質レベル {0} のレンダーパイプラインアセットは Liquid2DFeature 設定済み"), string.Join(", ", configured)));
+            if (untagged.Count > 0)
+                Add(MessageType.Warning, string.Format(L(
+                    "这些质量等级缺少打开的场景里用到的液体的 Liquid2DFeature，切到这些等级（或在用它们的平台上）看不到对应的液体。请给相机在这些等级下使用的 Renderer 添加同 NameTag 的 Liquid2DFeature：\n{0}",
+                    "These quality levels lack a Liquid2DFeature for liquids used in the open scenes, so those liquids are invisible on these levels (and on platforms that use them). Add Liquid2DFeatures with these NameTags to the renderers that the cameras use on these levels:\n{0}",
+                    "次の品質レベルには、開いているシーンで使う液体の Liquid2DFeature がなく、そのレベル（およびそれを使うプラットフォーム）では液体が表示されません。これらのレベルでカメラが使う Renderer に同じ NameTag の Liquid2DFeature を追加してください：\n{0}"),
+                    string.Join("\n", untagged)));
             if (others.Count == 0) return;
 
             Add(MessageType.Warning, string.Format(L(
@@ -217,6 +237,51 @@ namespace Fs.Liquid2D.Editor
             if (index < 0) return false;
             var features = renderers[index].rendererFeatures.OfType<Liquid2DFeature>().ToList();
             return features.Count > 0 && features.All(f => f.isActive && (f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null));
+        }
+
+        // NameTags of the liquids the spawners in the open scenes use. Untagged liquid is drawn by every Feature, so it is left out.
+        private static List<string> SceneLiquidTags()
+        {
+            var tags = new List<string>();
+            void Add(Liquid2DParticleDescriptor descriptor)
+            {
+                string tag = descriptor ? descriptor.RenderSettings?.NameTag : null;
+                if (!string.IsNullOrEmpty(tag) && !tags.Contains(tag)) tags.Add(tag);
+            }
+
+            foreach (var spawner in FindObjectsByType<Liquid2DSpawner>(FindObjectsSortMode.None))
+                foreach (var config in spawner.LiquidParticles)
+                    Add(config?.Descriptor);
+            foreach (var spawner in FindObjectsByType<Liquid2DRegionSpawner>(FindObjectsSortMode.None))
+            {
+                using var so = new SerializedObject(spawner);
+                var regions = so.FindProperty("spawnRegions");
+                for (int i = 0; i < regions.arraySize; i++)
+                {
+                    // Same choice as Liquid2DRegionSpawner.ResolveConfigs: the region's own list if overridden and not empty, else the shared one.
+                    var region = regions.GetArrayElementAtIndex(i);
+                    var list = region.FindPropertyRelative(nameof(Liquid2DSpawnRegion.Particles));
+                    if (!region.FindPropertyRelative(nameof(Liquid2DSpawnRegion.OverrideParticles)).boolValue || list.arraySize == 0) list = so.FindProperty("particles");
+                    for (int j = 0; j < list.arraySize; j++)
+                        Add(list.GetArrayElementAtIndex(j).FindPropertyRelative(nameof(Liquid2DParticleConfig.Descriptor)).objectReferenceValue as Liquid2DParticleDescriptor);
+                }
+            }
+            return tags;
+        }
+
+        // The tags with no Liquid2DFeature on a renderer the open scenes' cameras use with this asset. The current asset's liquid renderer counts
+        // too: a camera that does not use it is reported on its own.
+        // Unticked Features count as present here: they are reported on their own.
+        private static List<string> MissingTags(UniversalRenderPipelineAsset asset, List<string> tags)
+        {
+            var renderers = GetRendererDataArray(asset, out int defaultIndex);
+            var inUse = new HashSet<int>();
+            foreach (var camera in FindObjectsByType<Camera>(FindObjectsSortMode.None))
+                if (TryGetRendererIndex(camera, renderers, defaultIndex, out int index)) inUse.Add(index);
+            if (inUse.Count == 0 || asset == GetCurrentUrpAsset()) inUse.Add(FindLiquidRendererIndex(renderers, defaultIndex));
+            var present = inUse.Where(i => i >= 0 && i < renderers.Length && renderers[i])
+                .SelectMany(i => renderers[i].rendererFeatures.OfType<Liquid2DFeature>()).Select(f => f.NameTag).ToList();
+            return tags.Where(t => !present.Contains(t)).ToList();
         }
 
         // Returns whether both liquid layers exist or can be created, i.e. whether mask fixes can be offered.
@@ -352,13 +417,7 @@ namespace Fs.Liquid2D.Editor
 
             foreach (var camera in cameras)
             {
-                var data = camera.GetComponent<UniversalAdditionalCameraData>();
-                // Overlay cameras draw on top of a base camera and are not given the liquid renderer.
-                if (data && data.renderType != CameraRenderType.Base) continue;
-
-                int index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
-                // URP falls back to the default renderer for -1 and for invalid indices.
-                if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
+                if (!TryGetRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
                 var renderer = index >= 0 && index < renderers.Length ? renderers[index] : null;
                 if (index == liquidIndex || HasLiquidFeature(renderer))
                 {
@@ -387,6 +446,16 @@ namespace Fs.Liquid2D.Editor
                 Add(MessageType.None, "✓ " + string.Format(L("相机 {0}：Renderer 正确", "Camera(s) {0}: renderer OK",
                     "カメラ {0}：Renderer OK"), string.Join(", ", ok)));
             }
+        }
+
+        // The renderer a camera uses; false for Overlay cameras, which draw on top of a base camera and are not given the liquid renderer.
+        private static bool TryGetRendererIndex(Camera camera, ScriptableRendererData[] renderers, int defaultIndex, out int index)
+        {
+            var data = camera.GetComponent<UniversalAdditionalCameraData>();
+            index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
+            // URP falls back to the default renderer for -1 and for invalid indices.
+            if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
+            return !data || data.renderType == CameraRenderType.Base;
         }
 
         private void CheckVolumes()
