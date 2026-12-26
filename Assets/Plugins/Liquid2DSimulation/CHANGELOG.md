@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.7.0] - 2026-12-27
 ### Added
 - `Liquid2DSimulation.GpuAsyncReadback`, and the matching switch on `Liquid2DPhysicsConfig` (off by default). In GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. With this on it no longer waits unless the GPU falls 3 frames behind, and the results arrive up to 3 frames late instead: particles vanish a few frames after entering a dead zone, and rigidbodies feel the fluid forces of a few frames ago. Buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest, only with fewer bounces than when it is off, and they rise from deep water a little more slowly; very light bodies with `Push` colliders bob a little more. On a Galaxy A05s with 2,000 particles, one dead zone and one body, the main thread went from 43 ms to 22 ms per frame (the GPU of such a phone runs about 3 frames behind, so some waiting remains), and the frame rate from 23 to 29 fps. WebGPU always works this way.
 - `Liquid2DBodyForce.BuoyancyScale`, for your own `ILiquid2DForceReceiver` if it computes buoyancy: multiply the buoyancy by it, as `Liquid2DRigidbodyBridge` does. It corrects forces that arrive late (`GpuAsyncReadback`, WebGPU) and is 1 otherwise.
