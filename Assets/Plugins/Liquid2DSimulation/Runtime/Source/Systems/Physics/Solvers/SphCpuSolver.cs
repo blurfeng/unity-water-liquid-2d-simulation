@@ -51,6 +51,7 @@ namespace Fs.Liquid2D
 
             var store = ctx.Store;
             EnsureCapacity(store.Capacity);
+            store.SavePreviousPositions(ctx.RenderInterpolation);
 
             int substeps = math.max(1, p.Substeps);
             float subDt = dt / substeps;

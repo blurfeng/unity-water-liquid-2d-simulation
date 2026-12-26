@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 
@@ -39,6 +40,13 @@ namespace Fs.Liquid2D
         internal NativeArray<float> lastMixTime;
         internal NativeArray<int> versions;
         internal NativeArray<byte> alive;        // 1=存活，0=空闲。 // 1=alive, 0=free. // 1=生存, 0=空き。
+
+        // 渲染插值用，第一次打开时才分配：上一步的位置，和这一帧画面用的位置。 // For render interpolation, allocated when first turned on: the previous step's positions and this frame's positions for rendering. // 描画補間用（初めてオンにした時に確保）。
+        private NativeArray<float2> _previousPositions, _interpolatedPositions;
+        private bool _hasPrevious, _interpolated;
+
+        /// <summary>画面用的位置：渲染插值生效时在两步之间，否则就是 <see cref="positions"/>。 // Positions to draw: between two steps while render interpolation is in effect, otherwise <see cref="positions"/>. // 描画用の位置。</summary>
+        internal NativeArray<float2> RenderPositions => _interpolated ? _interpolatedPositions : positions;
 
         // 托管栈：只在主线程用；不用 NativeList，免得依赖 2022.3 URP 不自带的 com.unity.collections。 // Managed stack: main thread only; not a NativeList, so no dependency on com.unity.collections (not pulled in by URP on 2022.3). // マネージドスタック：メインスレッドのみ。NativeList を使わず com.unity.collections に依存しない。
         private readonly Stack<int> _freeIndices = new Stack<int>(); // 高水位线以下的空闲 slot 栈。 // free-slot stack below the high-water mark. // 高水位線以下の空きスロットスタック。
@@ -122,6 +130,7 @@ namespace Fs.Liquid2D
             Grow(ref lastMixTime, newCap);
             Grow(ref versions, newCap);
             Grow(ref alive, newCap);
+            if (_previousPositions.IsCreated) { Grow(ref _previousPositions, newCap); Grow(ref _interpolatedPositions, newCap); }
             _capacity = newCap;
         }
 
@@ -149,9 +158,8 @@ namespace Fs.Liquid2D
                 idx = _highWater++;
             }
 
-            positions[idx] = position;
+            Teleport(idx, position);
             velocities[idx] = velocity;
-            predicted[idx] = position;
             colors[idx] = color;
             colorsNext[idx] = color;
             radii[idx] = radius;
@@ -234,7 +242,7 @@ namespace Fs.Liquid2D
             return new Color(c.x, c.y, c.z, c.w);
         }
 
-        public void SetPosition(Liquid2DParticleHandle h, float2 p) { if (IsAlive(h)) { positions[h.Index] = p; predicted[h.Index] = p; } }
+        public void SetPosition(Liquid2DParticleHandle h, float2 p) { if (IsAlive(h)) Teleport(h.Index, p); }
         public void SetVelocity(Liquid2DParticleHandle h, float2 v) { if (IsAlive(h)) velocities[h.Index] = v; }
         public void AddVelocity(Liquid2DParticleHandle h, float2 dv) { if (IsAlive(h)) velocities[h.Index] += dv; }
         public void SetColor(Liquid2DParticleHandle h, Color c)
@@ -247,6 +255,45 @@ namespace Fs.Liquid2D
         public void SetLifetimeEnd(Liquid2DParticleHandle h, float absoluteEnd) { if (IsAlive(h)) lifetimeEnd[h.Index] = absoluteEnd; }
 
         #endregion
+
+        // 直接放到某处：画面用的位置一起改，免得从原来的地方（或上一个用这个 slot 的粒子那里）拖过来一截。
+        // Place a particle somewhere: the render positions follow, so it isn't drawn sliding over from where it (or the slot's previous particle) was.
+        // 粒子を直接配置。描画用の位置も合わせ、元の場所から滑って見えるのを防ぐ。
+        private void Teleport(int idx, float2 p)
+        {
+            positions[idx] = p;
+            predicted[idx] = p;
+            if (_previousPositions.IsCreated) { _previousPositions[idx] = p; _interpolatedPositions[idx] = p; }
+        }
+
+        /// <summary>
+        /// CPU 求解前调用：<paramref name="keep"/> 为 true 时留一份当前位置。求解后、下一次 <see cref="InterpolatePositions"/> 之前，画面用最新位置。
+        /// Called before the CPU solve: keeps a copy of the current positions when <paramref name="keep"/> is true. After the solve the latest positions are drawn until the next <see cref="InterpolatePositions"/>.
+        /// CPU の求解前に呼ぶ。<paramref name="keep"/> が true なら現在の位置を保存する。
+        /// </summary>
+        internal void SavePreviousPositions(bool keep)
+        {
+            _interpolated = false;
+            _hasPrevious = keep;
+            if (!keep) return;
+            if (!_previousPositions.IsCreated)
+            {
+                _previousPositions = new NativeArray<float2>(_capacity, Allocator.Persistent);
+                _interpolatedPositions = new NativeArray<float2>(_capacity, Allocator.Persistent);
+            }
+            NativeArray<float2>.Copy(positions, _previousPositions, _highWater);
+        }
+
+        /// <summary>算出画面用的位置：0=上一步，1=这一步。 // Compute the positions to draw: 0 = previous step, 1 = current step. // 描画用の位置を計算（0=前ステップ、1=現ステップ）。</summary>
+        internal void InterpolatePositions(float t)
+        {
+            _interpolated = t < 1f && _hasPrevious;
+            if (!_interpolated) return;
+            new InterpolatePositionsJob
+            {
+                Previous = _previousPositions, Current = positions, Count = _highWater, T = t, Result = _interpolatedPositions,
+            }.Run();
+        }
 
         /// <summary>
         /// 混色双缓冲交换（颜色已写入 colorsNext 后调用）。
@@ -276,6 +323,7 @@ namespace Fs.Liquid2D
             if (lastMixTime.IsCreated) lastMixTime.Dispose();
             if (versions.IsCreated) versions.Dispose();
             if (alive.IsCreated) alive.Dispose();
+            if (_previousPositions.IsCreated) { _previousPositions.Dispose(); _interpolatedPositions.Dispose(); }
         }
     }
 }

@@ -175,6 +175,9 @@ namespace Fs.Liquid2D
         /// GPU モード：破棄フラグと剛体への力を非同期で回読。その場合 <see cref="KillFlags"/> は設定されず、回収する粒子は数フレーム後にソルバーから渡される。CPU では無視。
         /// </summary>
         public bool GPUAsyncReadback;
+
+        /// <summary>求解前留一份当前位置，供画面在两步之间插值，见 <see cref="Liquid2DSimulation.RenderInterpolation"/>。 // Keep a copy of the positions before solving, so the picture can be interpolated between two steps; see <see cref="Liquid2DSimulation.RenderInterpolation"/>. // 描画補間のため、解く前の位置を保存する。</summary>
+        public bool RenderInterpolation;
     }
 
     /// <summary>

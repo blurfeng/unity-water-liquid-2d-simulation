@@ -134,6 +134,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
 - `ClearOnSceneLoad`（默认开启）：以 Single 模式加载场景时清空上一个场景的粒子，Additive 加载不清空。在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
 - `MaxStepsPerFrame`（默认 3）：每个渲染帧最多求解几个物理步，超出的跳过，过载时流体变慢动作而不是卡死；0 不限。
+- `RenderInterpolation`：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。
 - `Substeps`（越大越稳越慢；默认步长下至少用 2）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率。
 - 调试：`Liquid2DDebugGizmos`、`Liquid2DDebugParticleDisplay` 可绕过渲染管线直接查看粒子。
 
@@ -258,6 +259,7 @@ These settings are **global** and carry over to scenes without the component; ke
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
 - `ClearOnSceneLoad` (on by default): loading a scene in Single mode clears the previous scene's particles; Additive loads keep them. Particles spawned in the new scene's `Awake` / `OnEnable` are cleared too, so spawn them in `Start`.
 - `MaxStepsPerFrame` (default 3): max physics steps solved per rendered frame; extra steps are skipped so an overloaded fluid slows down instead of freezing. 0 = unlimited.
+- `RenderInterpolation`: render interpolation (off by default). Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster, or when Fixed Timestep was raised to save power. When on, the picture moves between the positions of the last two physics steps, so it advances every frame, but is one physics step behind (20 ms by default). Only the picture is affected; collisions, forces and `GetPosition` stay the same. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.
 - `Substeps` (more = stabler and slower; at least 2 at the default timestep), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate.
 - Debugging: `Liquid2DDebugGizmos` and `Liquid2DDebugParticleDisplay` show particles without the rendering pipeline.
 
@@ -382,6 +384,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
 - `ClearOnSceneLoad`（既定オン）：Single モードでシーンをロードすると前のシーンのパーティクルをクリアし、Additive ロードでは保持します。新シーンの `Awake` / `OnEnable` で生成したパーティクルも消えるため、`Start` で生成してください。
 - `MaxStepsPerFrame`（既定 3）：1 描画フレームあたりに解く物理ステップの上限。超過分はスキップし、過負荷時は止まらずスローモーションになります。0 で無制限。
+- `RenderInterpolation`：描画補間（既定オフ）。パーティクルは物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面や、省電力のために Fixed Timestep を大きくした場合は流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間して毎フレーム動きますが、描画が 1 物理ステップ（既定 20 ミリ秒）遅れます。影響するのは描画だけで、衝突・力・`GetPosition` は変わりません。液体に浮く・触れるリジッドボディは `Rigidbody2D` の `Interpolate` もオンにしてください。オフのままだと物体と水面が 1 ステップずれます。
 - `Substeps`（多いほど安定し重い。既定のステップでは 2 以上）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きできます。
 - デバッグ：`Liquid2DDebugGizmos` と `Liquid2DDebugParticleDisplay` で描画パイプラインを通さずにパーティクルを確認できます。
 

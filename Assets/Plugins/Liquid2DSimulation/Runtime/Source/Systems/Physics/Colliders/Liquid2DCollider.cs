@@ -62,6 +62,9 @@ namespace Fs.Liquid2D
         // 缓存的力接收者（同物体或父级，OnEnable 解析）。 // Cached force receiver (same object or parent; resolved on enable). // 力レシーバーのキャッシュ。
         private ILiquid2DForceReceiver _forceReceiver;
 
+        // 所在的刚体（同物体或父级，OnEnable 解析），可能没有。 // The rigidbody this belongs to (same object or parent; resolved on enable), if any. // 所属する剛体（ない場合もある）。
+        private Rigidbody2D _body;
+
         // 碰撞器线速度跟踪（上一帧世界中心 + 是否已记录），用于淹没模式按运动排开流体。
         // Collider linear-velocity tracking (previous world center + recorded flag), used in Submerge mode to displace fluid by motion.
         // コライダー線速度の追跡（前フレームのワールド中心 + 記録フラグ）。水没モードで運動により流体を排除するために使用。
@@ -116,8 +119,12 @@ namespace Fs.Liquid2D
         {
             CachedTransform = transform;
             _forceReceiver = GetComponentInParent<ILiquid2DForceReceiver>();
+            _body = GetComponentInParent<Rigidbody2D>();
             Liquid2DColliderRegistry.Register(this);
         }
+
+        // 拆下来或换到别的刚体下面时重新找。 // Look it up again when detached or moved under another body. // 取り外しや付け替え時に再取得。
+        private void OnTransformParentChanged() => _body = GetComponentInParent<Rigidbody2D>();
 
         protected virtual void OnDisable()
         {
@@ -136,7 +143,7 @@ namespace Fs.Liquid2D
         public float2 ComputeVelocity()
         {
             EnsureInitialized();
-            float2 c = WorldCenter;
+            float2 c = PhysicsPose.Apply(WorldCenter);
             float2 vel = float2.zero;
             float dt = Time.fixedDeltaTime;
             float now = Time.fixedTime;
@@ -198,6 +205,45 @@ namespace Fs.Liquid2D
             Vector3 x = t.right;
             return Mathf.Atan2(x.y, x.x);
         }
+
+        /// <summary>
+        /// 把按 transform 算出的世界坐标换成刚体真正的物理位置。刚体开了 Interpolate 或 Extrapolate 时，物理步里读到的 transform 是上一帧画面的位置，
+        /// 直接用的话流体碰到的是错位的物体，速度也忽大忽小，浮体会越弹越高。没开时不做任何改动。
+        /// Maps world coordinates computed from the transform to the rigidbody's real physics pose. With Interpolate or Extrapolate on, the transform read in a physics step is the pose
+        /// drawn last frame; used as it is, the liquid would touch a displaced body with a jittery velocity, and floating bodies would bounce too high. Changes nothing when off.
+        /// transform から求めたワールド座標を、剛体の本来の物理姿勢に変換する。Interpolate / Extrapolate がオンだと、物理ステップで読む transform は前フレームの描画姿勢になるため。オフなら何もしない。
+        /// </summary>
+        internal readonly struct PoseFix
+        {
+            public readonly bool Active;
+            public readonly float Angle;
+            private readonly float2 _from, _to;
+
+            public PoseFix(Rigidbody2D body)
+            {
+                Active = true;
+                Vector3 p = body.transform.position;
+                _from = new float2(p.x, p.y);
+                _to = body.position;
+                // shortcut: 翻面（绕 X 或 Y 轴转 180°）的物体只校正位置，角度仍取画面上的，最多差一步转过的角度：它们的 body.rotation 和平面内的角度差一个说不准的常数。要支持自转很快的翻面物体时，再记下这个常数。
+                // shortcut: objects flipped over (180° around X or Y) only get their position corrected; the angle stays the drawn one, off by at most one step of rotation, because their body.rotation differs from the in-plane angle by an unknown constant. Record that constant if fast-spinning flipped objects ever matter.
+                // shortcut: 裏返した物体は位置のみ補正し、角度は描画のまま（誤差は最大 1 ステップ分の回転）。body.rotation と平面内の角度の差が不明なため。
+                Angle = body.transform.forward.z < 0f ? 0f : math.radians(Mathf.DeltaAngle(body.transform.eulerAngles.z, body.rotation));
+            }
+
+            public float2 Apply(float2 p)
+            {
+                if (!Active) return p;
+                math.sincos(Angle, out float s, out float c);
+                float2 d = p - _from;
+                return _to + new float2(c * d.x - s * d.y, s * d.x + c * d.y);
+            }
+        }
+
+        // transform 是画面上的位置，不是物理位置。没参与模拟的刚体没有插值，以 transform 为准。 // The transform holds the drawn pose, not the physics pose. Bodies left out of the simulation aren't interpolated; their transform is right. // transform が描画姿勢か（シミュレーション対象外の剛体は補間されない）。
+        internal bool ReadsDrawnPose => _body && _body.interpolation != RigidbodyInterpolation2D.None && _body.simulated;
+
+        internal PoseFix PhysicsPose => ReadsDrawnPose ? new PoseFix(_body) : default;
 
         protected float2 WorldCenter => new float2(CachedTransform.position.x, CachedTransform.position.y);
     }

@@ -70,6 +70,7 @@ namespace Fs.Liquid2D
         private static readonly int _impulseScale = Shader.PropertyToID("impulseScale");
         private static readonly int _volumeScale = Shader.PropertyToID("volumeScale");
         private static readonly int _numCopy = Shader.PropertyToID("numCopy");
+        private static readonly int _interpolation = Shader.PropertyToID("interpolation");
         // CopyGrow1..4 的源/目标缓冲名，按每元素 float 数索引（下标 = floats-1）。 // CopyGrow1..4 src/dst names, indexed by floats-1. // コピー元/先。
         private static readonly int[] _copySrc =
             { Shader.PropertyToID("CopySrc1"), Shader.PropertyToID("CopySrc2"), Shader.PropertyToID("CopySrc3"), Shader.PropertyToID("CopySrc4") };
@@ -93,7 +94,7 @@ namespace Fs.Liquid2D
         private readonly bool _valid;
 
         private readonly int _kSpawn, _kScatterColor, _kExternal, _kClearGrid, _kCount, _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kScatter,
-            _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone;
+            _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kInterpolate;
         private readonly int[] _allKernels;
         // 扩容拷贝核（不进 _allKernels：只绑自己的 CopySrc/CopyDst）。 // Grow-copy kernels (not in _allKernels; bind only their own CopySrc/CopyDst). // 扩容コピーカーネル。
         private readonly int[] _kCopyGrow;
@@ -116,6 +117,12 @@ namespace Fs.Liquid2D
         // 渲染用平滑标量 float3 (x=密度, y=速度, z=Impact 冲击泡沫累加器 F)（EMA/累加，渐变渲染直读）。合并为单缓冲以规避 D3D11 每 kernel 8 UAV 上限（ScatterSpawn 触顶）。 // Render-only smoothed scalars float3 (x=density, y=speed, z=Impact accumulator F), merged into one buffer to stay within D3D11's 8-UAV-per-kernel limit. // レンダー用平滑スカラー float3。
         private ComputeBuffer _renderScalars;
         private ComputeBuffer _radii, _invMass, _typeId, _groupId;
+        // 渲染插值用（slot 索引，打开时才建）：上一步的位置，和这一帧画面用的位置。每步、每帧整段重写，扩容时不用搬。
+        // For render interpolation (slot-indexed, created only when on): the previous step's positions and this frame's positions for rendering. Fully rewritten every step and frame, so nothing to carry over on grow.
+        // 描画補間用（slot 索引、オンの時のみ作成）：前ステップの位置とこのフレームの描画位置。毎回全体を書き直すため拡張時の引継ぎは不要。
+        private ComputeBuffer _previousPositions, _renderPositions;
+        private int _previousCount;  // _previousPositions 里有几个 slot，0 = 没有上一步的位置。 // Slots held in _previousPositions; 0 = no previous positions. // _previousPositions の slot 数（0 = なし）。
+        private bool _interpolated;  // 画面用 _renderPositions，否则用 _positions。 // Draw _renderPositions instead of _positions. // 描画に _renderPositions を使うか。
         // count 级。 // count-level.
         private ComputeBuffer _active, _bucketOf, _killFlags;
         // 按桶排好序的粒子数据（count 级），邻居循环只读它们。 // Particle data in bucket order (count-level), the only data neighbor loops read. // バケット順の粒子データ（近傍ループ用）。
@@ -247,12 +254,13 @@ namespace Fs.Liquid2D
             _kMix = Find("MixColor");
             _kCopyColor = Find("CopyColor");
             _kDeadZone = Find("DeadZoneKill");
+            _kInterpolate = Find("InterpolatePositions");
             _kCopyGrow = new[] { Find("CopyGrow1"), Find("CopyGrow2"), Find("CopyGrow3"), Find("CopyGrow4") };
 
             _allKernels = new[]
             {
                 _kSpawn, _kScatterColor, _kExternal, _kClearGrid, _kCount, _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kScatter,
-                _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone,
+                _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kInterpolate,
             };
             _valid = Mathf.Min(SystemInfo.maxComputeBufferInputsVertex, DebugMaxVertexBuffers) >= _vertexBufferCount &&
                      System.Array.TrueForAll(_allKernels, IsKernelSupported) && System.Array.TrueForAll(_kCopyGrow, IsKernelSupported);
@@ -306,6 +314,18 @@ namespace Fs.Liquid2D
             DispatchRecolors(ctx, store);
 
             if (count <= 0 || dt <= 0f) { _lastCount = 0; return; }
+
+            // 渲染插值：留一份这一步之前的位置。放在生成之后，新粒子、复用的 slot、扩容和刚从 CPU 切过来的都已是正确的位置。
+            // Render interpolation: keep the positions from before this step. After the spawns, so new particles, reused slots, grown buffers and a switch from CPU all hold the right positions already.
+            // 描画補間：このステップ前の位置を保存。生成処理の後なので、新粒子・再利用 slot・バッファ拡張・CPU からの切替でも正しい位置になる。
+            _interpolated = false;
+            _previousCount = ctx.RenderInterpolation ? store.HighWater : 0;
+            if (_previousCount > 0)
+            {
+                Ensure(ref _previousPositions, _capacity, 8);
+                _cs.SetInt(_numCopy, _previousCount);
+                GrowCopy(_positions, _previousPositions, 2, _previousCount);
+            }
 
             int numTypes = Mathf.Max(1, ctx.Materials.IsCreated ? ctx.Materials.Length : 1);
             int numColliders = ctx.Colliders.IsCreated ? ctx.Colliders.Count : 0;
@@ -511,6 +531,20 @@ namespace Fs.Liquid2D
             _cs.SetBuffer(k, _copySrc[floats - 1], src);
             _cs.SetBuffer(k, _copyDst[floats - 1], dst);
             _cs.Dispatch(k, Groups(n), 1, 1);
+        }
+
+        /// <summary>算出画面用的位置：0=上一步，1=这一步。每个渲染帧调用一次。 // Compute the positions to draw: 0 = previous step, 1 = current step. Called once per rendered frame. // 描画用の位置を計算（0=前ステップ、1=現ステップ）。描画フレームごとに 1 回呼ぶ。</summary>
+        internal void InterpolatePositions(float t)
+        {
+            _interpolated = t < 1f && _previousCount > 0 && _lastCount > 0;
+            if (!_interpolated) return;
+            Ensure(ref _renderPositions, _previousPositions.count, 8);
+            _cs.SetBuffer(_kInterpolate, _copySrc[1], _previousPositions);
+            _cs.SetBuffer(_kInterpolate, _positions1, _positions);
+            _cs.SetBuffer(_kInterpolate, _copyDst[1], _renderPositions);
+            _cs.SetInt(_numCopy, _previousCount);
+            _cs.SetFloat(_interpolation, t);
+            _cs.Dispatch(_kInterpolate, Groups(_previousCount), 1, 1);
         }
 
         // 清零的复用零数组（仅 ClearSlotBuffers 使用）。 // Reused zero arrays (ClearSlotBuffers only). // ゼロ配列（再利用）。
@@ -964,15 +998,15 @@ namespace Fs.Liquid2D
         private void DropImpulses() { _impulseReqs.Clear(); _accumBodies = null; }
 
         /// <summary>
-        /// 供渲染层直读 GPU 缓冲（DrawProcedural）。返回的缓冲在物理 Step 后保持有效。
-        /// For the render layer to read GPU buffers directly (DrawProcedural). Buffers stay valid after the physics Step.
+        /// 供渲染层直读 GPU 缓冲（DrawProcedural）。返回的缓冲在物理 Step 后保持有效。渲染插值生效时，positions 是两步之间的位置。
+        /// For the render layer to read GPU buffers directly (DrawProcedural). Buffers stay valid after the physics Step. While render interpolation is in effect, positions lie between two steps.
         /// 描画層が GPU バッファを直読するため。
         /// </summary>
         public bool TryGetRenderBuffers(out ComputeBuffer positions, out ComputeBuffer colors, out ComputeBuffer radii,
             out ComputeBuffer typeIds, out ComputeBuffer activeIndices, out ComputeBuffer velocities,
             out ComputeBuffer renderScalars, out int count)
         {
-            positions = _positions; colors = _colors; radii = _radii; typeIds = _typeId; activeIndices = _active;
+            positions = _interpolated ? _renderPositions : _positions; colors = _colors; radii = _radii; typeIds = _typeId; activeIndices = _active;
             velocities = _velocities;
             // 渲染读平滑后的标量 float3 (x=密度, y=速度, z=Impact 冲击泡沫累加器 F)，非物理原始 _densities（float2）/ _velocities（float2）。 // render reads the smoothed scalars float3 (x=density, y=speed, z=Impact accumulator F), not the raw physics buffers. // 平滑スカラーを返す。
             renderScalars = _renderScalars;
@@ -1073,7 +1107,7 @@ namespace Fs.Liquid2D
         {
             void R(ComputeBuffer b) => b?.Release();
             R(_positions); R(_predicted); R(_velocities); R(_densities); R(_renderScalars); R(_colors); R(_colorsNext); R(_lastMix);
-            R(_radii); R(_invMass); R(_typeId); R(_groupId);
+            R(_radii); R(_invMass); R(_typeId); R(_groupId); R(_previousPositions); R(_renderPositions);
             R(_active); R(_bucketOf); R(_killFlags); R(_counts); R(_cellStart); R(_blockSums);
             R(_sortedSlots); R(_sortedPositions); R(_sortedDensities); R(_sortedVelocities);
             R(_materials); R(_mixDatas); R(_renderGradientKBuf); R(_renderDynamicFoamParamsBuf); R(_renderPersistenceLutBuf); R(_colliders); R(_points); R(_forceFields);

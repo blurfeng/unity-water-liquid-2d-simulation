@@ -123,6 +123,25 @@ namespace Fs.Liquid2D
         /// </summary>
         public static bool GpuAsyncReadback { get; set; }
 
+        /// <summary>
+        /// 渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高时流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。
+        /// 代价是画面比物理晚一个物理步（默认 20 毫秒），并多占一点显存或内存。只影响画面：<see cref="GetPosition"/>、碰撞和刚体受力不变。
+        /// 可随时切换，打开后从下一个物理步起生效。与液体接触的刚体请把 Rigidbody2D 的 Interpolate 也打开，否则物体和水面会差一步。
+        /// Render interpolation (off by default). Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster. When on, the picture
+        /// moves between the positions of the last two physics steps, so it advances every frame. In return it is one physics step behind (20 ms by default) and takes a little more memory.
+        /// Only the picture is affected: <see cref="GetPosition"/>, collisions and body forces are unchanged. Can be switched at any time; turning it on takes effect from the next physics step.
+        /// Also turn on Interpolate on the Rigidbody2D of bodies touching the liquid, or they and the surface are one step apart.
+        /// 描画補間（既定オフ）。粒子は物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面では流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間し、毎フレーム動きます。
+        /// 代わりに描画が 1 物理ステップ（既定 20 ミリ秒）遅れ、メモリを少し多く使います。影響するのは描画だけで、<see cref="GetPosition"/>・衝突・剛体への力は変わりません。
+        /// いつでも切替可能で、オンにすると次の物理ステップから有効です。液体に触れる剛体は Rigidbody2D の Interpolate もオンにしてください（オフのままだと物体と水面が 1 ステップずれます）。
+        /// </summary>
+        public static bool RenderInterpolation { get; set; }
+
+        // 上次求解的物理时刻与步长，用来算画面该落在两步之间的哪里。用 double：开了几小时后 float 的精度不够。
+        // Fixed time and timestep of the last solved step, to place the picture between two steps. Doubles: floats get too coarse after a few hours.
+        // 直前に解いたステップの時刻と刻み幅（描画補間用）。数時間後に float では精度が足りないため double。
+        private double _solvedTime, _solvedDt = 1.0;
+
         private Liquid2DParticleStore _store;
         private ILiquid2DSolver _solver;
 
@@ -660,7 +679,21 @@ namespace Fs.Liquid2D
 
         #region Tick 求解驱动 // 解法駆動
 
-        private void Update() => CollectAsyncReadbacks();
+        private void Update()
+        {
+            CollectAsyncReadbacks();
+            InterpolateRenderPositions();
+        }
+
+        // 算出这一帧画面用的粒子位置。被跳过的物理步不更新 _solvedTime，比例自然到 1（最新位置）；暂停时比例不变，画面停住。
+        // Compute this frame's particle positions for rendering. Skipped steps don't update _solvedTime, so the ratio reaches 1 (latest positions); while paused it stays put and so does the picture.
+        // このフレームの描画位置を計算。スキップされたステップでは比率が 1（最新位置）になり、一時停止中は比率も描画も変わらない。
+        private void InterpolateRenderPositions()
+        {
+            float t = RenderInterpolation ? (float)math.saturate((Time.timeAsDouble - _solvedTime) / _solvedDt) : 1f;
+            if (_solver is SphGpuSolver gpu) gpu.InterpolatePositions(t);
+            else _store.InterpolatePositions(t);
+        }
 
         // 取回 GPU 已完成的异步回读，回收落入销毁区域的粒子。每帧都要取（结果只保留一帧），物理步开头再取一次，让它们不再进这一步的活动表。
         // Collect finished async readbacks and recycle particles inside dead zones. Runs every frame (results last one frame) and again at the start of a physics step, so those particles stay out of its active list.
@@ -749,6 +782,7 @@ namespace Fs.Liquid2D
                 GPUPendingSpawns = _gpuPendingSpawns,
                 GPUPendingRecolors = _gpuPendingRecolors,
                 GPUAsyncReadback = GpuAsyncReadback,
+                RenderInterpolation = RenderInterpolation,
             };
 
             // try/finally 确保即使 Step 抛异常也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if Step throws. // 例外時もバッファ解放。
@@ -756,6 +790,8 @@ namespace Fs.Liquid2D
             {
                 if (_solver == null) return;
                 _solver.Step(ctx, Params, Time.fixedDeltaTime);
+                _solvedTime = Time.fixedTimeAsDouble;
+                _solvedDt = Time.fixedDeltaTime;
 
                 // 增量上传列表本帧已消费，清空。 // Pending spawn list consumed this frame; clear. // 消費したのでクリア。
                 _gpuPendingSpawns.Clear();
@@ -955,6 +991,9 @@ namespace Fs.Liquid2D
         /// GPU mode: lets the render layer read resident GPU buffers directly (DrawProcedural). Returns true only when the
         /// GPU solver is active and has particles. Buffers are slot-indexed; use activeIndices to indirect.
         /// GPU モード：常駐 GPU バッファを直読するため。
+        /// <see cref="RenderInterpolation"/> 打开时 positions 是画面用的位置（在两步之间），而且每帧可能是不同的缓冲，请每帧重新取。
+        /// With <see cref="RenderInterpolation"/> on, positions are the ones to draw (between two steps) and may be a different buffer each frame, so fetch it every frame.
+        /// <see cref="RenderInterpolation"/> がオンの場合、positions は描画用（2 ステップの間）で、フレームごとに別のバッファになり得るため毎フレーム取得してください。
         /// </summary>
         public static bool TryGetRenderBuffers(out ComputeBuffer positions, out ComputeBuffer colors,
             out ComputeBuffer radii, out ComputeBuffer typeIds, out ComputeBuffer activeIndices,
@@ -1049,6 +1088,7 @@ namespace Fs.Liquid2D
             ColorMixMode = Liquid2DColorMixMode.Oklab;
             _gpuReadbackToStore = false;
             GpuAsyncReadback = false;
+            RenderInterpolation = false;
         }
 
         // 编辑器中「Play 模式下重新编译脚本」会触发域重载（domain reload）。本单例是运行时创建的

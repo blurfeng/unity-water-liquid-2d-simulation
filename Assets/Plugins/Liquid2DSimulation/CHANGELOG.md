@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Liquid2DSimulation.RenderInterpolation`, and the matching switch on `Liquid2DPhysicsConfig` (off by default). Particles move only in physics steps, 50 times per second by default, so the flow stutters on screens that refresh faster or when Fixed Timestep is raised to save power. With this on, the picture moves between the positions of the last two physics steps and advances every frame, one physics step (20 ms by default) behind the physics. Collisions, forces and `GetPosition` are unaffected. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.
+### Changed
+- **Pro now requires Free 1.8.0 or newer**, because its Debugger uses `Liquid2DSimulation.RenderInterpolation`. The Pro package includes it.
+### Fixed
+- Rigidbodies with `Interpolate` or `Extrapolate` on their `Rigidbody2D`: when the frame rate was not the same as the physics rate, the liquid collided with the position drawn in the last frame instead of the physics position, at a jittery velocity. Floating bodies bounced higher than they should. They now behave the same as with `None`. For objects flipped over (rotated 180° around X or Y) only the position is corrected, not the angle.
+
 ## [1.7.0] - 2026-12-27
 ### Added
 - `Liquid2DSimulation.GpuAsyncReadback`, and the matching switch on `Liquid2DPhysicsConfig` (off by default). In GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. With this on it no longer waits unless the GPU falls 3 frames behind, and the results arrive up to 3 frames late instead: particles vanish a few frames after entering a dead zone, and rigidbodies feel the fluid forces of a few frames ago. Buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest, only with fewer bounces than when it is off, and they rise from deep water a little more slowly; very light bodies with `Push` colliders bob a little more. On a Galaxy A05s with 2,000 particles, one dead zone and one body, the main thread went from 43 ms to 22 ms per frame (the GPU of such a phone runs about 3 frames behind, so some waiting remains), and the frame rate from 23 to 29 fps. WebGPU always works this way.

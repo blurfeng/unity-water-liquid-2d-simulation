@@ -66,6 +66,7 @@ namespace Fs.Liquid2D
             dynamicReceivers.Clear();
             _receiverToBody.Clear();
 
+            bool synced = false;
             for (int i = 0; i < _active.Count; i++)
             {
                 var c = _active[i];
@@ -75,10 +76,19 @@ namespace Fs.Liquid2D
                 // FillAll supports multi-shape colliders (e.g. Liquid2DCustomCollider); single-shape colliders use
                 // the default implementation which calls Fill().
                 // FillAll は多形状コライダーをサポート。単形状は Fill() を呼ぶデフォルト実装を使用。
-                int startIdx = _dataScratch.Count;
+                int startIdx = _dataScratch.Count, startPoint = _pointScratch.Count;
                 c.FillAll(_dataScratch, _pointScratch);
                 int addedCount = _dataScratch.Count - startIdx;
                 if (addedCount == 0) continue;
+
+                // 刚体开了 Interpolate 时，上面读到的是画面位置，换成物理位置。 // With Interpolate on, the pose read above is the drawn one; map it to the physics pose. // Interpolate がオンの剛体は描画姿勢を読んでいるため物理姿勢に変換。
+                // 先同步一次：用户直接改过 transform 的刚体（刚生成就摆位置、瞬移、拖动），物理位置要跟上，否则会被拉回旧位置。物理模拟开始时本来也会做。
+                // Sync once first: bodies whose transform was set directly (placed right after spawning, teleported, dragged) must have an up-to-date physics pose, or they would be pulled back to the old one. The physics step does this anyway.
+                // transform を直接変更した剛体（生成直後の配置・瞬間移動・ドラッグ）が古い位置に戻されないよう、先に 1 回同期する。
+                if (!synced && c.ReadsDrawnPose) { UnityEngine.Physics2D.SyncTransforms(); synced = true; }
+                var pose = c.PhysicsPose;
+                if (pose.Active)
+                    for (int p = startPoint; p < _pointScratch.Count; p++) _pointScratch[p] = pose.Apply(_pointScratch[p]);
 
                 // 同一碰撞体的所有子形状共享 dynamic/bodyIndex。bodyIndex 按力接收者去重：同一刚体的多个碰撞体
                 // 复用同一条，冲量汇总到一起，避免重复施力。
@@ -147,6 +157,8 @@ namespace Fs.Liquid2D
                 for (int j = startIdx; j < _dataScratch.Count; j++)
                 {
                     var d = _dataScratch[j];
+                    d.Center = pose.Apply(d.Center);
+                    d.Rotation += pose.Angle;
                     d.Dynamic = dynFlag;
                     d.BodyIndex = bodyIdx;
                     d.GroupMask = groupMask;

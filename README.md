@@ -621,6 +621,7 @@ Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，�
 - **`MaxParticlesPerTag`（每 nameTag 存活上限）**：GPU 模式下粒子数量几乎没有上限（仅受显存约束）；只有在目标机型上测试时感到性能不足，才需要考虑通过此参数限制存活数量（0 表示不限制）。超出上限时自动回收该组下最旧的粒子。建议配合 [死亡区域](#-死亡区域与边界) 回收逃逸粒子来保持场景干净。
 - **`ClearOnSceneLoad`（切场景清空粒子，默认开启）**：模拟单例跨场景常驻，以 Single 模式加载场景时会自动清空上一个场景的粒子；Additive 加载不清空。需要把粒子带进下一个场景时关掉它（也可在代码里设 `Liquid2DSimulation.ClearOnSceneLoad`）。清空发生在新场景对象的 `Awake` / `OnEnable` 之后、`Start` 之前，所以在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
 - **`MaxStepsPerFrame`（每帧最多求解步数，默认 3）**：帧率太低时 Unity 会在一帧里补跑多个 `FixedUpdate`，求解一旦慢于固定步长就会越补越卡。超出上限的物理步不求解，过载时流体变成慢动作而不是卡死；跳过的步里粒子不动，也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。设为 0 不限（也可在代码里设 `Liquid2DSimulation.MaxStepsPerFrame`）。
+- **`RenderInterpolation`**：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。也可在代码里设 `Liquid2DSimulation.RenderInterpolation`。
 - **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。默认物理步长（0.02 秒）下**至少用 2**：1 子步时稀的液体会喷飞。
 - **`MaxSpeed`（最大速度）**：限制粒子速度上限，防止压力爆炸导致速度失控（0 = 不限制，建议为喷射力的 3–5 倍）。
 - **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。

@@ -1072,4 +1072,19 @@ namespace Fs.Liquid2D
             LastMixTime[i] = Time;
         }
     }
+
+    /// <summary>渲染插值：在上一步与这一步的位置之间取值。 // Render interpolation: blend between the previous and the current step's positions. // 描画補間：前ステップと現ステップの位置の間を補間。</summary>
+    [BurstCompile]
+    internal struct InterpolatePositionsJob : IJob
+    {
+        [ReadOnly] public NativeArray<float2> Previous, Current;
+        public int Count;
+        public float T;
+        [WriteOnly] public NativeArray<float2> Result;
+
+        public void Execute()
+        {
+            for (int i = 0; i < Count; i++) Result[i] = lerp(Previous[i], Current[i], T);
+        }
+    }
 }

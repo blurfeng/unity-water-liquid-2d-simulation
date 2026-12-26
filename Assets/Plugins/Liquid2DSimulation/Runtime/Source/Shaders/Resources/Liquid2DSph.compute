@@ -26,6 +26,7 @@
 #pragma kernel MixColor
 #pragma kernel CopyColor
 #pragma kernel DeadZoneKill
+#pragma kernel InterpolatePositions
 // 扩容时在 GPU 上把旧缓冲拷进新缓冲（按元素类型各一个，只绑 2 个缓冲）。 // Grow: GPU-side old→new buffer copy (one per element type, binds only 2 buffers). // 扩容時の GPU 側コピー。
 #pragma kernel CopyGrow1
 #pragma kernel CopyGrow2
@@ -147,7 +148,7 @@ StructuredBuffer<float2> UploadPos;
 StructuredBuffer<float2> UploadVel;
 StructuredBuffer<float4> UploadColor;
 
-// ---- 扩容拷贝源/目标（仅 CopyGrow* 使用）。 // Grow copy source/destination (CopyGrow* only). // 扩容コピー元/先。 ----
+// ---- 拷贝源/目标（CopyGrow*；InterpolatePositions 用 2 号）。 // Copy source/destination (CopyGrow*; InterpolatePositions uses number 2). // コピー元/先（CopyGrow*。InterpolatePositions は 2 番を使用）。 ----
 StructuredBuffer<float>    CopySrc1; RWStructuredBuffer<float>  CopyDst1;
 StructuredBuffer<float2>   CopySrc2; RWStructuredBuffer<float2> CopyDst2;
 StructuredBuffer<float3>   CopySrc3; RWStructuredBuffer<float3> CopyDst3;
@@ -157,6 +158,7 @@ StructuredBuffer<float4>   CopySrc4; RWStructuredBuffer<float4> CopyDst4;
 int numParticles;   // = activeCount，遍历上界。 // = activeCount, loop bound.
 int numUploads;
 int numCopy;        // CopyGrow* 拷贝的元素数（= 旧容量）。 // element count for CopyGrow* (= old capacity). // コピー要素数。
+float interpolation; // InterpolatePositions：0=上一步，1=这一步。 // 0 = previous step, 1 = current step. // 0=前ステップ、1=現ステップ。
 int tableSize;
 int numBlocks;      // 并行前缀和的块数 = ceil((tableSize + 1) / SCAN_BLOCK)。 // Number of prefix-sum blocks. // 前缀和のブロック数。
 float cellSize;     // = h / CELL_REACH
@@ -1132,3 +1134,8 @@ void DeadZoneKill(uint3 id : SV_DispatchThreadID)
 [numthreads(NumThreads,1,1)] void CopyGrow2(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst2[id.x] = CopySrc2[id.x]; }
 [numthreads(NumThreads,1,1)] void CopyGrow3(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst3[id.x] = CopySrc3[id.x]; }
 [numthreads(NumThreads,1,1)] void CopyGrow4(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst4[id.x] = CopySrc4[id.x]; }
+
+// 渲染插值：CopyDst2 = 上一步（CopySrc2）与这一步（Positions）之间的位置。
+// Render interpolation: CopyDst2 = positions between the previous step (CopySrc2) and this step (Positions).
+// 描画補間：前ステップ（CopySrc2）と現ステップ（Positions）の間の位置。
+[numthreads(NumThreads,1,1)] void InterpolatePositions(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst2[id.x] = lerp(CopySrc2[id.x], Positions[id.x], interpolation); }

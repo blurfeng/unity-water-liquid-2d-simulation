@@ -137,6 +137,16 @@ namespace Fs.Liquid2D
              "オンにすると待ちませんが（GPU が 3 フレーム分遅れた場合のみ待つ）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力。浮力はその間の剛体の移動量で補正され、浮体はきちんと静止します）。WebGPU は本設定に関係なく常に非同期です。")]
         private bool _gpuAsyncReadback;
 
+        [SerializeField, LocalizationTooltip(
+             "渲染插值。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高时流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。" +
+             "代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，不影响物理。与液体接触的刚体请把 Rigidbody2D 的 Interpolate 也打开，否则物体和水面会差一步。",
+             "Render interpolation. Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster. When on, the picture moves between the positions " +
+             "of the last two physics steps, so it advances every frame, but is one physics step behind (20 ms by default). Only the picture is affected, not the physics. " +
+             "Also turn on Interpolate on the Rigidbody2D of bodies touching the liquid, or they and the surface are one step apart.",
+             "描画補間。粒子は物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面では流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間して毎フレーム動きますが、" +
+             "描画が 1 物理ステップ（既定 20 ミリ秒）遅れます。影響するのは描画だけで、物理は変わりません。液体に触れる剛体は Rigidbody2D の Interpolate もオンにしてください（オフのままだと物体と水面が 1 ステップずれます）。")]
+        private bool _renderInterpolation;
+
         [SerializeField, LocalizationTooltip("重力加速度。", "Gravity acceleration.", "重力加速度。")]
         private Vector2 gravity = new Vector2(0f, -9.8f);
 
@@ -285,6 +295,7 @@ namespace Fs.Liquid2D
             Liquid2DSimulation.ColorMixMode = colorMixMode;
             Liquid2DSimulation.GpuReadbackToStore = gpuReadbackToStore;
             Liquid2DSimulation.GpuAsyncReadback = _gpuAsyncReadback;
+            Liquid2DSimulation.RenderInterpolation = _renderInterpolation;
             Liquid2DSimulation.MaxParticlesPerTag = maxParticlesPerTag;
             Liquid2DSimulation.ClearOnSceneLoad = _clearOnSceneLoad;
             Liquid2DSimulation.MaxStepsPerFrame = _maxStepsPerFrame;
