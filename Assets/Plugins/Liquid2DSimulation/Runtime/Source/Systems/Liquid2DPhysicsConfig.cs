@@ -26,7 +26,7 @@ namespace Fs.Liquid2D
         //
         // 默认（gpuReadbackToStore = false）：GPU 模式下粒子数据常驻 GPU，CPU 侧 store 仅在扩容帧同步，
         //   其余帧是陈旧数据 —— 任何走 store 的 CPU 读取（GetPosition/GetVelocity/Gizmos）都不可靠。
-        //   注意：Liquid2DParticleDisplay 与正式 Feature 渲染直读 GPU 缓冲，不经过 store，不受此开关影响、无需开启。
+        //   注意：Liquid2DDebugParticleDisplay 与正式 Feature 渲染直读 GPU 缓冲，不经过 store，不受此开关影响、无需开启。
         //
         // 开启（gpuReadbackToStore = true）：每个 FixedUpdate 的 GPU Step 之后，SphGpuSolver.ReadbackToStore 会把
         //   position / velocity / color / lastMix 从 GPU 缓冲全量回读进 CPU store，当帧即为最新。
@@ -37,7 +37,7 @@ namespace Fs.Liquid2D
         // Default (gpuReadbackToStore = false): In GPU mode, particle data permanently resides on the GPU.
         // The CPU-side store is only synchronized during expansion frames;
         // in all other frames, the data is stale —— any CPU reads via the store (GetPosition/GetVelocity/Gizmos) are unreliable.
-        // Note: Liquid2DParticleDisplay and the official Feature rendering read directly from the GPU buffer
+        // Note: Liquid2DDebugParticleDisplay and the official Feature rendering read directly from the GPU buffer
         // without going through the store, so they are unaffected by this switch and do not require it to be enabled.
         //
         // Enabled (gpuReadbackToStore = true): After the GPU Step of each FixedUpdate,
@@ -51,7 +51,7 @@ namespace Fs.Liquid2D
         // デフォルト（gpuReadbackToStore = false）：GPUモードでは、パーティクルデータは常にGPU上に常駐します。
         //   CPU側の store は拡充フレーム（メモリ拡張時）のみ同期され、
         //   その他のフレームでは古いデータ（Stale Data）となります —— store を経由するすべてのCPU読み込み（GetPosition/GetVelocity/Gizmos）は信頼できません。
-        //   注意：Liquid2DParticleDisplay および正式な Feature レンダリングは、store を経由せずGPUバッファから直接読み込むため、
+        //   注意：Liquid2DDebugParticleDisplay および正式な Feature レンダリングは、store を経由せずGPUバッファから直接読み込むため、
         //   このスイッチの影響を受けず、有効にする必要はありません。
         //
         // 有効化（gpuReadbackToStore = true）：各 FixedUpdate の GPU Step の後、
@@ -117,14 +117,14 @@ namespace Fs.Liquid2D
         [SerializeField, LocalizationTooltip(
              "⚠ 性能警告：GPU 模式下每帧把粒子数据从 GPU 全量回读到 CPU。仅在需要让依赖 CPU 数据的功能" +
              "（Liquid2DDebugGizmos 调试可视化、GetPosition/GetVelocity 查询）在 GPU 模式下工作时才开启。" +
-             "这是同步 GPU→CPU 阻塞点，会严重降低性能（粒子越多越明显），正式使用务必关闭。Liquid2DParticleDisplay 与正式 Feature 渲染不受影响、无需此开关。",
+             "这是同步 GPU→CPU 阻塞点，会严重降低性能（粒子越多越明显），正式使用务必关闭。Liquid2DDebugParticleDisplay 与正式 Feature 渲染不受影响、无需此开关。",
              "⚠ Performance warning: in GPU mode, reads ALL particle data back from GPU to CPU every frame. Enable ONLY when you need " +
              "CPU-data-dependent features (Liquid2DDebugGizmos visualization, GetPosition/GetVelocity queries) to work under GPU mode. " +
              "This is a synchronous GPU→CPU stall that severely degrades performance (worse with more particles); keep it OFF for production. " +
-             "Liquid2DParticleDisplay and the official Feature rendering are unaffected and do not need this.",
+             "Liquid2DDebugParticleDisplay and the official Feature rendering are unaffected and do not need this.",
              "⚠ 性能警告：GPU モードで毎フレーム全粒子データを GPU から CPU へ回読します。CPU データ依存機能" +
              "（Liquid2DDebugGizmos、GetPosition/GetVelocity）を GPU モードで使う場合のみオンにしてください。" +
-             "同期 GPU→CPU ストールで性能が大幅に低下します（粒子が多いほど顕著）。本番では必ずオフに。Liquid2DParticleDisplay と正式 Feature 描画は影響を受けません。")]
+             "同期 GPU→CPU ストールで性能が大幅に低下します（粒子が多いほど顕著）。本番では必ずオフに。Liquid2DDebugParticleDisplay と正式 Feature 描画は影響を受けません。")]
         private bool gpuReadbackToStore;
 
         [SerializeField, LocalizationTooltip(
@@ -179,9 +179,9 @@ namespace Fs.Liquid2D
         private float collisionDamping = 0.95f;
 
         [SerializeField, Min(1), LocalizationTooltip(
-             "子步进数（每个固定步细分，提升快速运动与高压力稳定性）。",
-             "Substeps (subdivide each fixed step; improves fast-motion and high-pressure stability).",
-             "サブステップ数（固定ステップを細分し高速運動/高圧の安定性向上）。")]
+             "子步进数（每个固定步细分，提升快速运动与高压力稳定性）。默认物理步长（0.02 秒）下至少用 2，1 子步时稀的液体会喷飞。",
+             "Substeps (subdivide each fixed step; improves fast-motion and high-pressure stability). Use at least 2 at the default 0.02 s timestep: with 1, thin liquids blow up.",
+             "サブステップ数（固定ステップを細分し高速運動/高圧の安定性向上）。既定の物理ステップ（0.02 秒）では 2 以上にしてください。1 だとさらさらした液体が飛び散ります。")]
         private int substeps = 3;
 
         [SerializeField, Min(0f), LocalizationTooltip(

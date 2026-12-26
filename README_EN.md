@@ -48,7 +48,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
   - [4. Create a Particle Spawner](#4-create-a-particle-spawner)
 - [🌊 Renderer Feature Setup Guide](#-renderer-feature-setup-guide)
   - [Configure Rendering Layers](#configure-rendering-layers)
-  - [Cover Color](#cover-color)
+  - [Changing settings at runtime with Volumes](#changing-settings-at-runtime-with-volumes)
   - [Opacity](#opacity)
   - [Blur](#blur)
   - [Distort](#distort)
@@ -107,9 +107,10 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 - **`Unity 2022.3` is also fully supported** (see [🌳 Branches](#-branches)); the source is **single-source**, with one codebase supporting both engine versions via version macros
 - URP with the **2D Renderer or the Universal Renderer** (see [Using the Universal Renderer](#using-the-universal-renderer)); Built-in and HDRP are not supported. Unity 6 uses the Render Graph framework; Unity 2022.3 uses the classic imperative URP 14 rendering (no Render Graph), with the same result
 - A platform compatible with the shaders
-- GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU mode when unsupported
+- GPU solve mode requires platform support for `Compute Shaders` and buffer reads in vertex shaders; it automatically falls back to CPU mode when unsupported (`Liquid2DSimulation.ActiveMode` tells which mode is in use)
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
 - WebGL is **not officially supported**: the liquid renders correctly, but WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web; performance is limited and it only suits a few thousand particles. For the web, WebGPU is recommended.
+- **XR (VR / AR) is not supported**: single-pass stereo rendering is not handled, so the two eyes would not be drawn correctly.
 
 ### Devices
 Device information used for project development.  
@@ -120,7 +121,7 @@ Device information used for project development.
 - **2022.3** - The `Unity 2022.3` branch (URP 14). The source is merged down from the main branch, is **functionally identical and used in the same way**, and updates slightly more slowly than the main branch. If you need to use this system on an older engine version, check out this branch. The only differences from the main branch are the underlying implementation and configuration entry points:
   - **Rendering**: does not use Render Graph; it is implemented with the classic imperative URP pipeline, producing the same result.
   - **Rendering Layer configuration location differs**: Unity 6 configures them under `Project Settings → Tags and Layers` → `Rendering Layers`; Unity 2022.3 configures them under `Project Settings → Graphics → URP Global Settings` → the `Rendering Layers (3D)` list. **The entry point differs, but usage is exactly the same** (see [Configure Rendering Layers](#configure-rendering-layers)).
-  - **Samples** are adapted for 2022.3.
+  - **The plugin and its samples** are the same as on the main branch; this branch is the project for Unity 2022.3.
 
 ## 🆓 Free and Pro
 The plugin comes in two editions, Free and Pro:
@@ -159,10 +160,7 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 Install the plugin into your project via UPM. If you need the demo scenes, import them as shown below.
 
 > [!TIP]
-> **Which link should I use?** The plugin source is **single-source** (one codebase supporting both Unity 6 and Unity 2022.3 via version macros); the code itself is shared across both versions, and the only real difference between the two links is that the **Samples are adapted for each engine version**.
-> - **Unity 6**: use the main branch link.
-> - **Unity 2022.3**: if you **don't need the demo scenes (Samples)**, the **main branch link works fine**; only use the `#2022.3` branch link when you want the ready-to-use Samples already adapted for 2022.3.
-> - In testing, even copying an entire Unity 6 demo scene into Unity 2022.3 runs fine — so using the main link is usually OK too, but copying non-code assets (scenes / prefabs / materials) across versions can cause unexpected issues; for the safest path, use the `#2022.3` branch link on 2022.3.
+> **Which link should I use?** The plugin is **single-source**, and both links install the same plugin code and samples. Unity 6 and Unity 2022.3 can both use the main branch link; the `#2022.3` link only pins the 2022.3 branch.
 1. Open `Window -> Package Manager`.  
 ![](Documents/qs_1_1.png)
 
@@ -191,9 +189,12 @@ Then import the package into your project.
 > [!TIP]
 > After the first import a **Welcome window** opens (later you can open it from `Tools → Liquid 2D Simulation → Welcome`), where you can open the demo scenes and the Setup Wizard.
 
+> [!IMPORTANT]
+> Before deleting imported demo scenes, **remove** `Liquid2DRenderer2D` / `Liquid2DUniversalRenderer` **from the URP asset's Renderer List** (opening a demo scene adds it), then delete the files; otherwise a missing entry stays in the list.
+
 ### 2. Add the Renderer Feature
 The Renderer Feature is already added in the demo scenes.  
-To use this system in your own scene, the recommended way is the **Setup Wizard**: open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All". The wizard checks the URP asset and the renderer (2D Renderer or Universal Renderer), adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer and checks Volumes; it lists every change and asks you to confirm before modifying settings.  
+To use this system in your own scene, the recommended way is the **Setup Wizard**: open `Tools → Liquid 2D Simulation → Setup Wizard` and click "Fix All", then "Fix" on each camera the wizard lists ("Fix All" leaves cameras alone, since some use another renderer on purpose). The wizard checks the URP asset and the renderer (2D Renderer or Universal Renderer), adds `Liquid2DFeature`, creates and assigns the rendering layers (`LiquidObstructor` / `LiquidOccluder`), sets the cameras' renderer, checks Volumes, and checks that every quality level's renderer has a Feature for the `NameTag`s used by the spawners in the open scenes; it lists every change and asks you to confirm before modifying settings.  
 You can also add the Liquid2D Feature to your current Renderer 2D Data or Universal Renderer Data by hand.  
 ![](Documents/rf_1.png)
 
@@ -227,6 +228,9 @@ For details, see [Particle Spawner Setup Guide](#-particle-spawner-setup-guide).
 ## 🌊 Renderer Feature Setup Guide
 The `Liquid2DFeature` Renderer Feature is used to render the fluid particles and ultimately produce the fluid effect.  
 The following mainly explains the important features or parameters; for more detailed parameters, check the Tooltips in the Inspector panel.
+
+> [!NOTE]
+> `Liquid2DFeature` draws no liquid for **Overlay cameras** of a camera stack, preview cameras (Inspector previews) or reflection probe cameras. With a camera stack, put the Feature on the **Base camera's** renderer.
 
 ### Configure Rendering Layers
 The Liquid Feature uses Rendering Layers to distinguish which objects can block or occlude the fluid particles.
@@ -279,20 +283,21 @@ Then, in the `Additional Settings` of the `Sprite Renderer` component of every o
 But occluding objects do not block the fluid particles' flow (via the physics settings); they cover over the top of the fluid particles.  
 ![](Documents/occ_1.gif)
 
-### Cover Color
-If you set a `Cover Color` and that color's alpha is 1 (here alpha represents cover strength), then this color will completely cover the original color.
+### Changing settings at runtime with Volumes
+Add `Liquid2DVolume` to a Volume Profile to override, per `NameTag`, the rendering settings of the matching Feature at runtime (the `NameTag` must equal the one on the Feature).
+- An enabled entry replaces the Feature's whole set of rendering settings; the one exception is that an obstructor / occluder mask set to Nothing keeps the Feature's mask. To switch obstructors or occluders off from a Volume, pick a rendering layer that no object uses.
+- Entries of several Volumes are merged by `NameTag`: for the same tag the higher priority wins (no blending), and entries that are off or belong to a component with `Is Active` off are skipped; a higher-priority component with `Is Active` off still turns every override off.
+- ⚠ Liquid2D entries in Unity 6's **default Volume Profiles** (in the Graphics settings and on the URP asset) **have no effect**; put them on a Volume in the scene.
 
 ### Opacity
 Through the `Opacity Mode` and `Opacity Value` parameters, you can control the overall opacity of the fluid.  
 Default mode does not change the particles' own transparency. After blurring, the interior color looks more opaque while the edges look more transparent.  
 Multiply mode multiplies the opacity by the particle's own transparency.  
 Replace mode applies the opacity directly to the particles. This also overrides the particle's own transparency as well as the transparency produced by the blur.  
-Using the cover color and opacity settings, you can get a uniform fluid color.  
-![](Documents/coverColorAndOpacity_1.png)
 
 ### Blur
 The blur effect makes the fusion between particles more natural.  
-If your particle texture already fuses well on its own, you can turn off the blur to improve performance.  
+With blur on, particles are drawn straight at the blur resolution (`Blur → Scale Factor`), so **turning blur off (`Iterations` 0) does not make rendering faster**: particles are then drawn at full resolution, which is slower on phones.  
 The blur's iteration count and offset determine its strength. More iterations and a smaller offset produce a better blur.  
 Because it uses blurring rather than SDF, the particle count does not affect performance.  
 ![](Documents/blur_1.gif)
@@ -303,11 +308,10 @@ Because blurring works by sampling and mixing pixels, the background color affec
 The algorithm can reduce this but cannot fully eliminate it. Therefore, the `blurBgColor` and `blurBgColorIntensity` parameters are provided to adjust the edge color.  
 It's recommended to use a color close to the overall fluid color as the edge color, with intensity set between 0.5 and 0.8 for a more natural result.  
 You can also enable the `ignoreBgColor` parameter to ignore the background color's influence (in practice it cannot be fully ignored), which adds some performance overhead.  
-If you set a `Cover Color` that fully covers the background color, there will be no fluid edge fusing with the background color, because the particle's own color and the color produced by the blur will be completely covered.
 
 ### Distort
 The distort effect simulates the refraction of the fluid. If the fluid is transparent, you can see the scene behind it being distorted.  
-If the fluid is opaque, you can turn off this effect to improve performance.  
+If the fluid is opaque, you can turn off this effect to improve performance. **On entry-level phones, turn distortion off first**: it saves about 10 ms per frame on a Galaxy A05s.  
 ![](Documents/distort_1.gif)
 
 ### Edge
@@ -375,7 +379,7 @@ Key parameters (for more details, see the Inspector Tooltips):
 - `Density`: The fluid's mass density, **used specifically for Archimedean buoyancy comparison** (an object floats if its density is less than this value). Independent of the packing density.
 - `TargetDensityScale` / `NearPressureMultiplierScale`: Scale the global target density and near-pressure respectively, used to fine-tune a single category of particle's packing tightness and short-range repulsion.
 
-The material has several built-in presets — **Water / Lava / Foam / Sand** — which can serve as a starting point for further tweaking: water has low viscosity and low tension; lava has high viscosity, high mass, and high density; foam has high tension, low gravity or even floats; sand has high friction and zero tension.  
+The material has several built-in presets — **Water / Lava / Foam / Sand**: pick one in the `Material Preset` dropdown of the descriptor Inspector, which overwrites every field of `Material` (undoable), then tweak. Water has low viscosity and low tension; lava has high viscosity, high mass, and high density; foam has high tension and low gravity; sand has high friction and zero tension.  
 ![](Documents/pm_1.png)
 
 ### Color Mode (Simple / Gradient)
@@ -386,7 +390,7 @@ The `Color Mode` on the descriptor's `RenderSettings` decides **where the base c
 ![](Documents/cm_1.png)
 
 > [!NOTE]
-> The color mode is a **per-particle, per-descriptor-category** setting, and forms a separate layer from the Renderer Feature's [Cover Color](#cover-color) / [Opacity](#opacity): this decides the particle's **own** color, while the Feature then applies uniform covering / post-processing over the whole body of fluid.
+> The color mode is a **per-particle, per-descriptor-category** setting, and forms a separate layer from the Renderer Feature's [Opacity](#opacity): this decides the particle's **own** color, while the Feature then applies uniform post-processing over the whole body of fluid.
 
 #### Gradient Source
 In Gradient mode, `Gradient Source` decides which physical scalar `t` (0→1) is used to sample the gradient from its left end to its right end. The 5 sources cover the two major needs of "flow feel" and "foam":
@@ -497,6 +501,7 @@ Main parameters:
 - **Buoyancy (Archimedes' principle)**
   - `useBuoyancy`: Enable buoyancy.
   - `bodyVolume`: The object's volume (2D area); when 0, it is automatically computed from the child collider shapes.
+    - When several colliders of one body **overlap**, the automatic volume is too large (the pieces' areas are added up); enter it by hand.
   - `fullSubmersionContacts`: The number of contact particles required to be considered "fully submerged."
   - `submergedLinearDrag` / `submergedAngularDrag`: The linear / angular damping when submerged.
 
@@ -512,7 +517,7 @@ Add the `Liquid 2D/Physics/Force Fields/Liquid 2D Radial Force Field` component 
 Main parameters:
 - `radius`: The force field's radius of effect.
 - `strength`: The force field's strength (> 0 attracts, < 0 repels).
-- `swirlStrength`: Tangential swirl strength (> 0 counterclockwise, < 0 clockwise).
+- `swirlStrength`: Tangential swirl strength (> 0 clockwise, < 0 counterclockwise).
 - `velocityDamping`: The velocity damping coefficient within the range.
 - `gravityAttenuation`: Gravity attenuation inside the force field (making particles more easily dominated by the field).
 - `falloff` / `forceMode`: The falloff exponent and mode of the force over distance (`Falloff` / `Constant`).
@@ -564,6 +569,9 @@ The following measures help you get the best performance at different scales.
 The `Liquid2DPhysicsConfig` component (menu `Liquid 2D/Systems/Liquid 2D Physics Config`) centrally manages the solver's global parameters, solve mode, particle cap, physics step, and more, and applies them automatically on `Awake`. Just attach it to any persistent object in the scene.  
 For more detailed parameter explanations, see the Inspector Tooltip of each field.
 
+> [!IMPORTANT]
+> These settings are written to static fields and are **global**: they carry over to scenes loaded later that have no `Liquid2DPhysicsConfig`. Keep one auto-applying component per scene; with more than one, the last to run wins and a warning is logged.
+
 ### Choosing CPU / GPU Solve Mode
 The component's `Mode` field decides the solve platform. **GPU mode is recommended unless you have a clear reason not to; for entry-level phones with only a few thousand particles, try CPU mode first** (see [Benchmarks](#benchmarks)).
 - **GPU mode (default, recommended)**: Driven by Compute Shaders, with particle data resident on the GPU, performing far better than CPU mode and easily reaching tens of thousands of particles. When the platform doesn't support Compute Shaders, it automatically falls back to CPU mode.
@@ -612,7 +620,7 @@ Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window
 - **`MaxParticlesPerTag` (the alive cap per nameTag)**: In GPU mode there is virtually no limit on particle count (constrained only by VRAM); only when you find performance insufficient while testing on the target hardware do you need to consider limiting the alive count via this parameter (0 means no limit). When the cap is exceeded, the oldest particles in that group are automatically recycled. It's recommended to combine this with [dead zones](#-dead-zones-and-boundaries) to recycle escaping particles and keep the scene clean.
 - **`ClearOnSceneLoad` (clear particles on scene change, on by default)**: The simulation singleton persists across scenes; loading a scene in Single mode automatically clears the previous scene's particles, while Additive loads keep them. Turn it off if particles should carry over to the next scene (or set `Liquid2DSimulation.ClearOnSceneLoad` from code). Clearing runs after the new scene's `Awake` / `OnEnable` and before `Start`, so particles spawned in the new scene's `Awake` / `OnEnable` are cleared too; spawn them in `Start`.
 - **`MaxStepsPerFrame` (max solved steps per frame, default 3)**: At low frame rates Unity runs several `FixedUpdate`s in one frame to catch up, and once a solve is slower than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down instead of freezing; particles don't move and apply no fluid forces to rigidbodies in a skipped step. With a 0.02 fixed timestep it never kicks in above roughly 17 fps. Set 0 for unlimited (or set `Liquid2DSimulation.MaxStepsPerFrame` from code).
-- **`Substeps`**: The number of substeps each fixed physics step is subdivided into; the larger it is, the more stable (less likely to penetrate or explode under high speed / high pressure), but the more costly as well.
+- **`Substeps`**: The number of substeps each fixed physics step is subdivided into; the larger it is, the more stable (less likely to penetrate or explode under high speed / high pressure), but the more costly as well. **Use at least 2** at the default 0.02 s timestep: with 1, thin liquids blow up.
 - **`MaxSpeed`**: Limits the upper bound of particle speed, preventing pressure explosions from causing runaway velocities (0 = no limit, recommended to be 3–5× the ejection force).
 - **Global SPH parameters such as `SmoothingRadius (H)`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`**: These determine the fluid's overall compressibility, elasticity, and thickness, affecting stability and cost; see the Tooltips for details.
 - **`overrideFixedTimestep` / `fixedTimestep`**: Can uniformly override the physics frequency (`Time.fixedDeltaTime`). Lowering the physics frequency reduces the number of solves per second, but lowers the physics smoothness and high-speed stability.

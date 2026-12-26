@@ -52,7 +52,7 @@ Pro 的工具都在菜单 `Tools/Liquid 2D Simulation/` 下：
 Pro 不附带现成的场景文件，而是在预设库里一键生成展示场景：打开 `Tools/Liquid 2D Simulation/Preset Library`，点窗口下方的「生成展示场景」。确认后它会：
 
 - 把全部预设的描述符复制到「生成目录/Showcase/<预设名>/」（默认 `Assets/Liquid2D Presets/Showcase/`），已有的副本直接沿用。
-- 为还没有对应 Feature 的 NameTag，在流体用的渲染器（2D Renderer 或 Universal Renderer）上新建 Liquid2DFeature（缺渲染层时一并创建）。
+- 为还没有对应 Feature 的 NameTag，在**每个质量等级**的 URP 资产所用的流体渲染器（2D Renderer 或 Universal Renderer）上新建 Liquid2DFeature（缺渲染层时一并创建），确认框里逐个列出。
 - 新建并打开场景 `Liquid2D Preset Showcase.unity`：每种液体一个容器（每个最多喷 700 个粒子），水里放一个漂浮物，最后一格是粒子列表为空的 `PresetSpawner`，另有 `Liquid2DPhysicsConfig`、鼠标交互和销毁区域。再点一次会覆盖这个场景。
 
 场景是在你的工程里用代码搭的，生成后直接进 Play 就能看到全部液体，Unity 6 与 2022.3 的结果相同。按下面的顺序体验 Pro 的工作流：
@@ -63,7 +63,7 @@ Pro 不附带现成的场景文件，而是在预设库里一键生成展示场�
 4. 切到**回写**页，勾选要保留的修改，然后退出 Play：勾选的修改写进场景里的 `Liquid2DPhysicsConfig` 和对应的 Feature，没勾的回到 Play 前。按一次 Ctrl+Z 就能整体撤销。
 5. 退出 Play 后选中 `PresetSpawner`，在预设库里挑一个预设点「应用到当前场景」，再进 Play。
 
-**删除展示场景**：点「删除展示场景」，删除 Showcase 目录（场景与描述符副本），生成目录因此空了的话也一并删除。如果生成时新建过 Liquid2DFeature，会让你选「删除并移除 Feature」或「只删除场景与资产」；别的场景里也用了这些 NameTag 的液体时，选后者。删除不可撤销。
+**删除展示场景**：点「删除展示场景」（只有生成过展示场景时可用），只把它自己生成的文件（场景、描述符副本、记录文件）移到系统回收站；目录里其余文件原样保留并列出。只剩空目录时才一并删除。如果生成时新建过 Liquid2DFeature，会让你选「删除并移除 Feature」或「只删除场景与资产」；别的场景里也用了这些 NameTag 的液体时，选后者。移除 Feature 不可撤销。由 1.6.0 及更早版本生成的描述符副本没有记录，会保留，不需要时手动删。
 
 > [!NOTE]
 > 全部预设同时运行，每种液体一个 Feature 的渲染 Pass，低端设备上可能较卡。展示场景用来体验和对比效果，不作为性能基准。
@@ -78,8 +78,8 @@ Pro 不附带现成的场景文件，而是在预设库里一键生成展示场�
 
 两个操作都会先弹框列出将要做的全部修改，确认后才执行；Play 模式中不可用。
 
-- **生成资产**：把预设的描述符复制到「生成目录/预设名」下（目录已存在时加序号），副本的 NameTag 设为预设的 NameTag。当前 URP 资产里没有同 NameTag 的 Liquid2DFeature 时，在流体用的渲染器（2D Renderer 或 Universal Renderer）上新建一个，外观取自预设，阻挡 / 遮挡层指向 `LiquidObstructor` / `LiquidOccluder`（缺层时一并创建），名为 `Liquid2DFeature <NameTag>`；已有就沿用，不改它的设置。
-- **应用到当前场景**：在「生成资产」的基础上，把粒子列表放进场景。选中了场景里的 `Liquid2DSpawner` 就替换它的粒子列表（可 Ctrl+Z 撤销），否则在 Scene 视图中心新建一个 Spawner。「生成目录/预设名」下已有副本时直接复用，不重复复制。
+- **生成资产**：把预设的描述符复制到「生成目录/预设名」下（目录已存在时加序号），副本的 NameTag 设为预设的 NameTag。每个质量等级的 URP 资产所用的流体渲染器（2D Renderer 或 Universal Renderer）上，没有同 NameTag 的 Liquid2DFeature 的各新建一个，外观取自预设，阻挡 / 遮挡层指向 `LiquidObstructor` / `LiquidOccluder`（缺层时一并创建），名为 `Liquid2DFeature <NameTag>`；已有就沿用，不改它的设置。
+- **应用到当前场景**：在「生成资产」的基础上，把粒子列表放进场景。选中了场景里的 `Liquid2DSpawner` 就替换它的粒子列表（可 Ctrl+Z 撤销），否则在 Scene 视图中心新建一个 Spawner（喷射力按展示场景的做法限制，泡沫不会高速喷出；选中的 Spawner 保留自己的喷射力）。「生成目录/预设名」下已有副本时直接复用，不重复复制。
 - **生成目录**：默认 `Assets/Liquid2D Presets/`，可以在窗口里改（只接受 Assets 下的文件夹），按工程记在本机。
 
 生成出来的描述符与 Feature 只引用 Free 的资源，不依赖 Pro 的目录，可以随项目发布，也可以像普通描述符一样继续修改。相机没用流体所在的 Renderer 这类问题，交给窗口里的「配置向导」按钮检查。
@@ -140,7 +140,7 @@ Play 中用滑条实时调节，改动立即生效：
 
 - **求解器**：场景里 `Liquid2DPhysicsConfig` 的求解参数、每帧最多步数、固定步长，以及运行开关（CPU / GPU 模式、GPU 回读等）。超出滑条范围的值会撑大滑条，不会被截断。场景里有多个 Physics Config 时可以选调哪一个（运行时以最后执行 Awake 的为准）；场景里没有时照样能调，退出 Play 时按需新建一个（见回写页）。
 - **Feature**：当前 URP 资产里所有 Liquid2DFeature 的外观设置，并标出生效状态：生效中、被某个 Volume 覆盖、已停用。
-- **Volume**：场景里 Volume 用到的 Liquid2D 条目，标出生效中、未生效、条目未启用。生效判断与渲染时一致，以最近渲染的相机的 Volume 栈为准。
+- **Volume**：场景里 Volume 用到的 Liquid2D 条目，标出生效中、未生效、条目未启用。生效判断与渲染时一致，以最近渲染的相机的 Volume 栈为准。脚本访问过 `volume.profile`、在运行时复制了 Profile 的 Volume 不能调（改资产不会影响画面），会在警告里点名。
 - **描述符**：正在用的粒子描述符的 Inspector，改粘度、颜色等实时生效。描述符是资产，改动本来就会保留，不进回写清单。
 
 有改动的分区和条目，左侧会画一条蓝色竖条。
@@ -153,7 +153,7 @@ Unity 默认在退出 Play 时丢掉场景物体上的修改，Debugger 可以�
 
 - 回写页逐项列出本次 Play 的改动（Play 前 → 现在），页签上显示件数。默认全部勾选，每项可以单独「还原」，另有「全部保留」「全部不保留」「全部还原」。
 - 从 Play 中第一次打开调参页或回写页开始记录；之后在 Inspector 里对 Physics Config、Feature、Volume 的修改也会记进来。只开统计页时不记录，行为与 Unity 默认相同。
-- **退出 Play 时**：勾选的项写进场景里的 `Liquid2DPhysicsConfig`（场景标为已修改，记得保存）；场景里原本没有时，在当前场景新建一个「Liquid2D Physics Config」，只写入勾选的项，一项都不勾时不新建。Feature 与 Volume 是资产，勾选的保留，没勾的回到 Play 前。
+- **退出 Play 时**：勾选的项写进场景里的 `Liquid2DPhysicsConfig`（场景标为已修改，记得保存）；场景里原本没有时，在调参的那个场景新建一个「Liquid2D Physics Config」，内容是当时在用的设置加上勾选的项，一项都不勾时不新建。Play 中重新加载或切换过场景时，改动仍留在清单里，退出 Play 后只要那个场景在编辑器里开着就写回（含 Prefab 实例）；写不回的会列出数值并在 Console 警告。Feature 与 Volume 是资产，勾选的保留，没勾的回到 Play 前。
 - 全部写回合成一步撤销：按一次 Ctrl+Z，Physics Config、Feature、Volume 全部回到 Play 前。结果显示在回写页，Console 也会打一行总结。
 
 注意事项：

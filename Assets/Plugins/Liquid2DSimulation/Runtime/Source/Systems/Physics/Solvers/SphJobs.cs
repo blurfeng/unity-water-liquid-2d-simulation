@@ -155,7 +155,7 @@ namespace Fs.Liquid2D
                     : (Mathf.Approximately(ff.Falloff, 1f) ? centreT : pow(centreT, ff.Falloff));
 
                 float2 dir = dst > 1e-6f ? offset / dst : float2.zero;
-                float2 perp = new float2(-dir.y, dir.x);       // 逆时针切向。 // CCW tangent. // 反時計回り接線。
+                float2 perp = new float2(-dir.y, dir.x);       // dir 逆时针转 90°；dir 指向中心，所以正值是顺时针旋转。 // dir rotated CCW; dir points to the center, so positive swirls clockwise. // dir を CCW に 90° 回転。dir は中心向きなので正値は時計回り。
 
                 fieldAccel += dir * (profile * ff.Strength);
                 fieldAccel += perp * (profile * ff.SwirlStrength);

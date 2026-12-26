@@ -48,7 +48,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - [4.创建粒子生成器](#4创建粒子生成器)
 - [🌊 Renderer Feature 设置指南](#-renderer-feature-设置指南)
   - [配置 Rendering Layer](#配置-rendering-layer)
-  - [Cover Color 覆盖颜色](#cover-color-覆盖颜色)
+  - [用 Volume 在运行时修改](#用-volume-在运行时修改)
   - [Opacity 不透明度](#opacity-不透明度)
   - [Blur 模糊](#blur-模糊)
   - [Distort 扭曲](#distort-扭曲)
@@ -75,7 +75,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - [🚀 性能优化指南（物理）](#-性能优化指南物理)
   - [Liquid2DPhysicsConfig 组件](#liquid2dphysicsconfig-组件)
   - [选择 CPU / GPU 求解模式](#选择-cpu--gpu-求解模式)
-  - [限制粒子数量与关键调参](#限制粒子数量与关键调参)
+  - [粒子数量与关键调参](#粒子数量与关键调参)
 - [📋 待办事项列表](#-待办事项列表)
 
 
@@ -107,9 +107,10 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **`Unity 2022.3` 也已完整支持**（见 [🌳 分支](#-分支)）；源码为**单源设计**，同一套代码通过版本宏同时支持两个引擎版本
 - URP 渲染管线，**2D Renderer 或 Universal Renderer** 均可（见 [使用 Universal Renderer](#使用-universal-renderer)）；不支持 Built-in 与 HDRP。Unity 6 使用 Render Graph 框架渲染；Unity 2022.3 使用命令式 URP 14 渲染（无 Render Graph），最终效果一致
 - 与着色器兼容的平台
-- GPU 求解模式需要平台支持 `Compute Shader`；不支持时会自动回退到 CPU 模式
+- GPU 求解模式需要平台支持 `Compute Shader`，且顶点着色器能读取缓冲；不支持时会自动回退到 CPU 模式（`Liquid2DSimulation.ActiveMode` 是实际在用的模式）
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
 - WebGL **不正式支持**：流体能正常显示，但 WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，性能有限，只适合几千个粒子。网页端推荐用 WebGPU。
+- **不支持 XR**（VR / AR）：没有处理单通道立体渲染，双眼画面会不正确。
 
 ### 设备
 用于项目开发的设备信息。  
@@ -120,7 +121,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **2022.3** - `Unity 2022.3` 版本分支（URP 14）。源码从主分支合并而来，**功能与主分支一致、使用方式相同**，更新会略慢于主分支。如果你需要在更旧的引擎版本上使用此系统，请查看此分支。与主分支的区别仅在于底层实现与配置入口：
   - **渲染方式**：不使用 Render Graph，改用旧的命令式 URP 渲染管线实现，最终效果一致。
   - **Rendering Layer 配置位置不同**：Unity 6 在 `Project Settings → Tags and Layers` 的 `Rendering Layers` 中配置；Unity 2022.3 在 `Project Settings → Graphics → URP Global Settings` 的 `Rendering Layers (3D)` 列表中配置。**配置入口不同，但使用方式完全相同**（详见 [配置 Rendering Layer](#配置-rendering-layer)）。
-  - **演示场景（Samples）** 针对 2022.3 做了适配。
+  - **插件本身与演示场景** 和主分支相同；这个分支是供 Unity 2022.3 使用的工程。
 
 ## 🆓 Free 与 Pro
 本插件分为 Free 和 Pro 两个版本：
@@ -159,10 +160,7 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 通过 UPM 安装插件到你的项目。如果你需要演示场景，使用下面的方式导入。
 
 > [!TIP]
-> **该用哪个链接？** 插件源码为**单源设计**（同一套代码通过版本宏同时支持 Unity 6 与 Unity 2022.3），代码本身两版通用，两个链接的核心区别只在**演示场景（Samples）针对不同引擎版本做了适配**。  
-> - **Unity 6**：使用 main 主分支链接。  
-> - **Unity 2022.3**：如果**不需要演示场景（Samples）**，直接使用 **main 主分支链接**即可正常工作；只有当你想要开箱即用、且已适配 2022.3 的演示场景时，才使用 `#2022.3` 分支链接。  
-> - 实测中，即使把 Unity 6 的整个演示场景直接拷贝到 Unity 2022.3 也能正常运行——所以直接用 main 链接通常也没问题，但跨版本拷贝场景 / 预制体 / 材质等**非代码资源**可能出现意想不到的问题；追求稳妥请在 2022.3 中使用 `#2022.3` 分支链接。
+> **该用哪个链接？** 插件是**单源设计**，两个链接装到的插件代码和演示场景相同。Unity 6 和 Unity 2022.3 都可以直接用主分支链接；`#2022.3` 链接只是固定到 2022.3 分支。
 1. 打开 `Window -> Package Manager`。  
 ![](Documents/qs_1_1.png)
 
@@ -191,9 +189,12 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 > [!TIP]
 > 首次导入后会自动弹出**欢迎窗口**（之后也可以从 `Tools → Liquid 2D Simulation → Welcome` 打开），可以在里面打开演示场景和配置向导。
 
+> [!IMPORTANT]
+> 导入过演示场景后想删除它们时，请**先从 URP 资产的 Renderer List 里移除** `Liquid2DRenderer2D` / `Liquid2DUniversalRenderer`（打开演示场景时会自动加进去），再删除文件，否则列表里会留下缺失项。
+
 ### 2.添加 Renderer Feature
 演示场景中已经添加好了 Renderer Feature。  
-如果你想在自己的场景中使用此系统，推荐使用**配置向导**：打开 `Tools → Liquid 2D Simulation → Setup Wizard`，点「全部修复」。向导会检查 URP 资产与渲染器（2D Renderer 或 Universal Renderer）、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume；改写设置前会先列出要修改的内容并请你确认。  
+如果你想在自己的场景中使用此系统，推荐使用**配置向导**：打开 `Tools → Liquid 2D Simulation → Setup Wizard`，点「全部修复」，再按向导列出的相机逐个点「修复」（全部修复不改相机，以免动到故意使用别的 Renderer 的相机）。向导会检查 URP 资产与渲染器（2D Renderer 或 Universal Renderer）、添加 `Liquid2DFeature`、创建并分配渲染层（`LiquidObstructor` 阻挡层 / `LiquidOccluder` 遮挡层）、给相机指定 Renderer、检查 Volume，并核对打开场景里的生成器所用的 `NameTag` 在各质量等级的 Renderer 上都有对应的 Feature；改写设置前会先列出要修改的内容并请你确认。  
 你也可以手动在当前的 Renderer 2D Data 或 Universal Renderer Data 中添加 Liquid2D Feature。  
 ![](Documents/rf_1.png)
 
@@ -227,6 +228,9 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 ## 🌊 Renderer Feature 设置指南
 `Liquid2DFeature` Renderer Feature 用于渲染流体粒子，并最终实现流体效果。  
 以下主要讲解重要的特性或参数，更详细的参数可以直接查看 Inspector 面板的 Tooltip。
+
+> [!NOTE]
+> `Liquid2DFeature` 不为相机堆叠里的 **Overlay 相机**、预览相机（Inspector 预览）和反射探针相机绘制液体。使用相机堆叠时，请把 Feature 放在 **Base 相机**的 Renderer 上。
 
 ### 配置 Rendering Layer
 在 Liquid Feature 中使用了 Rendering Layer 来区分指定可以阻挡或遮挡流体粒子的物体。
@@ -279,20 +283,21 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 但遮挡的物体不会阻挡流体粒子流动（通过物理设置），覆盖在流体粒子之上。  
 ![](Documents/occ_1.gif)
 
-### Cover Color 覆盖颜色
-如果你设置了 `Cover Color`，并且这个颜色的透明度为1（这里透明度代表覆盖强度），那么这个颜色将完全覆盖原有的颜色。
+### 用 Volume 在运行时修改
+在 Volume Profile 里添加 `Liquid2DVolume`，可以在运行时按 `NameTag` 覆盖对应 Feature 的渲染设置（`NameTag` 必须与 Feature 上的一致）。
+- 启用的条目会覆盖该 Feature 的整套渲染设置；唯一例外是阻挡 / 遮挡掩码设为 Nothing 时沿用 Feature 的掩码。要在 Volume 里关掉阻挡或遮挡，请选一个没有物体使用的渲染层。
+- 多个 Volume 的条目按 `NameTag` 合并：同一标签以优先级高的为准（不做过渡），没启用的条目和 `Is Active` 关闭的组件里的条目会被忽略；但优先级更高的组件关闭 `Is Active` 会关掉全部覆盖。
+- ⚠ Unity 6 的**默认 Volume Profile**（Graphics 设置里的和 URP 资产上的）里写的 Liquid2D 条目**不会生效**，请放在场景里的 Volume 上。
 
 ### Opacity 不透明度
 通过设置 `Opacity Mode` 和 `Opacity Value` 参数，你可以控制流体的整体不透明度。  
 Default 模式不会改变粒子本身的透明度。模糊后看起来内部颜色更加不透明，边缘会更加透明。  
 Multiply 模式会将不透明度和粒子本身的透明度相乘。  
 Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子本身的透明度以及模糊后的透明度。  
-使用覆盖颜色和不透明度设置，你可以得到均匀的流体颜色。  
-![](Documents/coverColorAndOpacity_1.png)
 
 ### Blur 模糊
 模糊效果可以让粒子间的融合更自然。  
-如果你的粒子贴图本身融合效果已经很好，可以关闭模糊来提升性能。  
+模糊开启时粒子直接按模糊分辨率绘制（`Blur → Scale Factor`），所以**关掉模糊（`Iterations` 为 0）并不会更快**：粒子会按全分辨率绘制，在手机上反而更慢。  
 模糊的迭代次数和偏移量决定模糊的强度。更多的迭代次数和较小的偏移量可以获得更好的模糊效果。  
 由于使用模糊的方式而不是 SDF 方式，所以粒子数量不会对性能产生影响。  
 ![](Documents/blur_1.gif)
@@ -303,11 +308,10 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 可以通过算法减弱这种情况但无法完全消除。因此，提供了 `blurBgColor` 和 `blurBgColorIntensity` 参数来调节边缘的颜色。  
 建议使用和粒子整体接近的颜色作为边缘颜色，强度设置为0.5-0.8之间，这样能获得更自然的效果。  
 你也可以打开 `ignoreBgColor` 参数来忽略背景颜色的影响（实际上无法完全忽略背景颜色），这会增加一些性能开销。  
-如果你设置了 `Cover Color` 并完全覆盖了背景色，就不会有流体粒子边缘融合背景色的情况了，因为粒子本身的颜色和模糊产生的颜色将被完全覆盖。
 
 ### Distort 扭曲
 通过扭曲效果模拟流体的折射。如果流体是透明的，可以看到背后的画面被扭曲的效果。  
-如果流体是不透明的，可以关闭此效果提升性能。  
+如果流体是不透明的，可以关闭此效果提升性能。**低端手机优先关掉扭曲**：Galaxy A05s 上每帧约省 10 ms。  
 ![](Documents/distort_1.gif)
 
 ### Edge 边缘
@@ -375,7 +379,7 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 - `Density`：流体质量密度，**专用于阿基米德浮力对比**（物体密度小于此值则漂浮）。与堆积密度相互独立。
 - `TargetDensityScale` / `NearPressureMultiplierScale`：分别缩放全局的目标密度与近压力，用于微调单类粒子的堆积松紧与短距离斥力。
 
-材质内置了 **Water（水）/ Lava（熔岩）/ Foam（泡沫）/ Sand（沙）** 几种预设，可作为起点再微调：水低粘低张力；熔岩高粘高质量高密度；泡沫高张力、低重力甚至上浮；沙高摩擦、零张力。  
+材质内置了 **Water（水）/ Lava（熔岩）/ Foam（泡沫）/ Sand（沙）** 几种预设：在描述符 Inspector 的 `Material Preset` 下拉里选一个，会覆盖 `Material` 的全部字段（可撤销），再按需微调。水低粘低张力；熔岩高粘高质量高密度；泡沫高张力、低重力；沙高摩擦、零张力。  
 ![](Documents/pm_1.png)
 
 ### Color Mode 颜色模式（Simple / Gradient）
@@ -386,7 +390,7 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 ![](Documents/cm_1.png)
 
 > [!NOTE]
-> 颜色模式是**逐粒子、逐类描述符**的设置，与 Renderer Feature 的 [Cover Color 覆盖颜色](#cover-color-覆盖颜色) / [Opacity 不透明度](#opacity-不透明度) 是两层：这里决定粒子**自身**的颜色，Feature 再对整片流体做统一的覆盖 / 后处理。
+> 颜色模式是**逐粒子、逐类描述符**的设置，与 Renderer Feature 的 [Opacity 不透明度](#opacity-不透明度) 是两层：这里决定粒子**自身**的颜色，Feature 再对整片流体做统一的后处理。
 
 #### 梯度来源（Gradient Source）
 Gradient 模式下，`Gradient Source` 决定用哪个物理标量 `t`（0→1）去采样渐变的左端到右端。5 种来源覆盖了「流动感」与「泡沫」两大类需求：
@@ -497,6 +501,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 - **浮力（阿基米德原理）**
   - `useBuoyancy`：启用浮力。
   - `bodyVolume`：物体体积（2D 面积），为 0 时会自动根据子碰撞器形状计算。
+    - 物体上的多个碰撞器**互相重叠**时，自动计算的体积会偏大（按各块面积相加），请手填。
   - `fullSubmersionContacts`：视为「完全浸没」所需的接触粒子数。
   - `submergedLinearDrag` / `submergedAngularDrag`：浸没时的线性 / 角阻尼。
 
@@ -512,7 +517,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 主要参数：
 - `radius`：力场作用半径。
 - `strength`：力场强度（> 0 吸引，< 0 排斥）。
-- `swirlStrength`：切向旋流强度（> 0 逆时针，< 0 顺时针）。
+- `swirlStrength`：切向旋流强度（> 0 顺时针，< 0 逆时针）。
 - `velocityDamping`：范围内速度衰减系数。
 - `gravityAttenuation`：力场内重力衰减（让粒子更容易被力场主导）。
 - `falloff` / `forceMode`：力随距离的衰减指数与模式（`Falloff` / `Constant`）。
@@ -564,6 +569,9 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 `Liquid2DPhysicsConfig` 组件（菜单 `Liquid 2D/Systems/Liquid 2D Physics Config`）集中管理求解器的全局参数、求解模式、粒子上限、物理步长等，并在 `Awake` 时自动应用。将它挂载到场景中任意常驻对象上即可。  
 更详细的参数说明见各字段的 Inspector Tooltip。
 
+> [!IMPORTANT]
+> 这些设置写进静态字段，是**全局**的：会沿用到之后加载的、没有 `Liquid2DPhysicsConfig` 的场景。一个场景只放一个自动应用的组件，多于一个时最后执行的生效并打印警告。
+
 ### 选择 CPU / GPU 求解模式
 组件的 `Mode` 字段决定求解平台。**除非有明确理由，建议使用 GPU 模式；面向低端手机、粒子只有几千个时，先试 CPU 模式**（见 [性能基准](#性能基准)）。
 - **GPU 模式（默认，推荐）**：Compute Shader 驱动，粒子数据常驻 GPU，性能远优于 CPU 模式，可轻松达到数万规模粒子。平台不支持 Compute Shader 时会自动回退到 CPU 模式。
@@ -612,7 +620,7 @@ Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，�
 - **`MaxParticlesPerTag`（每 nameTag 存活上限）**：GPU 模式下粒子数量几乎没有上限（仅受显存约束）；只有在目标机型上测试时感到性能不足，才需要考虑通过此参数限制存活数量（0 表示不限制）。超出上限时自动回收该组下最旧的粒子。建议配合 [死亡区域](#-死亡区域与边界) 回收逃逸粒子来保持场景干净。
 - **`ClearOnSceneLoad`（切场景清空粒子，默认开启）**：模拟单例跨场景常驻，以 Single 模式加载场景时会自动清空上一个场景的粒子；Additive 加载不清空。需要把粒子带进下一个场景时关掉它（也可在代码里设 `Liquid2DSimulation.ClearOnSceneLoad`）。清空发生在新场景对象的 `Awake` / `OnEnable` 之后、`Start` 之前，所以在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
 - **`MaxStepsPerFrame`（每帧最多求解步数，默认 3）**：帧率太低时 Unity 会在一帧里补跑多个 `FixedUpdate`，求解一旦慢于固定步长就会越补越卡。超出上限的物理步不求解，过载时流体变成慢动作而不是卡死；跳过的步里粒子不动，也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。设为 0 不限（也可在代码里设 `Liquid2DSimulation.MaxStepsPerFrame`）。
-- **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。
+- **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。默认物理步长（0.02 秒）下**至少用 2**：1 子步时稀的液体会喷飞。
 - **`MaxSpeed`（最大速度）**：限制粒子速度上限，防止压力爆炸导致速度失控（0 = 不限制，建议为喷射力的 3–5 倍）。
 - **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。
 - **`overrideFixedTimestep` / `fixedTimestep`**：可统一覆盖物理频率（`Time.fixedDeltaTime`）。降低物理频率能减少每秒求解次数，但会降低物理平滑度与高速稳定性。

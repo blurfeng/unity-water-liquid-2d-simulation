@@ -9,14 +9,14 @@ namespace Fs.Liquid2D
     /// <summary>
     /// 测试用粒子显示组件（正式流程是走 Renderer 2D Data 中配置的 Feature）。运行时流体粒子独立可视化组件。通过 <c>Graphics.DrawProcedural</c> 将所有活跃粒子渲染到场景（quad 由 shader 程序化生成，无需 mesh），
     /// 数据直接来自 <see cref="Liquid2DSimulation"/> SoA，不依赖 URP Render Feature。
-    /// 支持速度渐变与模拟颜色两种着色模式；配套着色器 <c>Custom/URP/2D/Liquid2DParticleDisplay</c>。
+    /// 支持速度渐变与模拟颜色两种着色模式；配套着色器 <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>。
     /// Runtime standalone fluid-particle visualization. Renders all active particles via
     /// <c>Graphics.DrawProcedural</c> (the quad is generated in-shader, no mesh required), reading data directly from
     /// <see cref="Liquid2DSimulation"/> SoA without a URP Render Feature. Supports simulation-color and velocity-gradient
-    /// shading modes; companion shader: <c>Custom/URP/2D/Liquid2DParticleDisplay</c>.
+    /// shading modes; companion shader: <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>.
     /// ランタイム流体パーティクル独立可視化。<c>Graphics.DrawProcedural</c> でアクティブ粒子を描画（quad はシェーダー生成、mesh 不要）。
     /// URP Render Feature 不要で <see cref="Liquid2DSimulation"/> SoA から直接データを取得。
-    /// シミュレーション色・速度グラデーションの 2 モードに対応；専用シェーダー <c>Custom/URP/2D/Liquid2DParticleDisplay</c>。
+    /// シミュレーション色・速度グラデーションの 2 モードに対応；専用シェーダー <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>。
     /// </summary>
     [AddComponentMenu("Liquid 2D/Gameplay/Liquid 2D Debug Particle Display")]
     public class Liquid2DDebugParticleDisplay : MonoBehaviour
@@ -34,9 +34,9 @@ namespace Fs.Liquid2D
         // 形状はフラグメントで決定し quad はシェーダー内生成のため mesh は不要。
         [Header("Rendering")]
         [SerializeField, LocalizationTooltip(
-            "使用 Custom/URP/2D/Liquid2DParticleDisplay 着色器的材质。",
-            "Material using the Custom/URP/2D/Liquid2DParticleDisplay shader.",
-            "Custom/URP/2D/Liquid2DParticleDisplay シェーダーを使用するマテリアル。")]
+            "使用 Custom/URP/2D/Liquid2DDebugParticleDisplay 着色器的材质。",
+            "Material using the Custom/URP/2D/Liquid2DDebugParticleDisplay shader.",
+            "Custom/URP/2D/Liquid2DDebugParticleDisplay シェーダーを使用するマテリアル。")]
         private Material material;
 
         [SerializeField, LocalizationTooltip(
