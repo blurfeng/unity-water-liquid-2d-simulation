@@ -92,6 +92,7 @@
 - Pro Debugger: after unticking `Override Fixed Timestep` or restoring it, or when the game reloaded the scene, the tuned physics timestep stayed in effect until the end of Play mode.
 - Pro Debugger: Volumes whose profile was copied at runtime (a script accessed `volume.profile`) were offered for tuning, which changed the shared asset but not the picture. They are now named in a warning instead.
 - Pro: applying the Foam or Beer preset without a spawner selected made a spawner that shot the foam out at 40 units per second. New spawners now limit the speed the way the showcase scene does; a selected spawner keeps its own force.
+- Pro: applying or generating a preset, and generating the showcase scene, overwrote any file that had the name of a descriptor copy but was not a descriptor (a material of yours, for example, or a file Unity had not imported). Such a file is now left alone: the copy gets another name (`WaterDescriptor Preset 1`), the confirmation dialog says so, and later runs reuse that copy. Descriptors already in the folder are reused as before.
 
 ### Removed
 - `SphGpuSolver.DebugUseSerialPrefixSum` and `SphGpuSolver.DebugVerifyPrefixSum`: debug constants that had an effect only when edited in the source.
