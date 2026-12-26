@@ -106,6 +106,21 @@ namespace Fs.Liquid2D
             set => _gpuReadbackToStore = value;
         }
 
+        /// <summary>
+        /// GPU 模式下，销毁区域与刚体受力的结果改为异步回读（默认关闭）。默认是同步回读：场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完。
+        /// 打开后主线程不等 GPU（只有 GPU 落后满 3 帧时才等一下），代价是结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的。
+        /// 可随时切换，从下一个物理步起生效。WebGPU 只能异步，与本设置无关；不支持异步回读的设备仍然同步。CPU 模式不受影响。
+        /// Under GPU mode, read dead-zone results and body forces back asynchronously (off by default). The default is a synchronous readback: with
+        /// dead zones or dynamic bodies in the scene, the main thread waits for the GPU on every physics step. When on, the main thread doesn't wait
+        /// (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering a dead zone, and bodies feel fluid forces from 1–3 frames ago.
+        /// Can be switched at any time; takes effect on the next physics step. WebGPU is always asynchronous regardless of this setting; devices without
+        /// async readback support stay synchronous. CPU mode is unaffected.
+        /// GPU モードで破棄領域と剛体への力の結果を非同期で回読します（既定オフ）。既定の同期回読では、破棄領域や動的剛体があると毎物理ステップでメインスレッドが GPU を待ちます。
+        /// オンにすると待たなくなりますが（GPU が 3 フレーム分遅れた場合のみ待ちます）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力）。いつでも切替可能で、次の物理ステップから有効。
+        /// WebGPU は本設定に関係なく常に非同期、非同期回読に未対応の端末では同期のままです。CPU モードには影響しません。
+        /// </summary>
+        public static bool GpuAsyncReadback { get; set; }
+
         private Liquid2DParticleStore _store;
         private ILiquid2DSolver _solver;
 
@@ -155,6 +170,8 @@ namespace Fs.Liquid2D
         // GPU mode: slots recolored by SetColor since the last Step. A set, so recoloring every frame while paused (no Step) doesn't pile up.
         // GPU モード：前回 Step 以降に SetColor された slot。集合なので一時停止中に毎フレーム変更しても増え続けない。
         private readonly HashSet<int> _gpuPendingRecolors = new HashSet<int>();
+        // GPU 模式异步回读得到的、要回收的 slot（复用的暂存）。 // Slots to recycle from async GPU readbacks (reused scratch). // 非同期回読で回収する slot（再利用）。
+        private readonly List<int> _killedSlots = new List<int>();
         // GetGroup 的委托，缓存起来免得每步分配。 // Cached GetGroup delegate, so steps don't allocate. // GetGroup のデリゲート（毎ステップの確保を避ける）。
         private System.Func<string, int> _getGroup;
 
@@ -249,9 +266,9 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 把每个已出现过的 nameTag 及其存活粒子数填进 <paramref name="result"/>（先清空；空标签为 ""）。调用方复用列表，不产生 GC。
-        /// GPU 模式下被 GPU 侧销毁区域回收的粒子在回读后才扣除（WebGPU 上晚 1～3 帧）。
+        /// GPU 模式下被 GPU 侧销毁区域回收的粒子在回读后才扣除（<see cref="GpuAsyncReadback"/> 或 WebGPU 时晚 1～3 帧）。
         /// Fills <paramref name="result"/> (cleared first) with every nameTag seen so far and its alive particle count (the empty tag is "").
-        /// Reuse the list to avoid GC. Under GPU mode, particles killed by GPU-side dead zones are subtracted after readback (1–3 frames late on WebGPU).
+        /// Reuse the list to avoid GC. Under GPU mode, particles killed by GPU-side dead zones are subtracted after readback (1–3 frames late with <see cref="GpuAsyncReadback"/> or on WebGPU).
         /// これまでに現れた各 nameTag とその生存粒子数を <paramref name="result"/> に格納します（先にクリア、空タグは ""）。
         /// </summary>
         public void GetAliveCountsByTag(List<KeyValuePair<string, int>> result)
@@ -640,6 +657,19 @@ namespace Fs.Liquid2D
 
         #region Tick 求解驱动 // 解法駆動
 
+        private void Update() => CollectAsyncReadbacks();
+
+        // 取回 GPU 已完成的异步回读，回收落入销毁区域的粒子。每帧都要取（结果只保留一帧），物理步开头再取一次，让它们不再进这一步的活动表。
+        // Collect finished async readbacks and recycle particles inside dead zones. Runs every frame (results last one frame) and again at the start of a physics step, so those particles stay out of its active list.
+        // 完了した非同期回読を受け取り破棄領域内の粒子を回収。毎フレームと物理ステップの冒頭で呼ぶ。
+        private void CollectAsyncReadbacks()
+        {
+            if (!(_solver is SphGpuSolver gpu)) return;
+            gpu.CollectReadbacks(_gpuPendingSpawns, _killedSlots);
+            foreach (int slot in _killedSlots) FreeSlot(slot);
+            _killedSlots.Clear();
+        }
+
         private void FixedUpdate()
         {
             if (_store == null) return;
@@ -657,6 +687,7 @@ namespace Fs.Liquid2D
             float now = Time.time;
             long stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
 
+            CollectAsyncReadbacks();
             EnsureMaterials();
             EnsureActiveCapacity();
             // 重建活动下标表并回收寿命到期的粒子（同一遍扫描）。 // Rebuild the active list and recycle expired particles (one pass). // 活動索引の再構築と期限切れ回収（一回の走査）。
@@ -711,8 +742,10 @@ namespace Fs.Liquid2D
                 RenderDynamicFoamParams = _renderDynamicFoamParams, // 按类型的动态泡沫累加器参数。 // per-type dynamic-foam accumulator params. // 型ごとの動的泡累加器パラメータ。
                 RenderPersistenceLut = _renderPersistenceLut, // 按类型展开的持久度曲线 LUT。 // per-type persistence-curve LUT. // 型ごとの持続度カーブ LUT。
                 DynamicBodyCount = _dynamicReceivers.Count,
+                DynamicReceivers = _dynamicReceivers,
                 GPUPendingSpawns = _gpuPendingSpawns,
                 GPUPendingRecolors = _gpuPendingRecolors,
+                GPUAsyncReadback = GpuAsyncReadback,
             };
 
             // try/finally 确保即使 Step 抛异常也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if Step throws. // 例外時もバッファ解放。
@@ -1010,6 +1043,7 @@ namespace Fs.Liquid2D
             Mode = Liquid2DSimulationMode.Gpu;
             ColorMixMode = Liquid2DColorMixMode.Oklab;
             _gpuReadbackToStore = false;
+            GpuAsyncReadback = false;
         }
 
         // 编辑器中「Play 模式下重新编译脚本」会触发域重载（domain reload）。本单例是运行时创建的

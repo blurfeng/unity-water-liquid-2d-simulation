@@ -123,7 +123,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 
 ### 性能
 在场景中常驻对象上挂 `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`），它在 `Awake` 时应用全局求解参数：
-- `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。
+- `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。**低端手机、几千个粒子以内先试 CPU 模式**，往往更快（Galaxy A05s，2,000 粒子：CPU 模式约 36 fps，GPU 模式约 29 fps）。
+- `GpuAsyncReadback`（默认关闭）：GPU 模式下，场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完；打开后不用等，代价是粒子进入销毁区域后、刚体受力都最多晚 3 帧。
 - 参考数据（Win64 Player，i7-10700K + RTX 3080，1920×1080，静止粒子，3 轮中位数）：GPU 模式 2 万粒子约 1089 fps、16 万约 870 fps；CPU 模式 1 万约 337 fps、2 万约 129 fps，4 万约 15 fps（已触发 `MaxStepsPerFrame`，流体变慢动作）。实际帧率请以目标设备实测为准。WebGPU（实验性，Chrome）下 GPU 模式 16 万粒子仍保持 60 fps（浏览器上限）；Web 上 CPU 模式只能单线程，5,000 粒子约 7 fps。
 - ⚠ GPU 模式下 CPU 端数据是陈旧的：`GetPosition` / `GetVelocity` / `Store.GetColor` / 调试 Gizmos 读到旧值，`Store` 上的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` 写了不起作用；`Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` 照常可用。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
@@ -242,7 +243,8 @@ A descriptor defines one type of particle:
 
 ### Performance
 Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a persistent scene object; it applies the global solver settings on `Awake`:
-- `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data.
+- `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data. **On entry-level phones with up to a few thousand particles, try CPU mode first**; it is often faster (Galaxy A05s, 2,000 particles: about 36 fps in CPU mode, 29 fps in GPU mode).
+- `GpuAsyncReadback` (off by default): in GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. When on, it doesn't wait; in return, particles vanish up to 3 frames after entering a dead zone and rigidbody forces are up to 3 frames old.
 - Reference numbers (Win64 Player, i7-10700K + RTX 3080, 1920×1080, resting particles, median of 3 runs): GPU mode about 1089 fps at 20k particles and 870 fps at 160k; CPU mode about 337 fps at 10k, 129 fps at 20k, and 15 fps at 40k (`MaxStepsPerFrame` kicks in and the fluid moves in slow motion). Measure on your target device. On WebGPU (experimental, Chrome) GPU mode holds the browser's 60 fps cap at 160k particles; CPU mode is single-threaded on the web and drops to about 7 fps at 5,000 particles.
 - ⚠ In GPU mode the CPU-side data is stale: `GetPosition` / `GetVelocity` / `Store.GetColor` / debug gizmos return old values, and `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` on `Store` have no effect; `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` work as usual. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected.
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
@@ -361,7 +363,8 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 
 ### パフォーマンス
 シーンの常駐オブジェクトに `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`）を付けると、`Awake` で全体のソルバー設定を適用します。
-- `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。
+- `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。**エントリークラスのスマートフォンで数千パーティクルまでなら、まず CPU モードを試してください**。そのほうが速いことがよくあります（Galaxy A05s、2,000 パーティクル：CPU モード約 36 fps、GPU モード約 29 fps）。
+- `GpuAsyncReadback`（既定オフ）：GPU モードでは、シーンにデッドゾーンや動的リジッドボディがあると、メインスレッドが物理ステップごとに GPU の完了を待ちます。オンにすると待たなくなりますが、パーティクルがデッドゾーンに入ってから消えるまでと、リジッドボディが受ける力が、最大 3 フレーム遅れます。
 - 参考値（Win64 Player、i7-10700K + RTX 3080、1920×1080、静止パーティクル、3 回の中央値）：GPU モードは 2 万で約 1089 fps、16 万で約 870 fps。CPU モードは 1 万で約 337 fps、2 万で約 129 fps、4 万で約 15 fps（`MaxStepsPerFrame` が働き、流体はスローモーションになります）。実際のフレームレートはターゲット機種で計測してください。WebGPU（実験的、Chrome）では GPU モードが 16 万パーティクルでもブラウザ上限の 60 fps を保ちます。Web の CPU モードはシングルスレッドのため、5,000 パーティクルで約 7 fps です。
 - ⚠ GPU モードでは CPU 側データが古く、`GetPosition` / `GetVelocity` / `Store.GetColor` / デバッグギズモは古い値になり、`Store` の `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` は効果がありません。`Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` は通常どおり使えます。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
