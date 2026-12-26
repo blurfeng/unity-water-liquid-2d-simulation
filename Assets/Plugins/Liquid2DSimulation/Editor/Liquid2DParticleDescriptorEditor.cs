@@ -378,7 +378,8 @@ namespace Fs.Liquid2D.Editor
                 // Must be > 0: 0 or negative overflows the speed normalization (t saturates to 1), so every particle samples
                 // the gradient's end (max-speed color). Auto-correct to 1 so the config is immediately valid (covers the
                 // legacy 0 left in old assets). // 0 以下は不可、1 に自動補正。
-                if (_gradientSpeedMax.floatValue <= 0f)
+                // 多选时不自动改：floatValue 是第一个资产的值，写回会改掉所有选中资产。 // Never auto-write in multi-edit: floatValue is the first asset's and writing it changes them all. // 複数選択時は自動補正しない。
+                if (_gradientSpeedMax.floatValue <= 0f && !serializedObject.isEditingMultipleObjects)
                 {
                     _gradientSpeedMax.floatValue = 1f;
                     EditorGUILayout.HelpBox(

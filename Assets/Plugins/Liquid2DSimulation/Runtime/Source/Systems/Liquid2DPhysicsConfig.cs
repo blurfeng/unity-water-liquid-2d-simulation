@@ -12,6 +12,9 @@ namespace Fs.Liquid2D
     /// Attach it to any persistent object in the scene.
     /// 2D 流体物理設定コンポーネント（オプション）。SPH デュアル密度ソルバーのグローバルパラメータ、計算モード、
     /// nameTag ごとの生存上限、物理固定タイムステップを設定します。シーン内の常駐オブジェクトにアタッチします。
+    /// <para>设置是全局静态的：之后加载的场景里没有本组件时沿用上一次应用的值；同时有多个时后应用的生效。
+    /// The settings are global: a scene loaded later without this component keeps the last applied values, and with several of them the last one applied wins.
+    /// 設定はグローバルです：本コンポーネントがないシーンを後でロードすると最後に適用した値が残り、複数ある場合は最後に適用したものが有効です。</para>
     /// </summary>
     [AddComponentMenu("Liquid 2D/Systems/Liquid 2D Physics Config")]
     public class Liquid2DPhysicsConfig : MonoBehaviour
@@ -242,9 +245,26 @@ namespace Fs.Liquid2D
         private bool clearRenderOnExitPlayMode = true;
 #pragma warning restore 0414
 
+        // 第一个启用且 applyOnAwake 的实例，只用来提示重复。 // The first enabled auto-applying instance, only to report a second one. // 重複警告用の最初のインスタンス。
+        private static Liquid2DPhysicsConfig _first;
+
         private void Awake()
         {
             if (applyOnAwake) Apply();
+        }
+
+        private void OnEnable()
+        {
+            if (!applyOnAwake) return;
+            if (!_first) _first = this;
+            else if (_first != this)
+                Debug.LogWarning($"[Liquid2D] More than one Liquid2DPhysicsConfig applies on Awake ('{_first.name}' and '{name}'). " +
+                                 "The settings are global, so the last one applied wins.", this);
+        }
+
+        private void OnDisable()
+        {
+            if (_first == this) _first = null;
         }
 
         /// <summary>

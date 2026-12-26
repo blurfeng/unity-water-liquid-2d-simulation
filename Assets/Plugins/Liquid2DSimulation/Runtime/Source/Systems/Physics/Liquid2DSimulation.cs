@@ -98,7 +98,8 @@ namespace Fs.Liquid2D
             {
 #if UNITY_EDITOR
                 // 编辑器模式时，若开启了调试可视化，则强制回读到 CPU store 以兼容 Gizmos 绘制。
-                return _gpuReadbackToStore || (Liquid2DDebugGizmos.HasInstance && Liquid2DDebugGizmos.Instance.ShowGizmos);
+                return _gpuReadbackToStore || (Liquid2DDebugGizmos.HasInstance && Liquid2DDebugGizmos.Instance.isActiveAndEnabled &&
+                                               Liquid2DDebugGizmos.Instance.ShowGizmos);
 #else
                 return _gpuReadbackToStore;
 #endif

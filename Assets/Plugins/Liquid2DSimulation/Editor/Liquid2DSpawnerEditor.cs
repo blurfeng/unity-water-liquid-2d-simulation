@@ -224,6 +224,8 @@ namespace Fs.Liquid2D.Editor
                     drawHeaderCallback = DrawWaypointListHeader,
                     drawElementCallback = DrawWaypointElement,
                     elementHeight = EditorGUIUtility.singleLineHeight + 6f,
+                    // Adding would give every selected spawner the first one's position.
+                    onCanAddCallback = _ => targets.Length == 1,
                     onAddCallback = OnAddWaypoint
                 };
         }

@@ -27,6 +27,8 @@ namespace Fs.Liquid2D.Editor
             public string Message;
             public string FixLabel;
             public System.Action Fix;
+            // Not part of "Fix All": it changes something the user may have set on purpose.
+            public bool Manual;
         }
 
 #if UNITY_6000_0_OR_NEWER
@@ -62,9 +64,9 @@ namespace Fs.Liquid2D.Editor
         private void OnGUI()
         {
             EditorGUILayout.HelpBox(L(
-                "检查当前项目的流体渲染配置。有「修复」按钮的项可以一键修复，执行前会列出将要修改的内容，确认后才执行。相机和 Volume 只检查当前打开的场景。",
-                "Checks this project's liquid rendering setup. Items with a Fix button can be fixed in one click; the changes are listed for your confirmation first. Cameras and Volumes are checked in the open scenes only.",
-                "このプロジェクトの流体描画設定をチェックします。「修正」ボタンのある項目はワンクリックで修正でき、実行前に変更内容を確認します。カメラと Volume は開いているシーンのみチェックします。"),
+                "检查当前项目的流体渲染配置。有「修复」按钮的项可以一键修复，执行前会列出将要修改的内容，确认后才执行。相机和停用的 Feature 要逐个修复，「全部修复」不改它们。相机和 Volume 只检查当前打开的场景。",
+                "Checks this project's liquid rendering setup. Items with a Fix button can be fixed in one click; the changes are listed for your confirmation first. Cameras and disabled Features are fixed one at a time: \"Fix All\" leaves them alone. Cameras and Volumes are checked in the open scenes only.",
+                "このプロジェクトの流体描画設定をチェックします。「修正」ボタンのある項目はワンクリックで修正でき、実行前に変更内容を確認します。カメラと無効な Feature は一つずつ修正します（「すべて修正」の対象外）。カメラと Volume は開いているシーンのみチェックします。"),
                 MessageType.None);
 
             // Scene changes made in Play mode would be lost on exit.
@@ -94,7 +96,7 @@ namespace Fs.Liquid2D.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button(L("重新检查", "Refresh", "再チェック"))) Scan();
-                var fixes = _checks.FindAll(c => c.Fix != null);
+                var fixes = _checks.FindAll(c => c.Fix != null && !c.Manual);
                 using (new EditorGUI.DisabledScope(playing || fixes.Count == 0))
                 {
                     if (GUILayout.Button(L("全部修复", "Fix All", "すべて修正"))) toApply = fixes;
@@ -124,9 +126,9 @@ namespace Fs.Liquid2D.Editor
             Repaint();
         }
 
-        private void Add(MessageType type, string message, string fixLabel = null, System.Action fix = null)
+        private void Add(MessageType type, string message, string fixLabel = null, System.Action fix = null, bool manual = false)
         {
-            _checks.Add(new Check { Type = type, Message = message, FixLabel = fixLabel, Fix = fix });
+            _checks.Add(new Check { Type = type, Message = message, FixLabel = fixLabel, Fix = fix, Manual = manual });
         }
 
         private void Scan()
@@ -206,7 +208,7 @@ namespace Fs.Liquid2D.Editor
                 string.Join(", ", others), current.name));
         }
 
-        // Same bar CheckFeatures sets for the current asset: its liquid renderer has a Liquid2DFeature with no Nothing mask.
+        // Same bar CheckFeatures sets for the current asset: its liquid renderer has enabled Liquid2DFeatures with no Nothing mask.
         private static bool IsConfigured(UniversalRenderPipelineAsset asset)
         {
             if (!asset) return false;
@@ -214,7 +216,7 @@ namespace Fs.Liquid2D.Editor
             int index = FindLiquidRendererIndex(renderers, defaultIndex);
             if (index < 0) return false;
             var features = renderers[index].rendererFeatures.OfType<Liquid2DFeature>().ToList();
-            return features.Count > 0 && features.All(f => f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null);
+            return features.Count > 0 && features.All(f => f.isActive && (f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null));
         }
 
         // Returns whether both liquid layers exist or can be created, i.e. whether mask fixes can be offered.
@@ -291,10 +293,11 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
 
+            CheckDisabledFeatures(renderer);
             foreach (var feature in features)
             {
                 var settings = feature.RenderFeatureSettings;
-                if (settings == null) continue;
+                if (!feature.isActive || settings == null) continue;
 
                 string emptyMasks = DescribeEmptyMasks(settings);
                 if (emptyMasks == null)
@@ -318,6 +321,25 @@ namespace Fs.Liquid2D.Editor
             }
         }
 
+        private void CheckDisabledFeatures(ScriptableRendererData renderer)
+        {
+            foreach (var feature in renderer.rendererFeatures.OfType<Liquid2DFeature>().Where(f => !f.isActive))
+            {
+                Add(MessageType.Warning,
+                    string.Format(L("{1} 上的 Liquid2DFeature「{0}」被取消了勾选，它的流体不会被渲染。",
+                        "Liquid2DFeature \"{0}\" on {1} is unticked, so its liquid is not rendered.",
+                        "{1} の Liquid2DFeature「{0}」のチェックが外れているため、その流体は描画されません。"), feature.NameTag, renderer.name),
+                    string.Format(L("勾选 {1} 上的 Liquid2DFeature「{0}」", "Enable Liquid2DFeature \"{0}\" on {1}",
+                        "{1} の Liquid2DFeature「{0}」を有効にする"), feature.NameTag, renderer.name),
+                    () =>
+                    {
+                        Undo.RecordObject(feature, "Enable Liquid2DFeature");
+                        feature.SetActive(true);
+                        EditorUtility.SetDirty(feature);
+                    }, manual: true);
+            }
+        }
+
         private void CheckCameras(ScriptableRendererData[] renderers, int defaultIndex, int liquidIndex)
         {
             var liquidRenderer = renderers[liquidIndex];
@@ -325,6 +347,8 @@ namespace Fs.Liquid2D.Editor
             int targetIndex = liquidIndex == defaultIndex ? -1 : liquidIndex;
             var cameras = FindObjectsByType<Camera>(FindObjectsSortMode.None);
             var ok = new List<string>();
+            // Renderers already checked for disabled features (the liquid renderer is done in CheckFeatures).
+            var checkedRenderers = new HashSet<ScriptableRendererData> { liquidRenderer };
 
             foreach (var camera in cameras)
             {
@@ -339,6 +363,7 @@ namespace Fs.Liquid2D.Editor
                 if (index == liquidIndex || HasLiquidFeature(renderer))
                 {
                     ok.Add(camera.name);
+                    if (renderer && checkedRenderers.Add(renderer)) CheckDisabledFeatures(renderer);
                     continue;
                 }
 
@@ -350,7 +375,7 @@ namespace Fs.Liquid2D.Editor
                         camera.name, renderer ? renderer.name : "-"),
                     string.Format(L("把相机「{0}」的 Renderer 改为 {1}", "Set the renderer of camera \"{0}\" to {1}",
                         "カメラ「{0}」の Renderer を {1} に変更"), camera.name, liquidRenderer.name),
-                    () => SetCameraRenderer(camera, targetIndex));
+                    () => SetCameraRenderer(camera, targetIndex), manual: true);
             }
 
             if (cameras.Length == 0)
@@ -392,11 +417,6 @@ namespace Fs.Liquid2D.Editor
                     }
                 }
             }
-        }
-
-        private static bool HasLiquidFeature(ScriptableRendererData rendererData)
-        {
-            return rendererData && rendererData.rendererFeatures.Exists(f => f is Liquid2DFeature);
         }
 
         // "Field → layer" for each mask that is Nothing; null when both are set (masks on other layers are kept as intentional).

@@ -191,18 +191,32 @@ namespace Fs.Liquid2D.Editor
         }
 
         /// <summary>
-        /// 流体所用 Renderer 的索引：默认 Renderer 是 2D Renderer 或 Universal Renderer 就用它，否则用列表中第一个这两种之一；
-        /// 没有则返回 -1。
-        /// Index of the renderer used for liquid: the default renderer if it is a 2D Renderer or Universal Renderer, else
-        /// the first of either in the list; -1 if there is none.
-        /// 流体に使う Renderer のインデックス：デフォルトが 2D Renderer か Universal Renderer ならそれ、そうでなければ一覧で
-        /// 最初のどちらか。無い場合は -1。
+        /// 流体所用 Renderer 的索引，只考虑 2D Renderer 和 Universal Renderer。默认 Renderer 是 2D Renderer 或带 Liquid2DFeature 时用它；
+        /// 否则用第一个带 Liquid2DFeature 的（示例自带的除外），再退到默认 Renderer、列表中第一个。没有则返回 -1。
+        /// Index of the renderer used for liquid, considering only 2D Renderers and Universal Renderers. The default renderer if it is a
+        /// 2D Renderer or has a Liquid2DFeature; else the first one that has a Liquid2DFeature (the samples' own renderers excluded),
+        /// then the default renderer, then the first in the list. -1 if there is none.
+        /// 流体に使う Renderer のインデックス。2D Renderer と Universal Renderer のみが対象です。デフォルトが 2D Renderer か
+        /// Liquid2DFeature を持つ場合はそれ、そうでなければ Liquid2DFeature を持つ最初のもの（サンプル付属を除く）、次にデフォルト、一覧の最初。無い場合は -1。
         /// </summary>
         public static int FindLiquidRendererIndex(ScriptableRendererData[] renderers, int defaultIndex)
         {
-            if (defaultIndex >= 0 && defaultIndex < renderers.Length && IsLiquidRenderer(renderers[defaultIndex]))
-                return defaultIndex;
-            return System.Array.FindIndex(renderers, IsLiquidRenderer);
+            bool defaultOk = defaultIndex >= 0 && defaultIndex < renderers.Length && IsLiquidRenderer(renderers[defaultIndex]);
+            // 默认是 2D Renderer 时，场景相机用的就是它，应当配它，不管别处有没有。默认是 Universal 时它常常只给 3D 用。
+            // A 2D Renderer default is what the scene's cameras use, so it is the one to set up wherever else the Feature is.
+            // A Universal default is often there for 3D only.
+            if (defaultOk && (IsRenderer2D(renderers[defaultIndex]) || HasLiquidFeature(renderers[defaultIndex]))) return defaultIndex;
+            // 打开过示例的工程里有示例自带的 Renderer，它不是用户自己配置的。
+            // Projects that have opened a sample carry the samples' renderers, which are not the user's own setup.
+            int configured = System.Array.FindIndex(renderers, r => IsLiquidRenderer(r) && HasLiquidFeature(r) &&
+                                                                    r.name != "Liquid2DRenderer2D" && r.name != "Liquid2DUniversalRenderer");
+            if (configured >= 0) return configured;
+            return defaultOk ? defaultIndex : System.Array.FindIndex(renderers, IsLiquidRenderer);
+        }
+
+        internal static bool HasLiquidFeature(ScriptableRendererData rendererData)
+        {
+            return rendererData && rendererData.rendererFeatures.Exists(f => f is Liquid2DFeature);
         }
 
         private static bool IsLiquidRenderer(ScriptableRendererData rendererData)

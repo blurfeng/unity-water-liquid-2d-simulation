@@ -139,6 +139,10 @@ namespace Fs.Liquid2D
         private const string GpuProceduralKeyword = "_GPU_PROCEDURAL";
 
         private MaterialPropertyBlock _gpuMpb;
+        // 绘制用 material 的副本：关键字和缓冲写在指定的材质上，会在编辑器里改到材质资产。
+        // A copy of the material to draw with: writing keywords and buffers on the assigned one modifies the asset in the editor.
+        // 描画用のマテリアル複製。指定マテリアルに直接書くとエディタでアセットが変更される。
+        private Material _drawMaterial;
 
         // 绘制由 Liquid2DPass 的 Overlay Pass 负责（在 Effect Pass 之后，Editor + Build 一致），所以需要缓存数据供其读取。
         // 这样粒子始终画在水体效果之上、不被扰动 Shader 干扰。
@@ -185,15 +189,22 @@ namespace Fs.Liquid2D
 
             if (!displayEnabled) return;
             if (!material) return;
+            if (!Liquid2DSimulation.HasInstance) return;
+
+            // 每帧从源材质同步，运行中改材质仍然生效。 // Re-synced every frame so edits to the source material still show up. // 毎フレーム同期。
+            if (!_drawMaterial) _drawMaterial = new Material(material) { hideFlags = HideFlags.HideAndDontSave };
+            _drawMaterial.shader = material.shader;
+            _drawMaterial.CopyPropertiesFromMaterial(material);
 
             // GPU 模式：直读常驻 GPU 缓冲，程序化绘制（每帧最新、零回读，与正式 Feature 路径一致）。
             // GPU 模式下无论本帧是否拿到缓冲都直接返回，绝不回落到读 CPU store 的 CPU 路径（store 在 GPU 模式下是陈旧数据）。
             // GPU mode: read resident GPU buffers and draw procedurally (per-frame latest, zero readback; same as the Feature path).
             // In GPU mode always return here; never fall through to the CPU store path (the store is stale under GPU mode).
             // GPU モード：常駐 GPU バッファを直読してプロシージャル描画。GPU モードでは常に return し、CPU store パスへ回落しません。
-            if (Liquid2DSimulation.Mode == Liquid2DSimulationMode.Gpu)
+            // 看实际在用的模式：Mode 设为 GPU 但设备不支持时已回退到 CPU。 // Follow the solver in use: a requested GPU mode may have fallen back to CPU. // 実際のモードに従う。
+            if (Liquid2DSimulation.Instance.ActiveMode == Liquid2DSimulationMode.Gpu)
             {
-                material.EnableKeyword(GpuProceduralKeyword);
+                _drawMaterial.EnableKeyword(GpuProceduralKeyword);
                 _pendingGpuDraw = Liquid2DSimulation.TryGetRenderBuffers(
                     out _cachedGpuPositions, out _cachedGpuColors, out _cachedGpuRadii, out _cachedGpuTypeIds,
                     out _cachedGpuActive, out _cachedGpuVelocities, out _, out _cachedGpuCount,
@@ -207,7 +218,7 @@ namespace Fs.Liquid2D
             // CPU 模式：从 CPU store 取数，上传密实缓冲后用 DrawProcedural 程序化绘制（quad 由 shader 生成）。
             // CPU mode: pull from the CPU store, upload dense buffers, draw via DrawProcedural (quad generated in-shader).
             // CPU モード：CPU store から取得し密実バッファをアップロード、DrawProcedural で描画（quad はシェーダー生成）。
-            material.DisableKeyword(GpuProceduralKeyword);
+            _drawMaterial.DisableKeyword(GpuProceduralKeyword);
 
             if (!Liquid2DSimulation.TryGetRenderData(
                     out Liquid2DParticleStore store,
@@ -271,11 +282,11 @@ namespace Fs.Liquid2D
         public void ExecuteDraw(UnityEngine.Rendering.CommandBuffer cmd)
 #endif
         {
-            if (!displayEnabled || !material) return;
+            if (!displayEnabled || !_drawMaterial) return;
 
-            if (Liquid2DSimulation.Mode == Liquid2DSimulationMode.Gpu)
+            if (_pendingGpuDraw)
             {
-                if (!_pendingGpuDraw || _cachedGpuPositions == null || _cachedGpuActive == null || _cachedGpuCount <= 0) return;
+                if ( _cachedGpuPositions == null || _cachedGpuActive == null || _cachedGpuCount <= 0) return;
                 
                 SetupGpuMpb(_cachedGpuPositions, _cachedGpuColors, _cachedGpuRadii, _cachedGpuTypeIds, _cachedGpuActive, _cachedGpuVelocities);
                 
@@ -284,7 +295,7 @@ namespace Fs.Liquid2D
                 {
                     _gpuMpb.SetInteger(_idTargetType, 0);
                     _gpuMpb.SetFloat(_idRenderScale, 1f);
-                    cmd.DrawProcedural(Matrix4x4.identity, material, 0, MeshTopology.Triangles, 6, _cachedGpuCount, _gpuMpb);
+                    cmd.DrawProcedural(Matrix4x4.identity, _drawMaterial, 0, MeshTopology.Triangles, 6, _cachedGpuCount, _gpuMpb);
                 }
                 else
                 {
@@ -293,7 +304,7 @@ namespace Fs.Liquid2D
                     {
                         _gpuMpb.SetInteger(_idTargetType, t);
                         _gpuMpb.SetFloat(_idRenderScale, _cachedGpuDescriptors[t] ? _cachedGpuDescriptors[t].RenderScale : 1f);
-                        cmd.DrawProcedural(Matrix4x4.identity, material, 0, MeshTopology.Triangles, 6, _cachedGpuCount, _gpuMpb);
+                        cmd.DrawProcedural(Matrix4x4.identity, _drawMaterial, 0, MeshTopology.Triangles, 6, _cachedGpuCount, _gpuMpb);
                     }
                 }
                 // 不在此消费标志：同一帧多个相机（Game + Scene 视图）需各自绘制；标志每帧由 LateUpdate 统一刷新。
@@ -303,7 +314,7 @@ namespace Fs.Liquid2D
             else
             {
                 if (!_pendingDraw) return;
-                cmd.DrawProcedural(Matrix4x4.identity, material, 0, MeshTopology.Triangles, 6, _pendingCount);
+                cmd.DrawProcedural(Matrix4x4.identity, _drawMaterial, 0, MeshTopology.Triangles, 6, _pendingCount);
             }
         }
 
@@ -375,12 +386,12 @@ namespace Fs.Liquid2D
 
         private void ApplyMaterial()
         {
-            material.SetBuffer(_idPositions,  _positionBuffer);
-            material.SetBuffer(_idVelocities, _velocityBuffer);
-            material.SetBuffer(_idColors,     _colorBuffer);
-            material.SetBuffer(_idScales,     _scaleBuffer);
-            material.SetFloat(_idVelocityMax, velocityDisplayMax);
-            material.SetInteger(_idColorMode, (int)colorMode);
+            _drawMaterial.SetBuffer(_idPositions,  _positionBuffer);
+            _drawMaterial.SetBuffer(_idVelocities, _velocityBuffer);
+            _drawMaterial.SetBuffer(_idColors,     _colorBuffer);
+            _drawMaterial.SetBuffer(_idScales,     _scaleBuffer);
+            _drawMaterial.SetFloat(_idVelocityMax, velocityDisplayMax);
+            _drawMaterial.SetInteger(_idColorMode, (int)colorMode);
 
             if (colorMode == ColorMode.VelocityGradient)
             {
@@ -389,7 +400,7 @@ namespace Fs.Liquid2D
                     _gradientDirty = false;
                     BakeGradient(ref _gradientTexture, gradientResolution, colorMap);
                 }
-                material.SetTexture(_idColorMap, _gradientTexture);
+                _drawMaterial.SetTexture(_idColorMap, _gradientTexture);
             }
         }
 
@@ -445,6 +456,7 @@ namespace Fs.Liquid2D
         private void OnDestroy()
         {
             ReleaseBuffers();
+            if (_drawMaterial) Destroy(_drawMaterial);
             if (_gradientTexture)
             {
                 Destroy(_gradientTexture);

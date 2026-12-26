@@ -27,6 +27,9 @@
 - Rendering the liquid costs the GPU much less, most of all on phones and at high resolutions. With blur on, particles are drawn straight at the blur resolution (`Blur → Scale Factor`) instead of at full resolution and shrunk afterwards. The background is copied only when distortion or a pixelated background needs it, and in the camera's own color format. The obstructor and occluder textures are 8-bit, and each exists only while its mask is set. On a Galaxy A05s (Adreno 610, 2400×1080) with 2,000 particles, the GPU time per frame drops from about 54 ms to 28 ms in CPU mode, or to 18 ms with distortion off, and from about 97 ms to 68 ms in GPU mode; the scene without liquid takes 12 ms. The look stays the same: outlines move by a pixel at most, apart from a few spots. On Unity 2022.3, where the old downscale sampled off-center, the liquid also shifts by about half a pixel and colors change slightly where particles of different colors overlap; it now looks the same as on Unity 6.
 - With `Blur → Iterations` 0, particles are still drawn at full resolution, as before. That now takes the GPU longer than leaving blur on (47 ms instead of 28 ms on the same phone), so turning blur off no longer makes rendering faster.
 - The composite pass of `Liquid2DEffect` compiles 72 shader variants instead of 1152, so the first build after importing is faster and the player a little smaller. The keywords `_OCCLUDER_ENABLE`, `_OPACITY_MULTIPLY`, `_OPACITY_REPLACE` and `_EDGE_ENABLE` are gone; the plugin sets the material up itself, so this only matters if you used that shader on your own.
+- Setup Wizard: `Fix All` no longer changes cameras. Each camera that can't show liquid has its own `Fix` button, so 2D, minimap and UI cameras that use another renderer on purpose are left alone. Re-enabling a `Liquid2DFeature` is also a per-item fix.
+- Choosing the renderer for liquid (Setup Wizard, and `Liquid2DEditorUtility.FindLiquidRendererIndex`): when the default renderer is a Universal Renderer without a `Liquid2DFeature`, a renderer in the list that already has one is used (the samples' own renderers don't count). A 2D Renderer default is still the one used.
+- The Welcome window opens after the first import and then only after the plugin version changes, instead of at every editor start. Its toggle is now `Show after updates`.
 ### Fixed
 - GPU mode: sorting the particles read past the end of a GPU buffer. Desktop GPUs ignore that, but on phones whose drivers don't check buffer bounds it could end in a lost graphics device, a frozen picture.
 - WebGPU: when frames came more often than physics steps, some dead-zone and body-force results were lost, so particles stayed in dead zones longer than they should. Adding or removing one rigidbody also cut the fluid forces on all the others for a few frames, or sent them to the wrong body.
@@ -64,6 +67,15 @@
 - `Liquid2DMouseInteractor` with a perspective camera applied the force near the middle of the screen instead of under the pointer.
 - Force fields with `Strength` 0 did nothing, even with swirl, damping or weightlessness set.
 - A `Liquid2DDeadZone` set to Polygon with fewer than 3 points in `Bounds Mode` destroyed all the liquid.
+- Importing the samples could change your own scenes: opening any scene with `/Samples/` in its path (another package's samples included), or opening one of this plugin's samples additively, switched the cameras of every loaded scene to the sample renderer. Only the cameras inside this plugin's sample scenes are changed now, and the scene is marked as modified so the change can be saved. A sample scene that was already open when the editor started is now set up too.
+- The Welcome window could fail to open at editor startup on Unity 6.
+- Setup Wizard: in a project whose default renderer is a Universal Renderer while a 2D Renderer in the list already had the Feature, it reported the setup as missing and offered to add a second Feature. It now also reports a `Liquid2DFeature` that is unticked.
+- Editing several objects at once: the `+` button of the `Liquid2DSpawner` waypoint list gave every selected spawner the first one's position (it is now disabled in multi-edit); selecting several particle descriptors could overwrite their `Speed Max`; `Liquid2DRigidbodyBridge` could not be multi-edited.
+- A second `Liquid2DPhysicsConfig` that applies on `Awake` now logs a warning (the settings are global, so the last one wins).
+- A disabled `Liquid2DDebugGizmos` still forced the synchronous GPU readback in the editor.
+- `Liquid2DDebugParticleDisplay` modified the material asset assigned to it, and showed nothing when GPU mode had fallen back to CPU.
+- `Random.RandomComplex` / `Random.Complex` with a count skipped `GetProbability` when there were no more candidates than the count, so items with a probability of 0 were returned. The probability now applies in that case too, and the result can be `null` or shorter than before.
+
 ### Removed
 - `SphGpuSolver.DebugUseSerialPrefixSum` and `SphGpuSolver.DebugVerifyPrefixSum`: debug constants that had an effect only when edited in the source.
 

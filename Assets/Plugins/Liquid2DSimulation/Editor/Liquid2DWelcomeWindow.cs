@@ -9,11 +9,13 @@ namespace Fs.Liquid2D.Editor
 {
     /// <summary>
     /// 欢迎窗口（菜单 Tools/Liquid 2D Simulation/Welcome）：文档链接、示例场景、配置向导入口、支持渠道与 Pro 介绍。
-    /// 勾选"启动时显示"（默认勾选，本机按工程记录）时，每次启动编辑器自动弹出一次。
+    /// 首次导入后自动弹出一次，之后只在插件版本变化（升级）后再弹；取消勾选"升级后显示"则不再自动弹出。记录按工程存在本机。
     /// Welcome window (menu Tools/Liquid 2D Simulation/Welcome): documentation links, sample scenes, the setup wizard, support channels
-    /// and the Pro introduction. Opens once per editor launch while "Show at startup" is on (default on, stored per project on this machine).
+    /// and the Pro introduction. Opens by itself once after the first import and then only after the plugin version changes (an upgrade),
+    /// unless "Show after updates" is off. Stored per project on this machine.
     /// ウェルカムウィンドウ（メニュー Tools/Liquid 2D Simulation/Welcome）：ドキュメントリンク、サンプルシーン、
-    /// セットアップウィザード、サポート窓口、Pro の紹介。「起動時に表示」がオンの間（既定オン、プロジェクトごとにこのマシンで記録）、エディタ起動ごとに一度表示します。
+    /// セットアップウィザード、サポート窓口、Pro の紹介。初回インポート後に一度自動表示し、以降はプラグインのバージョンが変わった（アップデートした）後のみ表示します。
+    /// 「アップデート後に表示」をオフにすると自動表示しません。記録はプロジェクトごとにこのマシンに保存します。
     /// </summary>
     public class Liquid2DWelcomeWindow : EditorWindow
     {
@@ -22,8 +24,8 @@ namespace Fs.Liquid2D.Editor
 
         // Per project and per machine: not written into the project, so it never reaches version control.
         private static string ShowAtStartupKey => "Fs.Liquid2D.WelcomeShowAtStartup." + Application.dataPath;
-        // SessionState survives domain reloads but not an editor restart, so the window opens once per launch.
-        private const string _shownThisSessionKey = "Fs.Liquid2D.WelcomeShownThisSession";
+        // The plugin version the window was last opened for automatically.
+        private static string ShownVersionKey => "Fs.Liquid2D.WelcomeShownVersion." + Application.dataPath;
         // Private matters only (purchases, licenses); bug reports go to GitHub Issues.
         private const string _supportEmail = "ablegamesstudio@gmail.com";
 
@@ -33,18 +35,26 @@ namespace Fs.Liquid2D.Editor
             set => EditorPrefs.SetBool(ShowAtStartupKey, value);
         }
 
+        private static bool ShouldShowAutomatically =>
+            ShowAtStartup && EditorPrefs.GetString(ShownVersionKey, "") != Liquid2DAboutWindow.Version;
+
         // Not a static constructor: Unity restores an open window by constructing it, which would run the
         // static constructor inside the ScriptableObject constructor where Unity APIs are not allowed.
         [InitializeOnLoadMethod]
-        private static void ShowAtStartupIfEnabled()
+        private static void ShowAfterInstallOrUpgrade()
         {
-            if (Application.isBatchMode || SessionState.GetBool(_shownThisSessionKey, false) || !ShowAtStartup) return;
-            SessionState.SetBool(_shownThisSessionKey, true);
-            // Wait until the editor has finished loading; skip if the reload was for entering Play mode.
-            EditorApplication.delayCall += () =>
-            {
-                if (!EditorApplication.isPlayingOrWillChangePlaymode) Open();
-            };
+            // Wait until the editor has finished loading. On update, not delayCall: on a plain Unity 6 startup a delayCall
+            // queued here is dropped and the window would never open.
+            if (!Application.isBatchMode) EditorApplication.update += ShowIfNeeded;
+        }
+
+        private static void ShowIfNeeded()
+        {
+            EditorApplication.update -= ShowIfNeeded;
+            // Skip if the reload was for entering Play mode.
+            if (EditorApplication.isPlayingOrWillChangePlaymode || !ShouldShowAutomatically) return;
+            EditorPrefs.SetString(ShownVersionKey, Liquid2DAboutWindow.Version);
+            Open();
         }
 
         /// <summary>
@@ -147,7 +157,7 @@ namespace Fs.Liquid2D.Editor
             EditorGUILayout.EndScrollView();
 
             EditorGUILayout.Space();
-            ShowAtStartup = EditorGUILayout.ToggleLeft(L("启动时显示", "Show at startup", "起動時に表示"), ShowAtStartup);
+            ShowAtStartup = EditorGUILayout.ToggleLeft(L("升级后显示", "Show after updates", "アップデート後に表示"), ShowAtStartup);
             EditorGUILayout.LabelField(L(
                 "随时可从 Tools/Liquid 2D Simulation/Welcome 打开此窗口。",
                 "You can open this window at any time from Tools/Liquid 2D Simulation/Welcome.",
