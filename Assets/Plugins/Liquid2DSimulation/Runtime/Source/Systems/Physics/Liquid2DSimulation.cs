@@ -322,6 +322,14 @@ namespace Fs.Liquid2D
             {
                 // 还没上传的新粒子和改色只在 store 里，回读时跳过。 // Spawns and recolors not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成と色変更は store にしかないため回読で上書きしない。
                 oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingRecolors);
+                // 渲染用的平滑密度、速度和泡沫不回读，store 里是上一段 CPU 期的旧值；重置成刚生成时的样子，否则会闪出假泡沫。
+                // The smoothed render density, speed and foam are not read back; the store holds values from an earlier CPU period. Reset them to the just-spawned state, or false foam flashes up.
+                // 描画用の平滑密度・速度・泡は回読されず、store は以前の CPU 期の値のまま。生成直後の状態へ戻さないと偽の泡が一瞬出る。
+                for (int i = 0; i < _store.HighWater; i++)
+                {
+                    _store.densities[i] = _store.renderSpeeds[i] = -1f;
+                    _store.renderFoam[i] = 0f;
+                }
                 _activeDirty = true;
             }
 

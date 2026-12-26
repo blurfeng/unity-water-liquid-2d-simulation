@@ -512,9 +512,9 @@ namespace Fs.Liquid2D
                 // GPU resident mode: read GPU buffers and draw via DrawProcedural; otherwise the CPU path.
                 // GPU 常駐モード：GPU バッファを直読して DrawProcedural、それ以外は CPU パス。
                 // 渲染读平滑后的标量 float2 (x=密度, y=速度)，原始 velocity 不再需要（丢弃）。 // Render reads the smoothed scalars (x=density, y=speed); raw velocity no longer needed. // 平滑スカラーを使用。
-                bool hasGpuBuffers = Liquid2DSimulation.TryGetRenderBuffers(out var gpuPos, out var gpuCol, out var gpuRad,
+                // 不看 Liquid2DSimulation.Mode：改了 Mode 之后要到下一个物理步才换求解器，这之前数据仍在 GPU 上，store 是旧的。 // Don't check Liquid2DSimulation.Mode: the solver is swapped only on the next physics step, and until then the data is on the GPU and the store is stale. // Mode は見ない：ソルバーの切替は次の物理ステップで、それまでデータは GPU 上にあり store は古い。
+                passData.GPUMode = Liquid2DSimulation.TryGetRenderBuffers(out var gpuPos, out var gpuCol, out var gpuRad,
                     out var gpuType, out var gpuActive, out _, out var gpuScalars, out int gpuCount, out var gpuDesc);
-                passData.GPUMode = Liquid2DSimulation.Mode == Liquid2DSimulationMode.Gpu && hasGpuBuffers;
                 if (passData.GPUMode)
                 {
                     passData.GPUMaterial = MaterialParticleGpu;

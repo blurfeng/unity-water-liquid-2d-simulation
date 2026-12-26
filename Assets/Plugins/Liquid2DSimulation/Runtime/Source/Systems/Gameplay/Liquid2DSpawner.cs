@@ -60,9 +60,9 @@ namespace Fs.Liquid2D
         private float firstStartDelay = 1f;
         
         [SerializeField, LocalizationTooltip(
-             "启动延迟时间（每次StartSpawn时都会应用）", 
-             "Start delay time (applied every time StartSpawn is called)", 
-             "開始遅延時間（StartSpawn呼び出し毎に適用）")]
+             "启动延迟时间（首次启动之后，每次重新 StartSpawn 时应用；首次启动用 First Start Delay）", 
+             "Start delay, applied on each StartSpawn after the first start (the first start uses First Start Delay)", 
+             "開始遅延時間（2 回目以降の StartSpawn で適用。初回は First Start Delay を使用）")]
         private float startDelay = 0.5f;
         
         [SerializeField, LocalizationTooltip(

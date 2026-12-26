@@ -48,9 +48,9 @@ namespace Fs.Liquid2D
         private bool useBuoyancy = true;
 
         [SerializeField, Min(0f), LocalizationTooltip(
-             "物体体积（2D 面积，用作排开体积）。0=自动从 Liquid2DCollider 形状求和。手填可覆盖自动值。",
-             "Body volume (2D area, the displaced volume). 0 = auto-sum from Liquid2DCollider shapes. Set a value to override.",
-             "物体の体積（2D 面積、排除体積）。0=Liquid2DCollider 形状から自動合計。手入力で上書き。")]
+             "物体体积（2D 面积，用作排开体积）。0=自动从 Liquid2DCollider 形状求和，碰撞器互相重叠时会偏大，请手填。",
+             "Body volume (2D area, the displaced volume). 0 = auto-sum from Liquid2DCollider shapes, which is too large when they overlap; enter it by hand then.",
+             "物体の体積（2D 面積、排除体積）。0=Liquid2DCollider 形状から自動合計。コライダーが重なると大きくなりすぎるため手入力してください。")]
         private float bodyVolume;
 
         [SerializeField, Min(1f), LocalizationTooltip(

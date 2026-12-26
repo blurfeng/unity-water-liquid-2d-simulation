@@ -352,7 +352,7 @@ The key to the texture lies in the design of its transparency. It's recommended 
 If you want softer edges, you can apply a Gaussian blur to the texture. If you want sharper edges, use a hard-edged texture.
 #### Texture Transparency
 The stacking and clipping of transparency between particles is the key to achieving particle fusion.  
-Combined with the blur effect, it can produce a more natural fluid look. Of course, if the texture already fuses well on its own, you can turn off the blur to improve performance.  
+Combined with the blur effect, it can produce a more natural fluid look. If the texture already fuses well on its own, you can turn the blur off, but that does not improve performance (see [Blur](#blur)).  
 Note that the particle texture doesn't care whether the transparent region extends beyond the texture boundary; extending beyond it actually lets particles fuse sooner.  
 Suppose you use a circular texture whose boundary is transparent; then particles will travel some distance after touching before they start to fuse.  
 But suppose the texture boundary has a transparency of 0.6; then particles will start to fuse as soon as they touch.  
@@ -587,7 +587,7 @@ The component's `Mode` field decides the solve platform. **GPU mode is recommend
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.
 
 ### Benchmarks
-Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window, VSync off with no frame cap, Unity 6000.3. The scene uses DevScene's render settings, with N particles resting in a filled container; fixed step 0.02 s, 3 substeps. Each tier warms up for 3 seconds and is timed for 5 seconds; the table shows the median of 3 runs.
+Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window, VSync off with no frame cap, Unity 6000.3. The scene uses DevScene's render settings, with N particles resting in a filled container; fixed step 0.02 s, 3 substeps. Each tier warms up for 3 seconds and is timed for 5 seconds; the table shows the median of 3 runs. The desktop and WebGPU numbers predate 1.6.0 and have not been measured again on 1.7.0.
 
 | Particles | GPU mode | CPU mode |
 | ---: | ---: | ---: |

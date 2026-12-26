@@ -166,8 +166,13 @@ namespace Fs.Liquid2D
             v += (Gravity * gs * gWeight + fieldAccel) * DT;
             if (damp > 0f) v -= v * saturate(damp * DT);
 
+            float2 predicted = pos + v * PredictionFactor;
+            // 坏掉的粒子（NaN/无穷）这一子步当作静止在原点，免得它的密度和邻居也变成 NaN；积分 job 随后修好它。与 GPU 的 ExternalForces 一致。
+            // Treat broken particles (NaN/Inf) as resting at the origin for this substep so their density and their neighbors don't turn NaN; the integrate job then repairs them. Same as ExternalForces on the GPU.
+            // 壊れた粒子（NaN/無限大）はこのサブステップでは原点に静止とみなし、密度や近傍へ NaN を広げない。修復は積分 job が行う。GPU の ExternalForces と同じ。
+            if (!all(isfinite(predicted))) { predicted = float2.zero; v = float2.zero; }
             Velocities[i] = v;
-            Predicted[i] = pos + v * PredictionFactor;
+            Predicted[i] = predicted;
         }
     }
 

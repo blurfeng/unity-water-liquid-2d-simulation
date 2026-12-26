@@ -214,6 +214,45 @@ namespace Fs.Liquid2D.Editor
             return defaultOk ? defaultIndex : System.Array.FindIndex(renderers, IsLiquidRenderer);
         }
 
+        /// <summary>
+        /// 要给流体配置的 Renderer 的索引。与 <see cref="FindLiquidRendererIndex"/> 相同，只是默认 Renderer 是 Universal Renderer、还没有哪个 Renderer 配好，
+        /// 而打开的场景里的相机都用同一个 2D Renderer 或 Universal Renderer 时，返回相机用的那个。
+        /// 相机在每个质量等级上用的是同一个索引，配到别的 Renderer 上，相机就看不到液体。
+        /// Index of the renderer to set up for liquid. Same as <see cref="FindLiquidRendererIndex"/>, except that when the default renderer is a Universal
+        /// Renderer, none is set up yet and the cameras in the open scenes all use the same 2D Renderer or Universal Renderer, that one is returned.
+        /// Cameras use the same index on every quality level, so they would not show liquid set up on another renderer.
+        /// 流体用に設定する Renderer のインデックス。<see cref="FindLiquidRendererIndex"/> と同じですが、デフォルトが Universal Renderer で、まだどの Renderer も設定されておらず、
+        /// 開いているシーンのカメラがすべて同じ 2D Renderer または Universal Renderer を使っている場合は、それを返します。
+        /// カメラはどの品質レベルでも同じインデックスを使うため、別の Renderer に設定すると液体が映りません。
+        /// </summary>
+        public static int FindLiquidRendererIndexForScene(ScriptableRendererData[] renderers, int defaultIndex)
+        {
+            int found = FindLiquidRendererIndex(renderers, defaultIndex);
+            if (found < 0 || IsRenderer2D(renderers[found]) || HasLiquidFeature(renderers[found])) return found;
+
+            int used = -1;
+            foreach (var camera in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None))
+            {
+                if (!TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
+                if (used >= 0 && index != used) return found;
+                used = index;
+            }
+            // 相机用的已有 Feature 时，它是示例自带的 Renderer（否则上面就选中它了），不替用户配它。
+            // One that already has a Feature is a sample's own renderer (or it would have been found above), not the one to set up.
+            // すでに Feature があるのはサンプル付属の Renderer（そうでなければ上で選ばれている）なので対象外。
+            return used >= 0 && used < renderers.Length && IsLiquidRenderer(renderers[used]) && !HasLiquidFeature(renderers[used]) ? used : found;
+        }
+
+        // The renderer a camera uses; false for Overlay cameras, which draw on top of a base camera and are not given the liquid renderer.
+        internal static bool TryGetCameraRendererIndex(Camera camera, ScriptableRendererData[] renderers, int defaultIndex, out int index)
+        {
+            var data = camera.GetComponent<UniversalAdditionalCameraData>();
+            index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
+            // URP falls back to the default renderer for -1 and for invalid indices.
+            if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
+            return !data || data.renderType == CameraRenderType.Base;
+        }
+
         internal static bool HasLiquidFeature(ScriptableRendererData rendererData)
         {
             return rendererData && rendererData.rendererFeatures.Exists(f => f is Liquid2DFeature);

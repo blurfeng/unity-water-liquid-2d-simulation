@@ -432,6 +432,8 @@ namespace Fs.Liquid2D
             {
                 foreach (var r in spawnRegions)
                 {
+                    Liquid2DParticleConfig.TryInitOnEditorForList(r.Particles);
+
                     // 估算粒子总数（仅供 Inspector 显示参考，实际生成数可能因配置和补充模式而异）。
                     var gs = CalculateGridSize(r.Size, spawnDensity);
                     estimatedParticleCount += gs.x * gs.y;

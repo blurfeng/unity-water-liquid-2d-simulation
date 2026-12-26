@@ -149,7 +149,7 @@ namespace Fs.Liquid2D.Editor
             CheckQualityLevels(urpAsset, liquidTags);
 
             var renderers = GetRendererDataArray(urpAsset, out int defaultIndex);
-            int liquidIndex = FindLiquidRendererIndex(renderers, defaultIndex);
+            int liquidIndex = FindLiquidRendererIndexForScene(renderers, defaultIndex);
             if (liquidIndex < 0)
             {
                 Add(MessageType.Error, string.Format(L(
@@ -277,7 +277,7 @@ namespace Fs.Liquid2D.Editor
             var renderers = GetRendererDataArray(asset, out int defaultIndex);
             var inUse = new HashSet<int>();
             foreach (var camera in FindObjectsByType<Camera>(FindObjectsSortMode.None))
-                if (TryGetRendererIndex(camera, renderers, defaultIndex, out int index)) inUse.Add(index);
+                if (TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) inUse.Add(index);
             if (inUse.Count == 0 || asset == GetCurrentUrpAsset()) inUse.Add(FindLiquidRendererIndex(renderers, defaultIndex));
             var present = inUse.Where(i => i >= 0 && i < renderers.Length && renderers[i])
                 .SelectMany(i => renderers[i].rendererFeatures.OfType<Liquid2DFeature>()).Select(f => f.NameTag).ToList();
@@ -417,7 +417,7 @@ namespace Fs.Liquid2D.Editor
 
             foreach (var camera in cameras)
             {
-                if (!TryGetRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
+                if (!TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
                 var renderer = index >= 0 && index < renderers.Length ? renderers[index] : null;
                 if (index == liquidIndex || HasLiquidFeature(renderer))
                 {
@@ -446,16 +446,6 @@ namespace Fs.Liquid2D.Editor
                 Add(MessageType.None, "✓ " + string.Format(L("相机 {0}：Renderer 正确", "Camera(s) {0}: renderer OK",
                     "カメラ {0}：Renderer OK"), string.Join(", ", ok)));
             }
-        }
-
-        // The renderer a camera uses; false for Overlay cameras, which draw on top of a base camera and are not given the liquid renderer.
-        private static bool TryGetRendererIndex(Camera camera, ScriptableRendererData[] renderers, int defaultIndex, out int index)
-        {
-            var data = camera.GetComponent<UniversalAdditionalCameraData>();
-            index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
-            // URP falls back to the default renderer for -1 and for invalid indices.
-            if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
-            return !data || data.renderType == CameraRenderType.Base;
         }
 
         private void CheckVolumes()

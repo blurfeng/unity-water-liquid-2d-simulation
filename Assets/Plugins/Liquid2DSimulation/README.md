@@ -49,7 +49,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 ### 环境要求
 - `Unity 6000.3` 或更新版本；**`Unity 2022.3` 也已完整支持**（同一套代码通过版本宏支持两个引擎版本）。
 - URP 渲染管线，**2D Renderer 或 Universal Renderer** 均可，不支持 Built-in 与 HDRP（Unity 6 走 Render Graph，Unity 2022.3 走命令式 URP 14，效果一致）。
-- GPU 求解模式需要平台支持 `Compute Shader`；不支持时自动回退 CPU。
+- GPU 求解模式需要平台支持 `Compute Shader` 与顶点着色器读取缓冲；不支持时自动回退 CPU。
 - WebGPU（Unity 6，实验性）：可用 GPU 模式；动态刚体受力与销毁区域晚 1～3 帧生效，不支持 `gpuReadbackToStore`。
 - WebGL **不正式支持**：流体能正常显示，但 WebGL 2 没有 Compute Shader，会自动回退到 CPU 模式，且在 Web 上只能单线程运行，性能有限，只适合几千个粒子。网页端推荐用 WebGPU。
 - **不支持 XR**（VR / AR）：没有处理单通道立体渲染，双眼画面会不正确。
@@ -105,7 +105,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `RenderScale`：渲染倍率，可视直径 = `Radius × 2 × RenderScale`（默认 4）。太小会看到缝隙，太大会显得黏糊。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。
-- **物理材质 `Material`**：`Mass` 质量；`Viscosity` 粘性；`Cohesion` 内聚力 / 表面张力；`Friction` 摩擦（沙用高值堆出休止角）；`Restitution` 反弹；`GravityScale` 重力缩放（负值上浮，适合泡沫）；`Density` 用于浮力对比的流体密度；`TargetDensityScale` / `NearPressureMultiplierScale` 微调堆积松紧。内置 Water / Lava / Foam / Sand 预设，在描述符 Inspector 的 `Material Preset` 下拉里选。
+- **物理材质 `Material`**：`Mass` 质量；`Viscosity` 粘性；`Cohesion` 内聚力 / 表面张力；`Friction` 摩擦（沙用高值堆出休止角）；`Restitution` 反弹；`GravityScale` 重力缩放（负值上浮，适合泡沫）；`Density` 用于浮力对比的流体密度；`TargetDensityScale` / `NearPressureMultiplierScale` 微调堆积松紧。内置 Water / Lava / Foam / Sand 预设，在描述符 Inspector 的「材质预设」（`Material Preset`）下拉里选。
 - **颜色模式 `Color Mode`**：
   - `Simple`（默认）：单一 `Color`，可参与运行时混色。
   - `Gradient`：按物理标量采样 HDR 渐变 `Color Gradient`，不参与混色。`Gradient Source`：`Speed`（速度）、`Density`（恒有的表面色，如奶泡）、`DensityWithImpact`（表面被拍击处起泡，如浪花白沫）、`DensityWithSpeed`（表面附近越快越起泡）、`Impact`（任何位置被快速压实即发白）。相关参数：`Gradient Opacity` 独立透明度曲线、`Speed Min/Max`、`Foam Start/End` 密度门（`Foam Start` 取 0.95~1.0，`Foam End` 取 0.8~0.9）、`Impact Strength`（典型 8~60）、`Impact Rise Min`、`Foam Persistence` 泡沫持久秒数（浪花 0.4~1.2、奶泡 3~8）、`Foam Persistence Curve`、`Gradient Smoothing`（默认 0.93，消除颜色闪烁）。这些参数只影响颜色，不影响物理。
@@ -129,7 +129,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 这些设置是**全局**的，会沿用到没有该组件的场景；一个场景只放一个自动应用的。
 - `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。**低端手机、几千个粒子以内先试 CPU 模式**，往往更快（Galaxy A05s，2,000 粒子：CPU 模式约 36 fps，GPU 模式约 29 fps）。
 - `GpuAsyncReadback`（默认关闭）：GPU 模式下，场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完；打开后不用等，代价是粒子进入销毁区域后、刚体受力都最多晚 3 帧。
-- 参考数据（Win64 Player，i7-10700K + RTX 3080，1920×1080，静止粒子，3 轮中位数）：GPU 模式 2 万粒子约 1089 fps、16 万约 870 fps；CPU 模式 1 万约 337 fps、2 万约 129 fps，4 万约 15 fps（已触发 `MaxStepsPerFrame`，流体变慢动作）。实际帧率请以目标设备实测为准。WebGPU（实验性，Chrome）下 GPU 模式 16 万粒子仍保持 60 fps（浏览器上限）；Web 上 CPU 模式只能单线程，5,000 粒子约 7 fps。
+- 参考数据（测于 1.6.0 之前，1.7.0 没有重测；Win64 Player，i7-10700K + RTX 3080，1920×1080，静止粒子，3 轮中位数）：GPU 模式 2 万粒子约 1089 fps、16 万约 870 fps；CPU 模式 1 万约 337 fps、2 万约 129 fps，4 万约 15 fps（已触发 `MaxStepsPerFrame`，流体变慢动作）。实际帧率请以目标设备实测为准。WebGPU（实验性，Chrome）下 GPU 模式 16 万粒子仍保持 60 fps（浏览器上限）；Web 上 CPU 模式只能单线程，5,000 粒子约 7 fps。
 - ⚠ GPU 模式下 CPU 端数据是陈旧的：`GetPosition` / `GetVelocity` / `Store.GetColor` / 调试 Gizmos 读到旧值，`Store` 上的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` 写了不起作用；`Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` 照常可用。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
 - `ClearOnSceneLoad`（默认开启）：以 Single 模式加载场景时清空上一个场景的粒子，Additive 加载不清空。在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
@@ -173,7 +173,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 ### Requirements
 - `Unity 6000.3` or newer; **`Unity 2022.3` is also fully supported** (one codebase supports both engine versions via version macros).
 - URP with the **2D Renderer or the Universal Renderer**; Built-in and HDRP are not supported (Unity 6 uses Render Graph; Unity 2022.3 uses the imperative URP 14 pipeline — same result).
-- GPU solve mode requires platform support for `Compute Shaders`; it automatically falls back to CPU otherwise.
+- GPU solve mode requires platform support for `Compute Shaders` and buffer reads in vertex shaders; it automatically falls back to CPU otherwise.
 - WebGPU (Unity 6, experimental): GPU mode works; dynamic-rigidbody forces and dead zones take effect 1–3 frames late, and `gpuReadbackToStore` is not supported.
 - WebGL is **not officially supported**: the liquid renders correctly, but WebGL 2 has no compute shaders, so it falls back to CPU mode, which runs single-threaded on the web; performance is limited and it only suits a few thousand particles. For the web, WebGPU is recommended.
 - **XR (VR / AR) is not supported**: single-pass stereo rendering is not handled.
@@ -253,7 +253,7 @@ Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a 
 These settings are **global** and carry over to scenes without the component; keep one auto-applying one per scene.
 - `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data. **On entry-level phones with up to a few thousand particles, try CPU mode first**; it is often faster (Galaxy A05s, 2,000 particles: about 36 fps in CPU mode, 29 fps in GPU mode).
 - `GpuAsyncReadback` (off by default): in GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. When on, it doesn't wait; in return, particles vanish up to 3 frames after entering a dead zone and rigidbody forces are up to 3 frames old.
-- Reference numbers (Win64 Player, i7-10700K + RTX 3080, 1920×1080, resting particles, median of 3 runs): GPU mode about 1089 fps at 20k particles and 870 fps at 160k; CPU mode about 337 fps at 10k, 129 fps at 20k, and 15 fps at 40k (`MaxStepsPerFrame` kicks in and the fluid moves in slow motion). Measure on your target device. On WebGPU (experimental, Chrome) GPU mode holds the browser's 60 fps cap at 160k particles; CPU mode is single-threaded on the web and drops to about 7 fps at 5,000 particles.
+- Reference numbers (measured before 1.6.0, not repeated on 1.7.0; Win64 Player, i7-10700K + RTX 3080, 1920×1080, resting particles, median of 3 runs): GPU mode about 1089 fps at 20k particles and 870 fps at 160k; CPU mode about 337 fps at 10k, 129 fps at 20k, and 15 fps at 40k (`MaxStepsPerFrame` kicks in and the fluid moves in slow motion). Measure on your target device. On WebGPU (experimental, Chrome) GPU mode holds the browser's 60 fps cap at 160k particles; CPU mode is single-threaded on the web and drops to about 7 fps at 5,000 particles.
 - ⚠ In GPU mode the CPU-side data is stale: `GetPosition` / `GetVelocity` / `Store.GetColor` / debug gizmos return old values, and `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` on `Store` have no effect; `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` work as usual. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected.
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
 - `ClearOnSceneLoad` (on by default): loading a scene in Single mode clears the previous scene's particles; Additive loads keep them. Particles spawned in the new scene's `Awake` / `OnEnable` are cleared too, so spawn them in `Start`.
@@ -297,7 +297,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 ### 動作環境
 - `Unity 6000.3` 以降；**`Unity 2022.3` も完全対応**（同一コードがバージョンマクロで両エンジンに対応）。
 - URP の **2D Renderer または Universal Renderer**。Built-in と HDRP には非対応（Unity 6 は Render Graph、Unity 2022.3 は命令型 URP 14。表現は同じ）。
-- GPU ソルブモードはプラットフォームの `Compute Shader` サポートが必要。非対応時は自動的に CPU へフォールバック。
+- GPU ソルブモードはプラットフォームの `Compute Shader` と頂点シェーダーからのバッファ読み取りのサポートが必要。非対応時は自動的に CPU へフォールバック。
 - WebGPU（Unity 6、実験的）：GPU モードが動作します。動的リジッドボディへの力とデッドゾーンは 1～3 フレーム遅れて反映され、`gpuReadbackToStore` は非対応です。
 - WebGL は**正式サポート外**です：流体は正しく表示されますが、WebGL 2 には Compute Shader がないため CPU モードへフォールバックし、Web ではシングルスレッドで動作するので性能が限られ、数千パーティクル程度にしか向きません。Web では WebGPU を推奨します。
 - **XR（VR / AR）には対応していません**：シングルパスステレオ描画を処理していません。
@@ -353,7 +353,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `RenderScale`：表示直径 = `Radius × 2 × RenderScale`（既定 4）。小さすぎると隙間が見え、大きすぎると粘ついて見えます。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。
-- **物理 `Material`**：`Mass` 質量、`Viscosity` 粘性、`Cohesion` 凝集力（表面張力）、`Friction` 摩擦（砂は高くして安息角を作る）、`Restitution` 反発、`GravityScale` 重力スケール（負で浮上。泡向け）、`Density` 浮力比較用の密度、`TargetDensityScale` / `NearPressureMultiplierScale` で詰まり具合を微調整。内蔵の Water / Lava / Foam / Sand プリセットは、ディスクリプタの Inspector の `Material Preset` ドロップダウンで選びます。
+- **物理 `Material`**：`Mass` 質量、`Viscosity` 粘性、`Cohesion` 凝集力（表面張力）、`Friction` 摩擦（砂は高くして安息角を作る）、`Restitution` 反発、`GravityScale` 重力スケール（負で浮上。泡向け）、`Density` 浮力比較用の密度、`TargetDensityScale` / `NearPressureMultiplierScale` で詰まり具合を微調整。内蔵の Water / Lava / Foam / Sand プリセットは、ディスクリプタの Inspector の「マテリアルプリセット」（`Material Preset`）ドロップダウンで選びます。
 - **`Color Mode`**：
   - `Simple`（既定）：単色の `Color`。実行時の混色に参加します。
   - `Gradient`：物理量で HDR の `Color Gradient` をサンプリングします。混色には参加しません。`Gradient Source`：`Speed`（速度）、`Density`（常にある表面色。ミルクの泡など）、`DensityWithImpact`（表面が叩かれた所に泡。波の白波など）、`DensityWithSpeed`（表面付近が速いほど泡立つ）、`Impact`（どこでも急に圧縮されると白くなる）。関連設定：`Gradient Opacity`（独立した透明度カーブ）、`Speed Min/Max`、`Foam Start/End` 密度ゲート（`Foam Start` 0.95〜1.0、`Foam End` 0.8〜0.9）、`Impact Strength`（目安 8〜60）、`Impact Rise Min`、`Foam Persistence` 泡の持続秒数（白波 0.4〜1.2、ミルクの泡 3〜8）、`Foam Persistence Curve`、`Gradient Smoothing`（既定 0.93。色のちらつきを抑制）。これらは色だけに影響し、物理には影響しません。
@@ -377,7 +377,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 これらの設定は**グローバル**で、このコンポーネントのないシーンにも引き継がれます。自動適用するものはシーンに 1 つにしてください。
 - `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。**エントリークラスのスマートフォンで数千パーティクルまでなら、まず CPU モードを試してください**。そのほうが速いことがよくあります（Galaxy A05s、2,000 パーティクル：CPU モード約 36 fps、GPU モード約 29 fps）。
 - `GpuAsyncReadback`（既定オフ）：GPU モードでは、シーンにデッドゾーンや動的リジッドボディがあると、メインスレッドが物理ステップごとに GPU の完了を待ちます。オンにすると待たなくなりますが、パーティクルがデッドゾーンに入ってから消えるまでと、リジッドボディが受ける力が、最大 3 フレーム遅れます。
-- 参考値（Win64 Player、i7-10700K + RTX 3080、1920×1080、静止パーティクル、3 回の中央値）：GPU モードは 2 万で約 1089 fps、16 万で約 870 fps。CPU モードは 1 万で約 337 fps、2 万で約 129 fps、4 万で約 15 fps（`MaxStepsPerFrame` が働き、流体はスローモーションになります）。実際のフレームレートはターゲット機種で計測してください。WebGPU（実験的、Chrome）では GPU モードが 16 万パーティクルでもブラウザ上限の 60 fps を保ちます。Web の CPU モードはシングルスレッドのため、5,000 パーティクルで約 7 fps です。
+- 参考値（1.6.0 より前の計測で、1.7.0 では再計測していません。Win64 Player、i7-10700K + RTX 3080、1920×1080、静止パーティクル、3 回の中央値）：GPU モードは 2 万で約 1089 fps、16 万で約 870 fps。CPU モードは 1 万で約 337 fps、2 万で約 129 fps、4 万で約 15 fps（`MaxStepsPerFrame` が働き、流体はスローモーションになります）。実際のフレームレートはターゲット機種で計測してください。WebGPU（実験的、Chrome）では GPU モードが 16 万パーティクルでもブラウザ上限の 60 fps を保ちます。Web の CPU モードはシングルスレッドのため、5,000 パーティクルで約 7 fps です。
 - ⚠ GPU モードでは CPU 側データが古く、`GetPosition` / `GetVelocity` / `Store.GetColor` / デバッグギズモは古い値になり、`Store` の `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` は効果がありません。`Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `Liquid2DSimulation.SetColor` は通常どおり使えます。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
 - `ClearOnSceneLoad`（既定オン）：Single モードでシーンをロードすると前のシーンのパーティクルをクリアし、Additive ロードでは保持します。新シーンの `Awake` / `OnEnable` で生成したパーティクルも消えるため、`Start` で生成してください。

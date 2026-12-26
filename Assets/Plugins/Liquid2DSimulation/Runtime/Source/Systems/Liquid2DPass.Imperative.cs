@@ -279,14 +279,11 @@ namespace Fs.Liquid2D
             CoreUtils.Destroy(_quadMesh);
         }
 
-        // ── OnCameraSetup：合并设置 + 缓存相机颜色目标与 RT 描述 ──────────────
+        // ── OnCameraSetup：合并设置 + 缓存 RT 描述 ──────────────
         public override void OnCameraSetup(CommandBuffer cmd, ref RenderingData renderingData)
         {
             // 先合并设置，使下面的 blur 描述符使用当前帧的 ScaleFactor。 // Merge settings first so blur desc uses current ScaleFactor.
             UpdateSettings();
-
-            // URP14：相机颜色目标只能在 OnCameraSetup/Execute 中读取，不能在构造/AddRenderPasses 中读。
-            _cameraColorRT = renderingData.cameraData.renderer.cameraColorTargetHandle;
 
             if (!IsValidMat) return;
 
@@ -345,6 +342,11 @@ namespace Fs.Liquid2D
 
             // 若本 Feature（按 nameTag）本帧没有可渲染粒子，则跳过整条链。 // Early-out when nothing to render.
             if (Liquid2DSimulation.GetRenderableAliveCount(_settings.NameTag) == 0) return;
+
+            // 在这里取而不是 OnCameraSetup：URP 14 先跑完所有 Pass 的 OnCameraSetup，之后前面的 Pass 用 Blit(cmd, ref renderingData, material) 会交换颜色缓冲。
+            // Read here, not in OnCameraSetup: URP 14 runs every pass's OnCameraSetup first, and an earlier pass using Blit(cmd, ref renderingData, material) then swaps the color buffers.
+            // OnCameraSetup ではなくここで取得：URP 14 は全 Pass の OnCameraSetup を先に実行し、その後に前の Pass の Blit(cmd, ref renderingData, material) がカラーバッファを入れ替える。
+            _cameraColorRT = renderingData.cameraData.renderer.cameraColorTargetHandle;
 
             // 预热渐变 LUT（主线程创建纹理），并返回本 Feature 本帧是否有含非恒1透明度曲线的 Gradient 粒子（决定是否启用独立透明度场链路）。
             // Warm up gradient LUTs (creates textures on the main thread) and return whether any Gradient particle this feature draws
@@ -513,10 +515,10 @@ namespace Fs.Liquid2D
         // ── 从仿真绘制粒子（CPU 路径）───────────────────────────────────────
         private void ExecuteParticles(CommandBuffer cmd, ref RenderingData renderingData, bool useOpacityField)
         {
-            // GPU 常驻路径：Mode==Gpu 且能取到常驻 GPU 缓冲时，直接 DrawProcedural 读缓冲，绕过 CPU 逐粒子矩阵与回读。
+            // GPU 常驻路径：能取到常驻 GPU 缓冲时，直接 DrawProcedural 读缓冲，绕过 CPU 逐粒子矩阵与回读。
+            // 不看 Liquid2DSimulation.Mode：改了 Mode 之后要到下一个物理步才换求解器，这之前数据仍在 GPU 上，store 是旧的。 // Don't check Liquid2DSimulation.Mode: the solver is swapped only on the next physics step, and until then the data is on the GPU and the store is stale. // Mode は見ない：ソルバーの切替は次の物理ステップで、それまでデータは GPU 上にあり store は古い。
             // 渲染读平滑后的标量 float3 (x=密度, y=速度, z=Impact 冲击泡沫累加器 F)，供渐变采样；原始 velocity 丢弃。
-            if (Liquid2DSimulation.Mode == Liquid2DSimulationMode.Gpu
-                && Liquid2DSimulation.TryGetRenderBuffers(out var gpuPositions, out var gpuColors, out var gpuRadii,
+            if (Liquid2DSimulation.TryGetRenderBuffers(out var gpuPositions, out var gpuColors, out var gpuRadii,
                     out var gpuTypeIds, out var gpuActive, out _, out var gpuScalars, out int gpuCount, out var gpuDescriptors))
             {
                 ExecuteParticlesGpu(cmd, gpuPositions, gpuColors, gpuRadii, gpuTypeIds, gpuActive, gpuScalars, gpuCount, gpuDescriptors, useOpacityField);
