@@ -87,7 +87,7 @@
 - A second `Liquid2DPhysicsConfig` that applies on `Awake` now logs a warning (the settings are global, so the last one wins).
 - The Inspector tooltips and docs of force fields said a positive `Swirl Strength` swirls counterclockwise; it swirls clockwise. Only the text changed.
 - A disabled `Liquid2DDebugGizmos` still forced the synchronous GPU readback in the editor.
-- `Liquid2DDebugParticleDisplay` modified the material asset assigned to it, and showed nothing when GPU mode had fallen back to CPU.
+- `Liquid2DDebugParticleDisplay` modified the material asset assigned to it, and showed nothing when GPU mode had fallen back to CPU. On devices without compute shaders (WebGL 2) it cannot show anything; there it logged an error every frame in CPU mode and now stays quiet.
 - `Random.RandomComplex` / `Random.Complex` with a count skipped `GetProbability` when there were no more candidates than the count, so items with a probability of 0 were returned. The probability now applies in that case too, and the result can be `null` or shorter than before.
 - `Liquid2DPhysicsConfig`: turning `Override Fixed Timestep` off while running left `Time.fixedDeltaTime` at the overridden value. It now goes back to the value from before the override. A config that never overrode it still leaves the value alone.
 - Pro: on Unity 6, the error about a Free version that is too old for Pro could be missing when the editor started.

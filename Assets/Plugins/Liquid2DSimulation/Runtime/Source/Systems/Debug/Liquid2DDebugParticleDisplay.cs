@@ -190,6 +190,8 @@ namespace Fs.Liquid2D
             if (!displayEnabled) return;
             if (!material) return;
             if (!Liquid2DSimulation.HasInstance) return;
+            // 不支持 compute 的设备（WebGL2）建不了结构化缓冲，创建时会抛异常。 // Creating a structured buffer throws on devices without compute support (WebGL2). // compute 非対応（WebGL2）では構造化バッファの作成で例外になる。
+            if (!SystemInfo.supportsComputeShaders) return;
 
             // 每帧从源材质同步，运行中改材质仍然生效。 // Re-synced every frame so edits to the source material still show up. // 毎フレーム同期。
             if (!_drawMaterial) _drawMaterial = new Material(material) { hideFlags = HideFlags.HideAndDontSave };
