@@ -607,12 +607,12 @@ Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window
 
   | Device (GPU) | GPU mode | CPU mode |
   | --- | --- | --- |
-  | Galaxy S24 (Adreno 750) | 30 fps (the device's frame cap) from 2,000 to 80,000 particles, about 12 fps at 160,000 | 30 fps at 10,000, about 20 fps at 20,000, about 8 fps at 40,000 |
-  | Galaxy A54 5G (Mali-G68) | about 35 fps at 2,000, 23 fps at 10,000, 12 fps at 20,000 | about 37 fps at 5,000, 15 fps at 10,000, 7.5 fps at 20,000 |
-  | Galaxy A32 (Mali-G52) | about 30 fps at 2,000, 28 fps at 5,000 | about 32 fps at 2,000, 10.5 fps at 5,000 |
+  | Galaxy S24 (Adreno 750) | 30 fps (the device's frame cap) from 2,000 to 160,000 particles | 30 fps at 10,000, about 20 fps at 20,000, about 8 fps at 40,000 |
+  | Galaxy A54 5G (Mali-G68) | about 59 fps from 2,000 to 20,000 (the device's frame cap is 60), 37 fps at 40,000, 14 fps at 80,000 | about 53 fps at 5,000, 15 fps at 10,000, 7.5 fps at 20,000 |
+  | Galaxy A32 (Mali-G52) | about 29 fps at 2,000, 26 fps at 5,000, 22 fps at 10,000, 14 fps at 20,000 | about 31 fps at 2,000, 10.5 fps at 5,000 |
   | Galaxy A05s (Adreno 610) | about 29 fps at 2,000, 22 fps at 5,000 | about 35 fps at 2,000, 33 fps at 5,000 |
 
-  The A32 and A05s numbers are from 1.7.0. The other two are from 1.6.0; rendering and GPU solving are faster in 1.7.0, but these phones have not been measured again.
+  All numbers are from 1.7.0.
 
 - **On entry-level phones with up to two or three thousand particles, try CPU mode first**: drawing alone keeps such a GPU busy, while CPU mode spreads the solve over the CPU cores and is faster as long as there are not many particles. Beyond that it depends on the phone: at 5,000 particles CPU mode is still faster on the A05s, while GPU mode is much faster on the A32. Try both modes on the target device.
 - In GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. Turn on `GpuAsyncReadback` (or set `Liquid2DSimulation.GpuAsyncReadback` from code) and it no longer waits unless the GPU falls 3 frames behind: on the A05s with 2,000 particles, main-thread time drops from about 43 ms to 22 ms per frame and the frame rate rises from about 23 to 29 fps. In return, results arrive up to 3 frames late: particles vanish a few frames after entering a dead zone, and rigidbodies feel the fluid forces of a few frames ago. Buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest, only with fewer bounces, and they rise from deep water a little more slowly. Very light bodies with `Push` colliders bob a little more; use `Submerge` if that bothers you. Off by default.
