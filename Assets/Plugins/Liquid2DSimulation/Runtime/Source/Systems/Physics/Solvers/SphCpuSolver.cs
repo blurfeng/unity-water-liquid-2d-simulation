@@ -30,6 +30,11 @@ namespace Fs.Liquid2D
         // 一个粒子一步里最多记几个动态体的接触。 // Max dynamic bodies recorded per particle per step. // 1 粒子が 1 ステップで記録する動的体の上限。
         private const int _maxContactsPerParticle = 4;
 
+        // 混色时最多找多远的接触（H 的倍数），和 GPU 一致（Liquid2DSph.compute 的 MIX_REACH）。封顶是为了一个特大的粒子不会让每个粒子都去查一大片。
+        // How far contacts are searched for color mixing (multiple of H), same as the GPU (MIX_REACH in Liquid2DSph.compute). Capped so that one huge particle doesn't make every particle scan a large area.
+        // 混色で接触を探す最大距離（H の倍数）。GPU（Liquid2DSph.compute の MIX_REACH）と同じ。巨大な粒子 1 個で全粒子の走査範囲が広がらないよう上限を設ける。
+        private const float _maxMixReach = 1.5f;
+
         private void EnsureCapacity(int cap)
         {
             if (_capacity >= cap && _densities.IsCreated) return;
@@ -49,7 +54,8 @@ namespace Fs.Liquid2D
 
             int substeps = math.max(1, p.Substeps);
             float subDt = dt / substeps;
-            float invCell = 1f / math.max(1e-4f, p.H);
+            float cell = math.max(1e-4f, p.H), invCell = 1f / cell;
+            float mixInvCell = SphGpuSolver.AnyMixing(ctx) ? 1f / MixCellSize(ctx, count, cell) : invCell;
             int tableSize = NextPrime(math.max(16, count * 2));
 
             bool hasColliders = ctx.Colliders.IsCreated && ctx.Colliders.Count > 0;
@@ -146,13 +152,15 @@ namespace Fs.Liquid2D
                         VelSum = ctx.ColliderVelSum, Contact = ctx.ColliderContact, Buoyancy = ctx.ColliderBuoyancy,
                     }.Schedule(h);
 
-                // 末子步：在最终位置上重建网格并做一次邻居混色。 // Last substep: rebuild grid on final positions and mix colors. // 末サブステップで混色。
+                // 末子步：在最终位置上重建网格并做一次邻居混色。接触距离比 H 大时格子也放大，仍然只查 3×3 格。
+                // Last substep: rebuild the grid on final positions and mix colors. When contacts reach beyond H the cells grow with them, so 3×3 cells are still enough.
+                // 末サブステップで混色。接触距離が H を超える場合はセルも大きくし、走査は 3×3 のまま。
                 if (lastStep)
                 {
                     h = new BuildHashGridJob
                     {
                         Predicted = store.positions, ActiveIndices = ctx.ActiveIndices, ActiveCount = count,
-                        TableSize = tableSize, InvCellSize = invCell, CellStart = cellStart, SortedSlots = sortedSlots,
+                        TableSize = tableSize, InvCellSize = mixInvCell, CellStart = cellStart, SortedSlots = sortedSlots,
                         SortedPositions = sortedPositions,
                     }.Schedule(h);
 
@@ -161,7 +169,7 @@ namespace Fs.Liquid2D
                         ActiveIndices = ctx.ActiveIndices, Positions = store.positions, Velocities = store.velocities,
                         Colors = store.colors, TypeId = store.typeId, GroupId = store.groupId, Radii = store.radii,
                         MixData = ctx.MixData, CellStart = cellStart, SortedSlots = sortedSlots, TableSize = tableSize,
-                        InvCellSize = invCell, Time = ctx.Time, MixMode = ctx.MixMode,
+                        InvCellSize = mixInvCell, Time = ctx.Time, MixMode = ctx.MixMode,
                         LastMixTime = store.lastMixTime, ColorsNext = store.colorsNext,
                     }.Schedule(count, 64, h);
 
@@ -206,6 +214,27 @@ namespace Fs.Liquid2D
                 if (cellStart.IsCreated) cellStart.Dispose();
                 if (sortedSlots.IsCreated) sortedSlots.Dispose();
                 if (sortedPositions.IsCreated) sortedPositions.Dispose();
+            }
+        }
+
+        // 混色网格的格子边长：不小于 H，也不小于会混色的粒子之间最大的接触距离（到 _maxMixReach 为止）。
+        // Cell size of the color-mixing grid: at least H, and at least the largest contact distance between mixing particles (up to _maxMixReach).
+        // 混色グリッドのセル幅。H 以上かつ混色する粒子間の最大接触距離以上（_maxMixReach まで）。
+        private static float MixCellSize(in Liquid2DSolveContext ctx, int count, float h)
+        {
+            var contact = new NativeArray<float>(1, Allocator.TempJob);
+            try
+            {
+                new MaxMixContactJob
+                {
+                    ActiveIndices = ctx.ActiveIndices, ActiveCount = count, TypeId = ctx.Store.typeId, Radii = ctx.Store.radii,
+                    MixData = ctx.MixData, Contact = contact,
+                }.Run();
+                return math.clamp(contact[0], h, h * _maxMixReach);
+            }
+            finally
+            {
+                contact.Dispose();
             }
         }
 

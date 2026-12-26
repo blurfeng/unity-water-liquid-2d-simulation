@@ -408,7 +408,7 @@ namespace Fs.Liquid2D
         }
 #endif
 
-        private static bool AnyMixing(in Liquid2DSolveContext ctx)
+        internal static bool AnyMixing(in Liquid2DSolveContext ctx)
         {
             if (!ctx.MixData.IsCreated) return false;
             foreach (var m in ctx.MixData) if (m.Enabled != 0 && m.Speed > 0f) return true;

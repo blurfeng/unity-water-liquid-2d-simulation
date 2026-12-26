@@ -817,6 +817,39 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// 混色时接触距离的上界：会混色的两个不同粒子（至少一个会变色）的半径之和的最大值，不看位置和 NameTag。不混色的液体不计入。
+    /// Upper bound of the contact distance when mixing colors: the largest sum of the radii of two different mixing particles, at least one of which changes color, whatever their positions and NameTags. Liquids that don't mix are left out.
+    /// 混色時の接触距離の上界：混色する異なる 2 粒子（少なくとも一方は色が変わる）の半径の和の最大値。位置と NameTag は見ない。混色しない液体は除く。
+    /// </summary>
+    [BurstCompile]
+    internal struct MaxMixContactJob : IJob
+    {
+        [ReadOnly] public NativeArray<int> ActiveIndices;
+        public int ActiveCount;
+        [ReadOnly] public NativeArray<int> TypeId;
+        [ReadOnly] public NativeArray<float> Radii;
+        [ReadOnly] public NativeArray<Liquid2DMixData> MixData;
+        [WriteOnly] public NativeArray<float> Contact; // 长度 1。 // length 1. // 長さ 1。
+
+        public void Execute()
+        {
+            float first = 0f, second = 0f, changing = 0f; // 最大、第二大的半径；会变色的粒子里最大的。 // Largest and second largest radius; largest among those that change color. // 最大と 2 番目の半径、色が変わる粒子の最大半径。
+            for (int k = 0; k < ActiveCount; k++)
+            {
+                int i = ActiveIndices[k];
+                var m = MixData[TypeId[i]];
+                if (m.Enabled == 0) continue;
+                float r = Radii[i];
+                if (r > first) { second = first; first = r; }
+                else second = max(second, r);
+                if (m.Speed > 0f) changing = max(changing, r);
+            }
+            // 最大的那个会变色时，和它配对的最大是第二大的，不能和自己配对。 // If the largest one changes color, its largest partner is the second largest, not itself. // 最大の粒子の色が変わる場合、相手は 2 番目の粒子（自分自身ではない）。
+            Contact[0] = changing <= 0f ? 0f : changing >= first ? first + second : changing + first;
+        }
+    }
+
+    /// <summary>
     /// 邻居混色（Jacobi 双缓冲：读 colors，写 colorsNext）。按 groupId 兼容、接触距离、时间间隔节流。
     /// 在最终位置上重建的网格上执行（grid 由 positions 构建）。
     /// Neighbor color mixing (Jacobi double-buffer). Gated by groupId compatibility, contact distance, per-particle time
