@@ -257,6 +257,22 @@ namespace Fs.Liquid2D
             return Object.Instantiate(prefab);
         }
 
+#if UNITY_EDITOR
+        // 关闭 Domain Reload 时静态字段会带着上一次 Play 注入的委托进来，进 Play 时恢复默认。
+        // With Domain Reload off, statics keep the delegates injected during the previous Play; restore the defaults on entering Play.
+        // Domain Reload 無効時は前回 Play で注入したデリゲートが残るため、Play 開始時に既定へ戻します。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            LoadType = ELoadType.Synchronous;
+            _loadGameObject = DefaultLoad;
+            _loadGameObjectAsync = DefaultLoadAsync;
+            _loadGameObjectFromPrefab = DefaultLoadFromPrefab;
+            _loadGameObjectFromPrefabAsync = DefaultLoadFromPrefabAsync;
+            _destroyGameObject = DefaultDestroy;
+        }
+#endif
+
         #endregion
 
         #region Destroy

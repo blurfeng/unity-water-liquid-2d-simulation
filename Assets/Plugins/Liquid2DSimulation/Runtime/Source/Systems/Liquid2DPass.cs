@@ -2,6 +2,7 @@
 #if UNITY_6000_0_OR_NEWER
 using System.Collections.Generic;
 using Fs.Liquid2D.Volumes;
+using Unity.Collections;
 using UnityEngine;
 using Unity.Mathematics;
 using UnityEngine.Experimental.Rendering;
@@ -29,7 +30,7 @@ namespace Fs.Liquid2D
             internal static readonly int Cutoff = Shader.PropertyToID("_Cutoff");
             internal static readonly int ObstructorTex = Shader.PropertyToID("_ObstructorTex");
             internal static readonly int OccluderTex = Shader.PropertyToID("_OccluderTex");
-            internal static readonly int OpacityValue = Shader.PropertyToID("_OpacityValue");
+            internal static readonly int OpacityScaleOffset = Shader.PropertyToID("_OpacityScaleOffset");
             internal static readonly int EdgeEnd = Shader.PropertyToID("_EdgeEnd");
             internal static readonly int EdgeMixStart = Shader.PropertyToID("_EdgeMixStart");
             internal static readonly int EdgeColor = Shader.PropertyToID("_EdgeColor");
@@ -82,7 +83,26 @@ namespace Fs.Liquid2D
         private static readonly Vector3[] _ambientDirs = new Vector3[1];
         private static readonly Color[] _ambientResults = new Color[1];
         
-        private static readonly ShaderTagId _shaderTagId = new ShaderTagId("UniversalForward");
+        // 阻挡物、遮挡物按这些 Pass 绘制：URP 的两种 Forward，以及没写 LightMode 的（URP/Unlit、很多自写 Shader）。
+        // Obstructors and occluders are drawn with these passes: URP's two Forward tags, and passes without a LightMode (URP/Unlit, many custom shaders).
+        // 障害物・遮蔽物はこれらの Pass で描画：URP の 2 種類の Forward と、LightMode の無い Pass（URP/Unlit や多くの自作シェーダー）。
+        private static readonly List<ShaderTagId> _layerShaderTags = new List<ShaderTagId>
+        {
+            new ShaderTagId("UniversalForward"),
+            new ShaderTagId("UniversalForwardOnly"),
+            new ShaderTagId("SRPDefaultUnlit"),
+        };
+        // 2D Renderer 下再补画一遍 Universal2D，照顾只写了这个 Pass 的 Shader。Sprite 的 Shader 两种 Pass 都有，正常混合会让半透明边缘变实，所以这一遍取最大值。
+        // Under the 2D Renderer, Universal2D is drawn on top for shaders that only have that pass. Sprite shaders have both, and blending twice would harden their soft edges, so this draw takes the maximum.
+        // 2D Renderer では Universal2D だけを持つシェーダーのためにもう一度描画。Sprite のシェーダーは両方を持ち、二重ブレンドで半透明の縁が濃くなるため、この描画は最大値を取る。
+        private static readonly ShaderTagId _universal2DTag = new ShaderTagId("Universal2D");
+        private static readonly RenderStateBlock _maxBlend = new RenderStateBlock(RenderStateMask.Blend)
+        {
+            blendState = new BlendState
+            {
+                blendState0 = new RenderTargetBlendState(ColorWriteMask.All, BlendMode.One, BlendMode.One, BlendMode.One, BlendMode.One, BlendOp.Max, BlendOp.Max)
+            }
+        };
 
         // 独立透明度场关键字（粒子/模糊/合成三处 shader 共用）。开启时绑定第二渲染目标(RG)：R=Σ覆盖×O, G=Σ覆盖。
         // Independent opacity field keyword (shared by the particle/blur/composite shaders). When on, a second RG target is bound.
@@ -185,6 +205,12 @@ namespace Fs.Liquid2D
             
             // 设置 Pass 执行时机。 // Set the execution timing of the Pass. // パスの実行タイミングを設定します。
             renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
+
+            // 要读写相机颜色，必须有中间纹理；否则 URP 可能直接画到后备缓冲或目标 RT（如关 HDR、输出到 RenderTexture），整个相机黑屏。
+            // Reads and writes the camera color, so an intermediate texture is required; otherwise URP may render straight to the back
+            // buffer or target RT (HDR off, output to a RenderTexture) and the whole camera goes black.
+            // カメラカラーを読み書きするため中間テクスチャが必須。無いと URP がバックバッファや RT へ直接描画し、カメラ全体が黒くなる。
+            requiresIntermediateTexture = true;
         }
         
         public void Dispose()
@@ -256,6 +282,10 @@ namespace Fs.Liquid2D
             
             public TextureHandle SourceTh;
             
+            // 背景拷贝，只有扭曲或像素化背景时才有。 // Background copy, only with distortion or a pixelated background. // 背景コピー。歪みまたは背景ピクセル化のときのみ。
+            public bool HasBackground;
+            public TextureHandle BackgroundTh;
+
             public Material GrabAsBgMaterial;
             public Color GrabAsBgEdgeColor;
             public float GrabAsBgEdgeColorIntensity;
@@ -314,13 +344,15 @@ namespace Fs.Liquid2D
             public TextureHandle CombineMainTh;
             public TextureHandle CombineCoreTh;
             
+            // 阻挡物、遮挡物的绘制列表；后一个只在 2D Renderer 下有。 // Renderer lists of obstructors / occluders; the second only under the 2D Renderer. // 障害物・遮蔽物の描画リスト。2 つ目は 2D Renderer のみ。
+            public RendererListHandle LayerRendererList;
+            public RendererListHandle LayerRendererList2D;
+            public bool HasLayerRendererList2D;
+
             // 流体阻挡 Pass 相关。 // Fluid Obstructor Pass related. // 流体オブストラクターパス関連。
-            public RendererListHandle ObstructorRendererListHandle;
             public TextureHandle ObstructorTh;
             
             // 流体遮挡 Pass 相关。 // Fluid occluder Pass related. // 流体オクルーダーパス関連。
-            public bool IsHaveOccluder;
-            public RendererListHandle OccluderRendererListHandle;
             public TextureHandle OccluderTh;
             
             // 水体效果 Pass 相关。 // Water effect Pass related. // 水体エフェクトPass関連。
@@ -349,10 +381,10 @@ namespace Fs.Liquid2D
 
             // ---- 无可渲染粒子时整条链路早退 // Early-out when no particle is renderable // 描画対象が無ければチェーン全体を早期離脱 ---- //
             // 该 Feature 当前帧若没有任何会被它渲染的存活粒子，则 GrabAsBg / 多趟全屏模糊 / Effect 合成都是纯浪费的全屏开销，
-            // 且空流体纹理合成回去对画面无影响，可安全跳过整条链路（与 line 667 的 nameTag 门控一致）。
+            // 且空流体纹理合成回去对画面无影响，可安全跳过整条链路（与绘制时的 nameTag 门控一致）。
             // If this feature has no alive particle to draw this frame, GrabAsBg / the multi-pass full-screen blur / the Effect
             // composite are all wasted full-screen work, and compositing an empty fluid texture changes nothing — safe to skip
-            // the whole chain (consistent with the draw-time nameTag gate at line 667).
+            // the whole chain (consistent with the draw-time nameTag gate).
             // この Feature が当該フレームで描画する生存粒子が無い場合、全画面処理は無駄なので連鎖全体をスキップします。
             if (Liquid2DSimulation.GetRenderableAliveCount(_settings.NameTag) == 0)
                 return;
@@ -387,36 +419,58 @@ namespace Fs.Liquid2D
             // メモリを節約し、パフォーマンスを向上させるためにミップマップを無効にします。有効にすると、Effectの歪みサンプリングに問題が発生します。
             mainDesc.useMipMap = false;
             mainDesc.autoGenerateMips = false; // 关闭自动生成 mipmap。 // Disable automatic mipmap generation. // 自動ミップマップ生成を無効にします。
+            GraphicsFormat cameraFormat = mainDesc.colorFormat; // 相机颜色的实际格式，背景拷贝用。 // The camera color's actual format, for the background copy. // カメラカラーの実際の形式（背景コピー用）。
             // 使用半精度格式以支持 HDR 颜色。 // Use half-precision format to support HDR colors. // HDRカラーをサポートするために半精度フォーマットを使用します。
             mainDesc.colorFormat = GraphicsFormat.R16G16B16A16_SFloat;
 
-            #region 获取当前相机纹理 // Get current camera texture // 現在のカメラテクスチャを取得する
+            // 模糊分辨率的纹理描述。注意：缩放尺寸也会影响模糊的效果。 // Texture description at the blur resolution. Note: the scale also affects how the blur looks. // ブラー解像度のテクスチャ記述子。注意：縮小率はブラーの見た目にも影響する。
+            TextureDesc blurDesc = mainDesc;
+            blurDesc.width = Mathf.Max(1, cameraData.cameraTargetDescriptor.width / (int)_settings.Blur.ScaleFactor);
+            blurDesc.height = Mathf.Max(1, cameraData.cameraTargetDescriptor.height / (int)_settings.Blur.ScaleFactor);
 
-            // 获取当前相机的渲染目标纹理作为底图，将alpha处理成0。这样在之后的 Blur 混合后流体边缘会融入背景颜色。
-            // 使用单色纹理背景色会影响 Blur 混合，最终渲染回主纹理时如果背景色和场景色差异过大，边缘会有明显的色差。
-            // Get the current camera's render target texture as the background and set alpha to 0. This way, after Blur blending, the fluid edges will blend into the background color.
-            // Using a solid color texture background will affect Blur blending. When finally rendering back to the main texture, if the background color differs too much from the scene color, there will be obvious color differences at the edges.
-            // 現在のカメラのレンダーターゲットテクスチャを背景として取得し、アルファを0に設定します。これにより、Blur ブレンド後に流体の端が背景色に溶け込みます。
-            // 単色テクスチャの背景色はBlur ブレンドに影響します。最終的にメインテクスチャにレンダリングし直すとき、背景色とシーンの色の差が大きすぎると、端に明らかな色差が生じます。
-            TextureDesc grabAsBgDesc = mainDesc;
-            // 抓取当前相机渲染目标纹理作为背景图。之后在 Effect 中作为背景图使用。
-            // Grab the current camera's render target texture as the background image. Later used as background in Effect.
-            // 現在のカメラのレンダーターゲットテクスチャを背景画像として取得します。後でEffectで背景として使用されます。
-            grabAsBgDesc.name = GetName("grabAsBgSourceTh");
-            TextureHandle grabAsBgSourceTh = renderGraph.CreateTexture(grabAsBgDesc);
-            // 抓取当前相机渲染目标纹理作为流体粒子绘制的背景图。这里 alpha 处理成 0。在之后的 Blur 混合后流体边缘会融入背景颜色。
-            // Grab the current camera's render target texture as the background for fluid particle rendering. Here alpha is set to 0. After Blur blending, fluid edges will blend into the background color.
-            // 現在のカメラのレンダーターゲットテクスチャを流体粒子レンダリングの背景として取得します。ここでアルファは0に設定されます。Blur ブレンド後、流体の端が背景色に溶け込みます。
-            grabAsBgDesc.name = GetName("liquidParticleTh");
-            TextureHandle liquidParticleTh = renderGraph.CreateTexture(grabAsBgDesc);
-            PassGrabAsBg(renderGraph, sourceTextureHandle, grabAsBgSourceTh, liquidParticleTh, GetName("Grab As Bg"));
-            
-            #endregion
-            
-            #region 绘制流体粒子 // Draw fluid particles // 流体粒子を描画する
-            
+            // 粒子直接画在模糊分辨率，画完就是第一张模糊输入；先按全分辨率混合再缩小，多出来的像素没有用处。不模糊时合成直接采样粒子图，仍用全分辨率。
+            // Particles are drawn at the blur resolution, and the result is the first blur input; blending at full resolution and shrinking afterwards only wastes pixels. Without blur the composite samples the particle texture directly, so it stays at full resolution.
+            // 粒子はブラー解像度で直接描画し、そのまま最初のブラー入力になる。フル解像度で合成してから縮小するとピクセルの無駄になる。ブラー無しでは合成が粒子テクスチャを直接サンプリングするのでフル解像度のまま。
+            bool blur = _settings.Blur.Iterations > 0;
+            TextureDesc particleDesc = blur ? blurDesc : mainDesc;
+
             // 判断当前相机是否为场景视图相机。 // Check if the current camera is a scene view camera. // 現在のカメラがシーンビューカメラかどうかを判断します。
             bool isSceneView = cameraData.cameraType == CameraType.SceneView;
+
+            #region 获取当前相机纹理 // Get current camera texture // 現在のカメラテクスチャを取得する
+
+            // 背景拷贝：合成时要写相机颜色，又要按偏移采样它，所以先拷一份。只有扭曲和像素化背景用得到；格式与相机颜色相同，不多占带宽。
+            // Background copy: the composite writes the camera color while sampling it at an offset, so it needs a copy. Only distortion and the pixelated background use it; it has the camera color's format, so no extra bandwidth.
+            // 背景コピー：合成はカメラカラーへ書き込みつつオフセットして読むため、コピーが必要。使うのは歪みと背景ピクセル化のみ。カメラカラーと同じ形式で、余分な帯域を使わない。
+            bool hasBackground = !isSceneView && _settings.NeedsBackground;
+            TextureHandle backgroundTh = default;
+            if (hasBackground)
+            {
+                TextureDesc backgroundDesc = mainDesc;
+                if (cameraFormat != GraphicsFormat.None) backgroundDesc.colorFormat = cameraFormat;
+                backgroundDesc.name = GetName("Background");
+                backgroundTh = renderGraph.CreateTexture(backgroundDesc);
+                // 不用 AddBlitPass：同尺寸时它会把相机颜色当输入附件读，可能和正在采样相机颜色的 Pass 合并到一起。 // Not AddBlitPass: at equal sizes it reads the camera color as an input attachment and may merge with a pass that is sampling the camera color. // AddBlitPass は使わない：同サイズではカメラカラーを入力アタッチメントとして読み、それをサンプリング中の Pass と統合され得る。
+                PassGrabAsBg(renderGraph, sourceTextureHandle, backgroundTh, 0f, GetName("Copy Background"));
+            }
+
+            // 粒子的底图：相机颜色，alpha 处理成 0。这样在之后的 Blur 混合后流体边缘会融入背景颜色。
+            // 使用单色纹理背景色会影响 Blur 混合，最终渲染回主纹理时如果背景色和场景色差异过大，边缘会有明显的色差。
+            // Base for the particles: the camera color with alpha set to 0. This way, after Blur blending, the fluid edges will blend into the background color.
+            // Using a solid color texture background will affect Blur blending. When finally rendering back to the main texture, if the background color differs too much from the scene color, there will be obvious color differences at the edges.
+            // 粒子の下地：カメラカラー（アルファは 0）。これにより、Blur ブレンド後に流体の端が背景色に溶け込みます。
+            // 単色テクスチャの背景色はBlur ブレンドに影響します。最終的にメインテクスチャにレンダリングし直すとき、背景色とシーンの色の差が大きすぎると、端に明らかな色差が生じます。
+            TextureHandle liquidParticleTh = default;
+            if (!isSceneView)
+            {
+                particleDesc.name = GetName("liquidParticleTh");
+                liquidParticleTh = renderGraph.CreateTexture(particleDesc);
+                PassGrabAsBg(renderGraph, sourceTextureHandle, liquidParticleTh, _settings.Blur.BlurBgColorIntensity, GetName("Grab As Bg"));
+            }
+
+            #endregion
+
+            #region 绘制流体粒子 // Draw fluid particles // 流体粒子を描画する
 
             // ---- 独立透明度场纹理 // Independent opacity field texture // 独立透明度場テクスチャ ---- //
             // 仅在有非恒1透明度曲线的 Gradient 粒子且非场景视图时启用（场景视图直接绘制到相机、无后续模糊/合成，不需要）。
@@ -428,7 +482,7 @@ namespace Fs.Liquid2D
             TextureHandle liquidOpacityTh = default;
             if (useOpacityField)
             {
-                TextureDesc opacityDesc = mainDesc;
+                TextureDesc opacityDesc = particleDesc;
                 opacityDesc.colorFormat = GraphicsFormat.R16G16_SFloat;
                 opacityDesc.name = GetName("liquidOpacityTh");
                 opacityDesc.clearBuffer = true;
@@ -458,9 +512,9 @@ namespace Fs.Liquid2D
                 // GPU resident mode: read GPU buffers and draw via DrawProcedural; otherwise the CPU path.
                 // GPU 常駐モード：GPU バッファを直読して DrawProcedural、それ以外は CPU パス。
                 // 渲染读平滑后的标量 float2 (x=密度, y=速度)，原始 velocity 不再需要（丢弃）。 // Render reads the smoothed scalars (x=density, y=speed); raw velocity no longer needed. // 平滑スカラーを使用。
-                bool hasGpuBuffers = Liquid2DSimulation.TryGetRenderBuffers(out var gpuPos, out var gpuCol, out var gpuRad,
+                // 不看 Liquid2DSimulation.Mode：改了 Mode 之后要到下一个物理步才换求解器，这之前数据仍在 GPU 上，store 是旧的。 // Don't check Liquid2DSimulation.Mode: the solver is swapped only on the next physics step, and until then the data is on the GPU and the store is stale. // Mode は見ない：ソルバーの切替は次の物理ステップで、それまでデータは GPU 上にあり store は古い。
+                passData.GPUMode = Liquid2DSimulation.TryGetRenderBuffers(out var gpuPos, out var gpuCol, out var gpuRad,
                     out var gpuType, out var gpuActive, out _, out var gpuScalars, out int gpuCount, out var gpuDesc);
-                passData.GPUMode = Liquid2DSimulation.Mode == Liquid2DSimulationMode.Gpu && hasGpuBuffers;
                 if (passData.GPUMode)
                 {
                     passData.GPUMaterial = MaterialParticleGpu;
@@ -511,54 +565,31 @@ namespace Fs.Liquid2D
             TextureHandle blurThFinalO = default;
 
             // 多次迭代模糊。 // Multiple iterations of blur. // ブラーの複数回反復。
-            if (_settings.Blur.Iterations > 0)
+            if (blur)
             {
                 // ----- 创建纹理句柄 // Create texture handles // テクスチャハンドルを作成 ---- //
-                // 模糊纹理描述。 // Blur texture description. // ブラーテクスチャの説明。
-                TextureDesc blurDesc = mainDesc;
-                // 这里使用当前相机尺寸四分之一的尺寸来提升性能。// 注意。缩放尺寸也会影响模糊的效果。
-                // Here use quarter size of current camera dimensions to improve performance. // Note: Scaling size also affects blur effects.
-                // ここでは、パフォーマンスを向上させるために現在のカメラの4分の1のサイズを使用します。// 注意：スケールサイズはブラー効果にも影響します。
-                blurDesc.width = cameraData.cameraTargetDescriptor.width / (int)_settings.Blur.ScaleFactor;
-                blurDesc.height = cameraData.cameraTargetDescriptor.height / (int)_settings.Blur.ScaleFactor;
-                
-                blurDesc.name = GetName("Blur Left");
-                TextureHandle blurThLeft = renderGraph.CreateTexture(blurDesc);
+                TextureHandle blurThLeft = liquidParticleTh; // 粒子图就是第一张模糊输入。 // The particle texture is the first blur input. // 粒子テクスチャが最初のブラー入力。
                 blurDesc.name = GetName("Blur Right");
                 TextureHandle blurThRight = renderGraph.CreateTexture(blurDesc);
                 blurDesc.name = GetName("Blur Core");
                 TextureHandle blurThCore = renderGraph.CreateTexture(blurDesc);
 
                 // 独立透明度场的模糊图对(RG，ping-pong)。仅启用时创建。 // Opacity field blur pair (RG, ping-pong), created only when active. // 透明度場ブラー対(RG)。
-                TextureHandle blurThLeftO = default, blurThRightO = default;
+                TextureHandle blurThLeftO = liquidOpacityTh, blurThRightO = default;
                 if (useOpacityField)
                 {
                     TextureDesc blurDescO = blurDesc;
                     blurDescO.colorFormat = GraphicsFormat.R16G16_SFloat;
-                    blurDescO.name = GetName("Blur Left O");
-                    blurThLeftO = renderGraph.CreateTexture(blurDescO);
                     blurDescO.name = GetName("Blur Right O");
                     blurThRightO = renderGraph.CreateTexture(blurDescO);
                 }
 
-                // 复制流体粒子纹理到第一个模糊纹理和源颜色纹理。因为尺寸不同不能直接使用 liquidParticleTh。
-                // Copy fluid particle texture to first blur texture and source color texture. Cannot use liquidParticleTh directly due to different sizes.
-                // 流体粒子テクスチャを最初のブラーテクスチャとソースカラーテクスチャにコピーします。サイズが異なるためliquidParticleThを直接使用できません。
-                renderGraph.AddBlitPass(
-                    liquidParticleTh, blurThLeft,
-                    Vector2.one, Vector2.zero, passName: GetName("Particles to Blur"));
-                // 透明度场同样下采样拷贝到第一张模糊图(RG)。 // Downscale-copy the opacity field into the first opacity blur texture (RG). // 透明度場も下採样コピー。
-                if (useOpacityField)
-                    renderGraph.AddBlitPass(
-                        liquidOpacityTh, blurThLeftO,
-                        Vector2.one, Vector2.zero, passName: GetName("Opacity to Blur"));
-                
                 // ---- 添加绘制到 Pass // Add drawing to Pass // パスに描画を追加 ---- //
                 // 计算核心保持使用哪次迭代的模糊纹理。
                 // Calculate which iteration of blur texture to use for core keeping.
                 // コア保持にどの反復のブラーテクスチャを使用するかを計算します。
+                bool coreKeep = _settings.Blur.Iterations > 1 && _settings.Blur.CoreKeepIntensity > 0f;
                 int coreKeepIteration = Mathf.Clamp((int)(_settings.Blur.Iterations *  (1 - _settings.Blur.CoreKeepIntensity)), 1, _settings.Blur.Iterations - 1);
-                bool coreKeep = coreKeepIteration < _settings.Blur.Iterations;
                 
                 TextureHandle blurThMain = blurThLeft; // 模糊迭代的最终纹理句柄。 // Final texture handle for blur iterations. // ブラー反復の最終テクスチャハンドル。
                 TextureHandle blurThMainO = blurThLeftO; // 透明度场迭代的最终句柄(RG)。 // Final opacity iteration handle (RG). // 透明度場の最終句柄(RG)。
@@ -580,7 +611,7 @@ namespace Fs.Liquid2D
                     if (coreKeep && i == coreKeepIteration)
                     {
                         // 必须按 PassBlur 的写入奇偶取第 i 次迭代的结果：偶数迭代写入 blurThRight，奇数迭代写入 blurThLeft。
-                        // 之前固定取 blurThRight，在 coreKeepIteration 为奇数时会取到偏锐的上一级图。与下方最终图选择（line 398）同奇偶。
+                        // 之前固定取 blurThRight，在 coreKeepIteration 为奇数时会取到偏锐的上一级图。与下方最终图选择同奇偶。
                         // Must pick iteration i's actual output by PassBlur's write parity: even iterations write blurThRight,
                         // odd iterations write blurThLeft. Previously this always read blurThRight, taking a one-level-too-sharp
                         // image when coreKeepIteration is odd. Same parity as the final-image pick below.
@@ -679,86 +710,29 @@ namespace Fs.Liquid2D
             // 阻挡纹理一般不需要模糊处理。
 
             // ---- 创建流体阻挡纹理 // Create fluid obstructor texture // 流体阻挡テクスチャを作成 ---- //
-            TextureDesc liquidObstructorDesc = mainDesc;
-            liquidObstructorDesc.name = GetName("liquid 2d Obstructor");
-            // 必须先清成透明：本纹理是 RenderGraph 池化纹理，若不清会残留上一个 Pass（常是流体粒子图）的内容，
-            // 其 alpha 会被效果 Shader 当成阻挡物画成黑块（且跟随流体运动）。mainDesc.clearBuffer 为背景图保留内容而设为 false，这里需覆盖。
+            // 阻挡、遮挡纹理只用 alpha，8 位就够。 // Only the alpha of the obstructor / occluder textures is used, so 8 bits are enough. // 障害物・遮蔽物テクスチャは alpha のみ使うので 8 ビットで十分。
+            TextureDesc layerDesc = mainDesc;
+            layerDesc.colorFormat = GraphicsFormat.R8G8B8A8_UNorm;
+            // 必须先清成透明：本纹理是 RenderGraph 池化纹理，若不清会残留上一个 Pass 的内容，其 alpha 会被效果 Shader 当成阻挡物。
+            // mainDesc.clearBuffer 为 false，这里需覆盖。
             // Must clear to transparent: this is a pooled RenderGraph texture; without clearing it retains a previous pass's
-            // content (often the fluid particle texture), whose alpha is treated as an obstructor and drawn black (moving with
-            // the fluid). mainDesc.clearBuffer is false to keep the background's content, so override it here.
-            // 透明にクリアする必要があります：プール化テクスチャのため、クリアしないと前のPass（多くは流体粒子図）の内容が残り、
-            // その alpha が阻害物として黒く描画されます（流体に追従）。mainDesc.clearBuffer は背景保持のため false なのでここで上書きします。
-            liquidObstructorDesc.clearBuffer = true;
-            liquidObstructorDesc.clearColor = Color.clear;
-            TextureHandle liquidObstructorTh = renderGraph.CreateTexture(liquidObstructorDesc);
-
-            using (var builder = renderGraph.AddRasterRenderPass(GetName("liquid 2d Obstructor"), out PassData passData))
-            {
-                // 设置渲染目标纹理为流体阻挡纹理。 // Set render target texture to fluid obstructor texture. // レンダーターゲットテクスチャを流体阻挡テクスチャに設定します。
-                builder.SetRenderAttachment(liquidObstructorTh, 0, AccessFlags.Write);
-
-                // 获取所有 Liquid Obstructor Layer Mask层的 Renderer 列表。
-                // Get the Renderer list of all Liquid Obstructor Layer Mask layers.
-                // Liquid Obstructor Layer Mask レイヤーのすべてのレンダラーリストを取得します。
-                var drawSettings = RenderingUtils.CreateDrawingSettings(_shaderTagId, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
-                var param = new RendererListParams(renderingData.cullResults, drawSettings, _obstructorFilteringSettings);
-                passData.ObstructorRendererListHandle = renderGraph.CreateRendererList(param);
-                builder.UseRendererList(passData.ObstructorRendererListHandle);
-                
-                builder.SetRenderFunc(
-                    (PassData data, RasterGraphContext context) =>
-                    {
-                        // 清屏由 liquidObstructorDesc.clearBuffer 处理。 // Clearing is handled by liquidObstructorDesc.clearBuffer. // クリアは liquidObstructorDesc.clearBuffer が処理します。
-                        context.cmd.DrawRendererList(data.ObstructorRendererListHandle);
-                    }
-                );
-            }
+            // content, whose alpha the effect shader would treat as an obstructor. mainDesc.clearBuffer is false, so override it here.
+            // 透明にクリアする必要があります：プール化テクスチャのため、クリアしないと前のPassの内容が残り、
+            // その alpha が阻害物として扱われます。mainDesc.clearBuffer は false なのでここで上書きします。
+            layerDesc.clearBuffer = true;
+            layerDesc.clearColor = Color.clear;
+            TextureHandle liquidObstructorTh = PassLayerRenderers(renderGraph, GetName("liquid 2d Obstructor"), layerDesc, _obstructorFilteringSettings, renderingData, cameraData, lightData);
             #endregion
 
             #region 流体遮挡物 // Fluid occluder // 流体オクルーダー
 
             // 创建遮挡纹理。用于之后的水体效果处理Shader。一般是正面的遮挡物，但不会阻碍流体的流动。
-            // Create cloner texture. Used for subsequent water effect processing shaders. Generally for front cloners, but will not hinder fluid flow.
-            // クローンターテクスチャを作成します。後で水エフェクト処理シェーダーに使用されます。一般的には前面のクローンですが、流体の流れを妨げることはありません。
-            
-            // ---- 创建流体遮挡纹理 // Create fluid occluder texture // 流体オクルーダーテクスチャを作成 ---- //
-            TextureDesc liquidOccluderDesc = mainDesc;
-            liquidOccluderDesc.name = GetName("liquid 2d Occluder");
-            // 同阻挡纹理：必须先清成透明，否则池化纹理残留内容会被当成遮挡物。
-            // Same as the obstructor texture: must clear to transparent, otherwise pooled residual content is treated as an occluder.
-            // 阻害テクスチャと同様：透明にクリアしないと、プール化テクスチャの残留内容が遮蔽物として扱われます。
-            liquidOccluderDesc.clearBuffer = true;
-            liquidOccluderDesc.clearColor = Color.clear;
-            TextureHandle liquidOccluderTh = renderGraph.CreateTexture(liquidOccluderDesc);
-            
-            // 判断是否配置了遮挡层：必须看「渲染层」掩码（renderingLayerMask），而不是 GameObject 层掩码（layerMask）。
-            // 后者在构造过滤设置时被设成 ~0（全部），恒不为 0，会导致没配置遮挡时也误判为有遮挡、空跑遮挡 Pass。
-            // Must test the rendering-layer mask, not the GameObject layerMask (set to ~0 in the ctor, so always non-zero,
-            // which would wrongly report "has occluder" and run an empty occluder pass even when none is configured).
-            // 遮挡層の有無は renderingLayerMask で判定する（layerMask は ~0 固定で常に非ゼロ）。
-            bool isHaveOccluder = _occluderFilteringSettings.renderingLayerMask != 0;
-            if (isHaveOccluder)
-            {
-                using (var builder = renderGraph.AddRasterRenderPass(GetName("liquid 2d Occluder"), out PassData passData))
-                {
-                    builder.SetRenderAttachment(liquidOccluderTh, 0, AccessFlags.Write);
-                
-                    var drawSettings = RenderingUtils.CreateDrawingSettings(_shaderTagId, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
-                    var param = new RendererListParams(renderingData.cullResults, drawSettings, _occluderFilteringSettings);
-                    passData.OccluderRendererListHandle = renderGraph.CreateRendererList(param);
-                    builder.UseRendererList(passData.OccluderRendererListHandle);
-                
-                    builder.SetRenderFunc(
-                        (PassData data, RasterGraphContext context) => 
-                        {
-                            context.cmd.DrawRendererList(data.OccluderRendererListHandle);
-                        }
-                    );
-                }
-            }
-            
+            // Create occluder texture. Used for subsequent water effect processing shaders. Generally for objects in front of the fluid that do not hinder its flow.
+            // オクルーダーテクスチャを作成します。後で水エフェクト処理シェーダーに使用されます。一般的には前面の遮蔽物ですが、流体の流れを妨げることはありません。
+            TextureHandle liquidOccluderTh = PassLayerRenderers(renderGraph, GetName("liquid 2d Occluder"), layerDesc, _occluderFilteringSettings, renderingData, cameraData, lightData);
+
             #endregion
-            
+
             #region 液体受光 // Liquid lighting // 液体の受光
 
             // 把光照画进一张与模糊同分辨率的光照纹理（光照变化平缓，降分辨率足够），合成时再乘进液体颜色。
@@ -772,9 +746,7 @@ namespace Fs.Liquid2D
             TextureHandle lightModTh = default, lightAddTh = default;
             if (lightEnable)
             {
-                TextureDesc lightDesc = mainDesc;
-                lightDesc.width = Mathf.Max(1, cameraData.cameraTargetDescriptor.width / (int)_settings.Blur.ScaleFactor);
-                lightDesc.height = Mathf.Max(1, cameraData.cameraTargetDescriptor.height / (int)_settings.Blur.ScaleFactor);
+                TextureDesc lightDesc = blurDesc;
                 lightDesc.name = GetName("Light Modulate");
                 lightModTh = renderGraph.CreateTexture(lightDesc);
                 if (light3D)
@@ -845,15 +817,15 @@ namespace Fs.Liquid2D
                 
                 passData.MaterialEffect = _materialEffect;
                 passData.Mpb = _mpbEffect;
-                passData.SourceTh = grabAsBgSourceTh; // 当前相机纹理作为背景图。 // Current camera texture as background image. // 現在のカメラテクスチャを背景画像として。
+                passData.HasBackground = hasBackground;
+                if (hasBackground)
+                {
+                    passData.BackgroundTh = backgroundTh; // 当前相机纹理作为背景图。 // Current camera texture as background image. // 現在のカメラテクスチャを背景画像として。
+                    builder.UseTexture(backgroundTh, AccessFlags.Read);
+                }
                 passData.BlurFinalTh = blurThFinal; // 最终模糊纹理。 // Final blur texture. // 最終ブラーテクスチャ。
                 passData.ObstructorTh = liquidObstructorTh; // 流体阻挡纹理。 // Fluid obstructor texture. // 流体阻挡テクスチャ。
-
-                passData.IsHaveOccluder = isHaveOccluder;
-                if (isHaveOccluder)
-                {
-                    passData.OccluderTh = liquidOccluderTh;
-                }
+                passData.OccluderTh = liquidOccluderTh; // 流体遮挡纹理。 // Fluid occluder texture. // 流体オクルーダーテクスチャ。
 
                 // 独立透明度场：把最终模糊后的透明度图(RG)交给合成，shader 内 O=R/G 并入最终 alpha。 // Opacity field: hand the final-blurred RG texture to the composite; shader O=R/G into final alpha. // 独立透明度場を合成へ。
                 passData.EffectOpacityField = useOpacityField;
@@ -863,13 +835,9 @@ namespace Fs.Liquid2D
                 // Set render target texture handle and declare usage texture handle.
                 // レンダーターゲットテクスチャハンドルを設定し、使用テクスチャハンドルを宣言します。
                 builder.SetRenderAttachment(sourceTextureHandle, 0, AccessFlags.Write);
-                builder.UseTexture(passData.SourceTh, AccessFlags.Read);
                 builder.UseTexture(passData.BlurFinalTh, AccessFlags.Read);
                 builder.UseTexture(passData.ObstructorTh, AccessFlags.Read);
-                if (isHaveOccluder)
-                {
-                    builder.UseTexture(passData.OccluderTh, AccessFlags.Read);
-                }
+                builder.UseTexture(passData.OccluderTh, AccessFlags.Read);
                 if (useOpacityField)
                 {
                     builder.UseTexture(passData.EffectOpacityTh, AccessFlags.Read);
@@ -1217,13 +1185,14 @@ namespace Fs.Liquid2D
                 // 设置渲染目标纹理句柄和声明使用纹理句柄。
                 // Set render target texture handle and declare usage texture handle.
                 // レンダーターゲットテクスチャハンドルを設定し、使用テクスチャハンドルを宣言します。
-                builder.SetRenderAttachment(destination, 0, AccessFlags.Write);
+                // WriteAll：整张覆盖，不载入旧内容。 // WriteAll: every pixel is overwritten, so the old content is not loaded. // WriteAll：全ピクセルを上書きするので旧内容は読み込まない。
+                builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
                 builder.UseTexture(source, AccessFlags.Read);
 
                 // 独立透明度场：第二源(RG)读、第二目标(RG)写，与颜色共用同一批模糊偏移。 // Opacity field: read 2nd source (RG), write 2nd target (RG), sharing the same offsets. // 独立透明度場：第二源/目標(RG)。
                 if (opacityField)
                 {
-                    builder.SetRenderAttachment(opacityDest, 1, AccessFlags.Write);
+                    builder.SetRenderAttachment(opacityDest, 1, AccessFlags.WriteAll);
                     builder.UseTexture(opacitySource, AccessFlags.Read);
                 }
 
@@ -1306,8 +1275,9 @@ namespace Fs.Liquid2D
             mpb.Clear();
             mpb.SetTexture(ShaderIds.MainTexId, data.BlurFinalTh); // 流体纹理。 //Fluid texture. //流体テクスチャ。
             mpb.SetTexture(ShaderIds.ObstructorTex, data.ObstructorTh); // 流体阻挡纹理。 //Fluid obstructor texture. //流体阻害テクスチャ。
+            mpb.SetTexture(ShaderIds.OccluderTex, data.OccluderTh); // 流体遮挡纹理。 // Fluid occluder texture. // 流体オクルーダーテクスチャ。
             mpb.SetFloat(ShaderIds.Cutoff, data.Settings.Cutoff); // 裁剪阈值。 //Cutoff threshold. //カットオフ閾値。
-            mpb.SetTexture(ShaderIds.BackgroundTex, data.SourceTh); // 背景纹理。用于扰动采样。 //Background texture. Used for distortion sampling. //背景テクスチャ。歪みサンプリングに使用。
+            if (data.HasBackground) mpb.SetTexture(ShaderIds.BackgroundTex, data.BackgroundTh); // 背景纹理。用于扰动采样。 //Background texture. Used for distortion sampling. //背景テクスチャ。歪みサンプリングに使用。
 
             // 独立透明度场：切换关键字并绑定最终透明度图(RG)，shader 内 O=R/G 并入最终 alpha。 // Opacity field: toggle keyword and bind the final RG texture; shader O=R/G into final alpha. // 独立透明度場：キーワード切替 + RG 束縛。
             SetKeyword(data.MaterialEffect, OpacityFieldKeyword, data.EffectOpacityField);
@@ -1321,19 +1291,12 @@ namespace Fs.Liquid2D
                 mpb.SetTexture(ShaderIds.LightAddTex, data.LightAddTh);
             }
 
-            // 流体遮挡纹理。 // Fluid occluder texture. // 流体オクルーダーテクスチャ。
-            SetKeyword(data.MaterialEffect, "_OCCLUDER_ENABLE", data.IsHaveOccluder);
-            if (data.IsHaveOccluder)
-            {
-                mpb.SetTexture(ShaderIds.OccluderTex, data.OccluderTh);
-            }
-
             // 透明度调整参数。 // Opacity adjustment parameters. // 透明度調整パラメータ。
-            SetKeyword(data.MaterialEffect, "_OPACITY_MULTIPLY", data.Settings.OpacityMode == EOpacityMode.Multiply);
-            SetKeyword(data.MaterialEffect, "_OPACITY_REPLACE", data.Settings.OpacityMode == EOpacityMode.Replace);
-            mpb.SetFloat(ShaderIds.OpacityValue, data.Settings.OpacityValue); // 透明度值。 // Opacity value. //透明度値。
+            mpb.SetVector(ShaderIds.OpacityScaleOffset, data.Settings.OpacityScaleOffset);
 
-            SetKeyword(data.MaterialEffect, "_EDGE_ENABLE", data.Settings.Edge.Enable);
+            bool lerpBlend = data.Settings.Edge.BlendType == Liquid2DRenderFeatureSettings.EdgeSettings.EdgeBlendType.Lerp;
+            SetKeyword(data.MaterialEffect, "_EDGE_BLEND_SA_OMSA", data.Settings.Edge.Enable && !lerpBlend);
+            SetKeyword(data.MaterialEffect, "_EDGE_BLEND_LERP", data.Settings.Edge.Enable && lerpBlend);
             if (data.Settings.Edge.Enable)
             {
                 float cutoff = data.Settings.Cutoff;
@@ -1351,28 +1314,20 @@ namespace Fs.Liquid2D
                 // 边缘混合开始位置。用于 smoothstep 计算。 // Edge mix start position. Used for smoothstep calculation. // エッジミックス開始位置。smoothstep計算に使用。
                 mpb.SetFloat(ShaderIds.EdgeMixStart, edgeMixStart);
                 mpb.SetColor(ShaderIds.EdgeColor, data.Settings.Edge.EdgeColor); // 边缘颜色。 // Edge color. // エッジカラー。
-
-                bool lerpBlend = data.Settings.Edge.BlendType == Liquid2DRenderFeatureSettings.EdgeSettings.EdgeBlendType.Lerp;
-                SetKeyword(data.MaterialEffect, "_EDGE_BLEND_SA_OMSA", !lerpBlend);
-                SetKeyword(data.MaterialEffect, "_EDGE_BLEND_LERP", lerpBlend);
             }
 
-            // 像素风格化。 // Pixel stylization. // ピクセルスタイリゼーション。
-            SetKeyword(data.MaterialEffect, "_PIXEL_ENABLE", data.Settings.Pixel.Enable);
-            // _PIXEL_BG 必须无条件设置：_materialEffect 是持久共享材质，若只在 Pixel.Enable 块内设置，关闭像素化后关键字会残留，
-            // 导致 shader 持续走不透明合成路径而非「显示真实背景」。仅当像素化与背景像素化均开启时启用。
-            // _PIXEL_BG must be set unconditionally: _materialEffect is a persistent shared material; setting it only inside the
-            // Pixel.Enable block would leave the keyword stale-enabled after pixelation is turned off, making the shader take the
-            // opaque composite path instead of showing the real background. Enable only when both pixelation and PixelBg are on.
-            // _PIXEL_BG は無条件に設定（共有材質のキーワード残留を防ぐ）。ピクセル化と背景ピクセル化が両方有効な時のみ有効化。
+            // 像素风格化。两个关键字互斥，背景也像素化时用 _PIXEL_BG。材质是持久共享的，每次都要设，否则关掉后关键字残留。
+            // Pixel stylization. The two keywords are mutually exclusive; _PIXEL_BG is used when the background is pixelated too. The material is persistent and shared, so set them every time or they stay on after being turned off.
+            // ピクセルスタイリゼーション。2 つのキーワードは排他で、背景もピクセル化するときは _PIXEL_BG。マテリアルは永続共有なので毎回設定する。
+            SetKeyword(data.MaterialEffect, "_PIXEL_ENABLE", data.Settings.Pixel.Enable && !data.Settings.Pixel.PixelBg);
             SetKeyword(data.MaterialEffect, "_PIXEL_BG", data.Settings.Pixel.Enable && data.Settings.Pixel.PixelBg);
             if (data.Settings.Pixel.Enable)
             {
                 // 计算像素化尺寸。基于相机渲染目标尺寸（cameraTargetDescriptor），而非 Screen——后者在 RenderTexture 相机、
-                // 分屏视口、URP Render Scale≠1 时与实际渲染目标不一致，会导致像素块大小/宽高比错乱（与模糊纹理 line 348-349 同口径）。
+                // 分屏视口、URP Render Scale≠1 时与实际渲染目标不一致，会导致像素块大小/宽高比错乱（与模糊纹理同口径）。
                 // Calculate pixelation size from the camera render-target size (cameraTargetDescriptor), not Screen — Screen
                 // diverges from the actual target for RenderTexture cameras, split-screen viewports, and URP Render Scale != 1,
-                // giving mis-sized / non-square blocks. Mirrors the blur texture sizing at lines 348-349.
+                // giving mis-sized / non-square blocks. Mirrors the blur texture sizing.
                 // ピクセル化サイズは Screen ではなくカメラ描画ターゲット（cameraTargetDescriptor）から計算。
                 var targetDesc = data.CameraData.cameraTargetDescriptor;
                 float aspect = (float)targetDesc.width / targetDesc.height; // 渲染目标宽高比。 // Render-target aspect ratio. // 描画ターゲットのアスペクト比。
@@ -1382,9 +1337,7 @@ namespace Fs.Liquid2D
             }
 
             // 水体扰动纹理和强度。 // Water distortion texture and intensity. // 水の歪みテクスチャと強度。
-            bool distortEnable = data.Settings.Distort.Enable
-                                 // 完全不透明时不进行扰动。 // No distortion when completely opaque. // 完全に不透明な場合は歪みを行いません。
-                                 && !(data.Settings.OpacityMode == EOpacityMode.Replace && data.Settings.OpacityValue >= 1f);
+            bool distortEnable = data.Settings.IsDistortActive;
             SetKeyword(data.MaterialEffect, "_DISTORT_ENABLE", distortEnable);
             if (distortEnable)
             {
@@ -1420,29 +1373,22 @@ namespace Fs.Liquid2D
         }
 
         /// <summary>
-        /// 抓取源纹理作为背景 Pass。将源纹理拷贝到目标纹理，并将 alpha 设为 0。
-        /// Grab source texture as background Pass. Copy source texture to target texture and set alpha to 0.
-        /// ソーステクスチャを背景として取得するPass。ソーステクスチャをターゲットテクスチャにコピーし、アルファを0に設定。
+        /// 拷贝源纹理的颜色 Pass（尺寸可以不同），按 bgColorIntensity 混入自定义背景色，alpha 设为 0。背景拷贝和粒子底图都用它。
+        /// Pass that copies the source texture's color (sizes may differ), mixes in the custom background color by bgColorIntensity and sets alpha to 0. Used for both the background copy and the particle base.
+        /// ソーステクスチャの色をコピーするPass（サイズは異なってもよい）。bgColorIntensity に応じてカスタム背景色を混ぜ、アルファは0。背景コピーと粒子の下地の両方で使用。
         /// </summary>
-        /// <param name="renderGraph"></param>
-        /// <param name="source"></param>
-        /// <param name="renderAttachment1"></param>
-        /// <param name="renderAttachment2"></param>
-        /// <param name="passNameSet"></param>
-        private void PassGrabAsBg(
-            RenderGraph renderGraph, TextureHandle source, TextureHandle renderAttachment1, TextureHandle renderAttachment2, string passNameSet  = "Grab As Bg")
+        private void PassGrabAsBg(RenderGraph renderGraph, TextureHandle source, TextureHandle target, float bgColorIntensity, string passName)
         {
-            using (var builder = renderGraph.AddRasterRenderPass<PassData>(passNameSet, out var passData))
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>(passName, out var passData))
             {
                 passData.GrabAsBgMaterial = MaterialGrabAsBg;
                 passData.Mpb = _mpbGrabAsBg;
                 passData.SourceTh = source;
                 passData.GrabAsBgEdgeColor = _settings.Blur.BlurBgColor;
-                passData.GrabAsBgEdgeColorIntensity = _settings.Blur.BlurBgColorIntensity;
+                passData.GrabAsBgEdgeColorIntensity = bgColorIntensity;
             
                 // 设置渲染目标纹理句柄和声明使用纹理句柄。
-                builder.SetRenderAttachment(renderAttachment1, 0, AccessFlags.Write);
-                builder.SetRenderAttachment(renderAttachment2, 1, AccessFlags.Write);
+                builder.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
                 builder.UseTexture(source, AccessFlags.Read);
             
                 // 设置绘制方法。
@@ -1470,6 +1416,49 @@ namespace Fs.Liquid2D
         #endregion
 
         #region Layer
+
+        /// <summary>
+        /// 把某些渲染层上的物体画进阻挡或遮挡纹理并返回它，清屏由 desc 的 clearBuffer 处理。没设掩码时返回黑图（alpha 为 0，不挡液体），不占纹理。
+        /// Draw the objects on the given rendering layers into the obstructor or occluder texture and return it; desc.clearBuffer handles the clearing. With no mask, return the black texture (alpha 0, hides nothing) without using a texture.
+        /// 指定レンダリングレイヤーのオブジェクトを障害物・遮蔽物テクスチャへ描画して返す。クリアは desc の clearBuffer が処理。マスク未設定なら黒テクスチャ（alpha 0、液体を隠さない）を返し、テクスチャを使わない。
+        /// </summary>
+        private static TextureHandle PassLayerRenderers(RenderGraph renderGraph, string passName, TextureDesc desc, FilteringSettings filtering,
+            UniversalRenderingData renderingData, UniversalCameraData cameraData, UniversalLightData lightData)
+        {
+            // 要看渲染层掩码（renderingLayerMask），GameObject 层掩码（layerMask）恒为 ~0。 // Test the rendering-layer mask; the GameObject layerMask is always ~0. // renderingLayerMask で判定する（layerMask は常に ~0）。
+            if (filtering.renderingLayerMask == 0) return renderGraph.defaultResources.blackTexture;
+
+            desc.name = passName;
+            TextureHandle target = renderGraph.CreateTexture(desc);
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>(passName, out var passData))
+            {
+                builder.SetRenderAttachment(target, 0, AccessFlags.Write);
+
+                var drawSettings = RenderingUtils.CreateDrawingSettings(_layerShaderTags, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
+                passData.LayerRendererList = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawSettings, filtering));
+                builder.UseRendererList(passData.LayerRendererList);
+
+                passData.HasLayerRendererList2D = !(cameraData.renderer is UniversalRenderer);
+                if (passData.HasLayerRendererList2D)
+                {
+                    drawSettings = RenderingUtils.CreateDrawingSettings(_universal2DTag, renderingData, cameraData, lightData, cameraData.defaultOpaqueSortFlags);
+                    var tagValues = new NativeArray<ShaderTagId>(1, Allocator.Temp) { [0] = ShaderTagId.none };
+                    var stateBlocks = new NativeArray<RenderStateBlock>(1, Allocator.Temp) { [0] = _maxBlend };
+                    passData.LayerRendererList2D = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawSettings, filtering)
+                    {
+                        tagValues = tagValues, stateBlocks = stateBlocks
+                    });
+                    builder.UseRendererList(passData.LayerRendererList2D);
+                }
+
+                builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
+                {
+                    context.cmd.DrawRendererList(data.LayerRendererList);
+                    if (data.HasLayerRendererList2D) context.cmd.DrawRendererList(data.LayerRendererList2D);
+                });
+            }
+            return target;
+        }
 
         private FilteringSettings _obstructorFilteringSettings;
         
@@ -1522,33 +1511,11 @@ namespace Fs.Liquid2D
         {
             if (!IsValidMat)
                 return;
-             
-            // 获取 Volume。 // Get Volume. // Volumeを取得。
-            Liquid2DVolume volumeComponent = VolumeManager.instance.stack.GetComponent<Liquid2DVolume>();
-            // 每帧从当前 Volume 组件实时解析数据，避免缓存导致运行时 Volume 变更后读到旧值。
-            // Resolve data from the current Volume component each frame to avoid reading stale values after a runtime Volume change.
-            // 毎フレーム現在のVolumeコンポーネントからデータを解決し、ランタイムでのVolume変更後に古い値を読むことを回避します。
-            Liquid2DVolumeData volumeData = null;
-            // 判断 Volume 是否启用且当前组件是否启用且数据有效。
-            // Check if Volume is enabled and current component is enabled and data is valid.
-            // Volumeが有効で、現在のコンポーネントが有効で、データが有効かを判断。
-            bool isActive =
-                volumeComponent
-                && volumeComponent.IsActive.value
-                && volumeComponent.Liquid2DVolumeDataList.overrideState
-                && volumeComponent.GetData(_settings.NameTag, out volumeData)
-                && volumeData is { IsActive: true };
 
-            // ---- 重载设置。 // Override settings. // 設定をオーバーライド。 ---- //
-            // 整体合并：激活则用 Volume 覆盖数据，否则用默认设置。CopyFrom 逐字段拷贝到 _settings 的既有嵌套实例
-            // （无每帧分配），是合并的唯一入口——新增配置字段只需在 CopyFrom 补一行，避免在此逐字段三元合并时遗漏
-            //（此前 Distort.Magnitude 即因漏写而被静默丢弃）。volumeData 继承自 Liquid2DRenderFeatureSettings，故可直接作源。
-            // Whole-object merge: copy from the Volume override when active, else from the default settings. CopyFrom copies
-            // field-by-field into _settings' existing nested instances (no per-frame allocation) and is the single merge entry
-            // point — adding a config field only needs a line in CopyFrom, preventing the per-field omission that silently
-            // dropped Distort.Magnitude. volumeData derives from Liquid2DRenderFeatureSettings, so it is a valid source.
-            // 全体マージ：有効なら Volume 上書き、無効なら既定から CopyFrom で逐次コピー（無確保）。フィールド追加漏れを防ぐ。
-            _settings.CopyFrom(isActive ? volumeData : _settingsDefault);
+            // 整体合并：Volume 里有本 Feature 标签的启用条目就用它，否则用默认设置。标签取 Feature 当前的，运行时改名立即生效。
+            // Whole-object merge: the Volume entry with this Feature's tag if there is an active one, else the default settings. The tag is the Feature's current one, so renaming at runtime applies at once.
+            // 全体マージ：この Feature のタグの有効な項目が Volume にあればそれを、無ければ既定設定を使用。タグは Feature の現在値なので、実行時の改名もすぐ反映。
+            Liquid2DVolume.ResolveSettings(_settings, _settingsDefault);
 
             // 渲染层掩码变化时重建过滤设置。比较渲染层掩码（renderingLayerMask），而非 GameObject 层掩码（layerMask，恒为 ~0 会每帧无谓重建）。
             // Rebuild filtering settings when the rendering-layer mask changes. Compare the rendering-layer mask, not the

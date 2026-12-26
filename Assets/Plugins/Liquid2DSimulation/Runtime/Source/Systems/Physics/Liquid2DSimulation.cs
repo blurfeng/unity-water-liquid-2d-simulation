@@ -98,13 +98,30 @@ namespace Fs.Liquid2D
             {
 #if UNITY_EDITOR
                 // 编辑器模式时，若开启了调试可视化，则强制回读到 CPU store 以兼容 Gizmos 绘制。
-                return _gpuReadbackToStore || (Liquid2DDebugGizmos.HasInstance && Liquid2DDebugGizmos.Instance.ShowGizmos);
+                return _gpuReadbackToStore || (Liquid2DDebugGizmos.HasInstance && Liquid2DDebugGizmos.Instance.isActiveAndEnabled &&
+                                               Liquid2DDebugGizmos.Instance.ShowGizmos);
 #else
                 return _gpuReadbackToStore;
 #endif
             }
             set => _gpuReadbackToStore = value;
         }
+
+        /// <summary>
+        /// GPU 模式下，销毁区域与刚体受力的结果改为异步回读（默认关闭）。默认是同步回读：场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完。
+        /// 打开后主线程不等 GPU（只有 GPU 落后满 3 帧时才等一下），代价是结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的（浮力会按刚体这期间的移动修正，浮体照样停得住）。
+        /// 可随时切换，从下一个物理步起生效。WebGPU 只能异步，与本设置无关；不支持异步回读的设备仍然同步。CPU 模式不受影响。
+        /// Under GPU mode, read dead-zone results and body forces back asynchronously (off by default). The default is a synchronous readback: with
+        /// dead zones or dynamic bodies in the scene, the main thread waits for the GPU on every physics step. When on, the main thread doesn't wait
+        /// (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering a dead zone, and bodies feel fluid forces from 1–3 frames ago
+        /// (buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest).
+        /// Can be switched at any time; takes effect on the next physics step. WebGPU is always asynchronous regardless of this setting; devices without
+        /// async readback support stay synchronous. CPU mode is unaffected.
+        /// GPU モードで破棄領域と剛体への力の結果を非同期で回読します（既定オフ）。既定の同期回読では、破棄領域や動的剛体があると毎物理ステップでメインスレッドが GPU を待ちます。
+        /// オンにすると待たなくなりますが（GPU が 3 フレーム分遅れた場合のみ待ちます）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力。浮力はその間の剛体の移動量で補正）。いつでも切替可能で、次の物理ステップから有効。
+        /// WebGPU は本設定に関係なく常に非同期、非同期回読に未対応の端末では同期のままです。CPU モードには影響しません。
+        /// </summary>
+        public static bool GpuAsyncReadback { get; set; }
 
         private Liquid2DParticleStore _store;
         private ILiquid2DSolver _solver;
@@ -151,6 +168,14 @@ namespace Fs.Liquid2D
 
         // GPU 模式：自上次 Step 以来新生成的粒子 slot（供 GPU 增量上传到常驻缓冲）。 // GPU mode: slots spawned since last Step. // GPU 増分アップロード用。
         private readonly List<int> _gpuPendingSpawns = new List<int>();
+        // GPU 模式：自上次 Step 以来 SetColor 改过的 slot。用集合去重：暂停时没有 Step，每帧改色也不会越积越多。
+        // GPU mode: slots recolored by SetColor since the last Step. A set, so recoloring every frame while paused (no Step) doesn't pile up.
+        // GPU モード：前回 Step 以降に SetColor された slot。集合なので一時停止中に毎フレーム変更しても増え続けない。
+        private readonly HashSet<int> _gpuPendingRecolors = new HashSet<int>();
+        // GPU 模式异步回读得到的、要回收的 slot（复用的暂存）。 // Slots to recycle from async GPU readbacks (reused scratch). // 非同期回読で回収する slot（再利用）。
+        private readonly List<int> _killedSlots = new List<int>();
+        // GetGroup 的委托，缓存起来免得每步分配。 // Cached GetGroup delegate, so steps don't allocate. // GetGroup のデリゲート（毎ステップの確保を避ける）。
+        private System.Func<string, int> _getGroup;
 
         public Liquid2DParticleStore Store => _store;
         public IReadOnlyList<Liquid2DParticleDescriptor> Descriptors => _descriptors;
@@ -243,9 +268,9 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 把每个已出现过的 nameTag 及其存活粒子数填进 <paramref name="result"/>（先清空；空标签为 ""）。调用方复用列表，不产生 GC。
-        /// GPU 模式下被 GPU 侧销毁区域回收的粒子在回读后才扣除（WebGPU 上晚 1～3 帧）。
+        /// GPU 模式下被 GPU 侧销毁区域回收的粒子在回读后才扣除（<see cref="GpuAsyncReadback"/> 或 WebGPU 时晚 1～3 帧）。
         /// Fills <paramref name="result"/> (cleared first) with every nameTag seen so far and its alive particle count (the empty tag is "").
-        /// Reuse the list to avoid GC. Under GPU mode, particles killed by GPU-side dead zones are subtracted after readback (1–3 frames late on WebGPU).
+        /// Reuse the list to avoid GC. Under GPU mode, particles killed by GPU-side dead zones are subtracted after readback (1–3 frames late with <see cref="GpuAsyncReadback"/> or on WebGPU).
         /// これまでに現れた各 nameTag とその生存粒子数を <paramref name="result"/> に格納します（先にクリア、空タグは ""）。
         /// </summary>
         public void GetAliveCountsByTag(List<KeyValuePair<string, int>> result)
@@ -264,6 +289,7 @@ namespace Fs.Liquid2D
             _expiredSlots = new NativeArray<int>(_store.Capacity, Allocator.Persistent);
             _collectCounts = new NativeArray<int>(2, Allocator.Persistent);
             CreateSolver();
+            _getGroup = GetGroup;
             _nameTagToGroup[string.Empty] = 0;
             _createdFrame = Time.frameCount;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -295,7 +321,9 @@ namespace Fs.Liquid2D
             // ソルバー切替前に、旧が GPU 常駐なら状態を store へ回読（切替時の粒子瞬間移動と状態喪失を防ぐ）。
             if (_solver is SphGpuSolver oldGpu && _store != null)
             {
-                oldGpu.ReadbackToStore(_store);
+                // 还没上传的新粒子和改色只在 store 里，回读时跳过。 // Spawns and recolors not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成と色変更は store にしかないため回読で上書きしない。
+                oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingRecolors);
+                oldGpu.ReadbackRenderScalars(_store, _gpuPendingSpawns);
                 _activeDirty = true;
             }
 
@@ -307,11 +335,11 @@ namespace Fs.Liquid2D
                 var cs = Resources.Load<ComputeShader>("Liquid2DSph");
                 if (cs != null && SystemInfo.supportsComputeShaders)
                 {
-                    _solver = new SphGpuSolver(cs);
-                    return;
+                    var gpu = new SphGpuSolver(cs);
+                    if (gpu.IsSupported) { _solver = gpu; return; }
                 }
-                // 计算着色器缺失或硬件不支持，回退 CPU。 // Compute shader missing or unsupported; fall back to CPU. // CS 不在/未対応のため CPU へ。
-                Debug.LogWarning("[Liquid2DSimulation] GPU mode unavailable (compute shader missing or unsupported); falling back to CPU.");
+                // 计算着色器缺失或硬件能力不足，回退 CPU。 // Compute shader missing or not supported by this device; fall back to CPU. // CS 不在/未対応のため CPU へ。
+                Debug.LogWarning("[Liquid2DSimulation] GPU mode unavailable (compute shader missing or not supported by this device); falling back to CPU.");
             }
             _solver = new SphCpuSolver();
         }
@@ -503,8 +531,10 @@ namespace Fs.Liquid2D
             EnforceCap(g, handle.Index);
             CompactGroup(g); // 墓碑过多时回收，避免列表随历史生成数无界增长（仅 Spawn 路径，摊还 O(1)）。 // reclaim tombstones to bound growth. // 墓碑回収。
 
-            // GPU 常驻模式：记录新 slot，待下次 Step 增量上传。 // GPU resident mode: record new slot for incremental upload. // GPU 常駐：新 slot を記録。
-            if (Mode == Liquid2DSimulationMode.Gpu) _gpuPendingSpawns.Add(handle.Index);
+            // GPU 常驻模式：记录新 slot，待下次 Step 增量上传。看实际求解器而不是 Mode：刚把 Mode 设成 Cpu、还没走到下一步时，仍是 GPU 求解器。
+            // GPU resident mode: record new slot for incremental upload. Checks the actual solver, not Mode: right after Mode is set to Cpu the GPU solver is still in place until the next step.
+            // GPU 常駐：新 slot を記録。Mode ではなく実際のソルバーで判定（切替は次のステップで行われるため）。
+            if (_solver is SphGpuSolver) _gpuPendingSpawns.Add(handle.Index);
             return handle;
         }
 
@@ -534,12 +564,22 @@ namespace Fs.Liquid2D
                 g.AliveCount = 0;
             }
             _gpuPendingSpawns.Clear();
+            _gpuPendingRecolors.Clear();
             _activeCount = 0;
             _activeDirty = true;
             // GPU 求解器：渲染计数归零，立即停止残影渲染（CPU 求解器为空操作，与排空早退路径一致）。
             // GPU solver: zero the render count to stop ghost-rendering immediately (no-op on CPU, mirrors the drained early-out path).
             // GPU ソルバー：描画計数を 0 にし残像描画を即停止（CPU は空操作、排空早期離脱と同じ）。
             _solver?.ResetRenderCount();
+        }
+
+        // 该描述符所在的 nameTag 组是否已到 MaxParticlesPerTag（再生成会淘汰最旧的）。 // Whether the descriptor's nameTag group is at MaxParticlesPerTag (spawning more evicts the oldest). // 記述子のグループが上限に達しているか。
+        internal bool IsTagFull(Liquid2DParticleDescriptor d)
+        {
+            if (MaxParticlesPerTag <= 0 || !d) return false;
+            string tag = d.RenderSettings != null ? d.RenderSettings.NameTag : null;
+            return _nameTagToGroup.TryGetValue(tag ?? string.Empty, out int group)
+                   && _groupSlots.TryGetValue(group, out var g) && g.AliveCount >= MaxParticlesPerTag;
         }
 
         // 超出每组上限时按 LRU 淘汰最旧的存活粒子。推进 Head 跳过墓碑（已 Free 或 slot 被复用 → 句柄失效），找到最旧存活者淘汰。
@@ -599,11 +639,39 @@ namespace Fs.Liquid2D
         public float2 GetPosition(Liquid2DParticleHandle h) => _store != null ? _store.GetPosition(h) : float2.zero;
         public float2 GetVelocity(Liquid2DParticleHandle h) => _store != null ? _store.GetVelocity(h) : float2.zero;
         public bool IsAlive(Liquid2DParticleHandle h) => _store != null && _store.IsAlive(h);
-        public void SetColor(Liquid2DParticleHandle h, Color c) => _store?.SetColor(h, c);
+
+        /// <summary>
+        /// 改变一个已有粒子的颜色，CPU 与 GPU 模式都有效。CPU 模式立即显示；GPU 模式从下一个物理步起显示，所以暂停（timeScale = 0）时要等恢复。句柄已失效时不做任何事。
+        /// 开着混色的粒子之后仍会与邻居混色；描述符用 Gradient 着色模式时显示的是渐变色，看不到这个颜色。
+        /// Changes the color of an existing particle, in both CPU and GPU mode. CPU mode shows it at once; GPU mode from the next
+        /// physics step on, so while paused (timeScale = 0) it waits until the game resumes. Does nothing if the handle is stale. Particles with color mixing on keep mixing with their neighbors afterwards; with the descriptor's Gradient
+        /// color mode the gradient is shown instead of this color.
+        /// 既存の粒子の色を変更します。CPU・GPU どちらのモードでも有効です。CPU モードでは即時、GPU モードでは次の物理ステップから表示されるため、一時停止中（timeScale = 0）は再開後になります。無効なハンドルでは何もしません。
+        /// 混色が有効な粒子はその後も近傍と混色します。記述子の着色モードが Gradient の場合はグラデーション色が表示され、この色は見えません。
+        /// </summary>
+        public void SetColor(Liquid2DParticleHandle h, Color c)
+        {
+            if (!IsAlive(h)) return;
+            _store.SetColor(h, c);
+            if (_solver is SphGpuSolver) _gpuPendingRecolors.Add(h.Index);
+        }
 
         #endregion
 
         #region Tick 求解驱动 // 解法駆動
+
+        private void Update() => CollectAsyncReadbacks();
+
+        // 取回 GPU 已完成的异步回读，回收落入销毁区域的粒子。每帧都要取（结果只保留一帧），物理步开头再取一次，让它们不再进这一步的活动表。
+        // Collect finished async readbacks and recycle particles inside dead zones. Runs every frame (results last one frame) and again at the start of a physics step, so those particles stay out of its active list.
+        // 完了した非同期回読を受け取り破棄領域内の粒子を回収。毎フレームと物理ステップの冒頭で呼ぶ。
+        private void CollectAsyncReadbacks()
+        {
+            if (!(_solver is SphGpuSolver gpu)) return;
+            gpu.CollectReadbacks(_gpuPendingSpawns, _killedSlots);
+            foreach (int slot in _killedSlots) FreeSlot(slot);
+            _killedSlots.Clear();
+        }
 
         private void FixedUpdate()
         {
@@ -622,29 +690,30 @@ namespace Fs.Liquid2D
             float now = Time.time;
             long stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
 
+            CollectAsyncReadbacks();
             EnsureMaterials();
             EnsureActiveCapacity();
             // 重建活动下标表并回收寿命到期的粒子（同一遍扫描）。 // Rebuild the active list and recycle expired particles (one pass). // 活動索引の再構築と期限切れ回収（一回の走査）。
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingRecolors.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
             if (Params.H <= 0f) Params.H = SolverParams.Default.H;
 
-            var colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, GetGroup);
+            var colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, _getGroup);
             int bodyCount = math.max(1, _dynamicReceivers.Count);
             var velSum = new NativeArray<float2>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
             var contact = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
             var buoyancy = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-            var forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, GetGroup);
+            var forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
 
             // 销毁区域：扁平化为缓冲，并分配按 active 索引的 killFlags（求解器置位，Step 后回收 slot）。
             // Dead zones: flatten to a buffer and allocate active-indexed killFlags (solver sets them, slots recycled after Step).
             // 破棄領域：バッファに平坦化し、active 索引の killFlags を確保（ソルバーが設定、Step 後に slot 回収）。
-            var deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, GetGroup);
+            var deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
             int deadZoneCount = deadZones.Count;
             // 仅有销毁区域时才分配 killFlags（count 大小、每帧 ClearMemory）。无销毁区域时求解器与 ApplyKills 都不会访问它
             // （均按 deadZoneCount>0 / IsCreated 守卫），传 default 即可；finally 的 IsCreated 守卫照常释放。
@@ -676,7 +745,10 @@ namespace Fs.Liquid2D
                 RenderDynamicFoamParams = _renderDynamicFoamParams, // 按类型的动态泡沫累加器参数。 // per-type dynamic-foam accumulator params. // 型ごとの動的泡累加器パラメータ。
                 RenderPersistenceLut = _renderPersistenceLut, // 按类型展开的持久度曲线 LUT。 // per-type persistence-curve LUT. // 型ごとの持続度カーブ LUT。
                 DynamicBodyCount = _dynamicReceivers.Count,
+                DynamicReceivers = _dynamicReceivers,
                 GPUPendingSpawns = _gpuPendingSpawns,
+                GPUPendingRecolors = _gpuPendingRecolors,
+                GPUAsyncReadback = GpuAsyncReadback,
             };
 
             // try/finally 确保即使 Step 抛异常也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if Step throws. // 例外時もバッファ解放。
@@ -687,6 +759,7 @@ namespace Fs.Liquid2D
 
                 // 增量上传列表本帧已消费，清空。 // Pending spawn list consumed this frame; clear. // 消費したのでクリア。
                 _gpuPendingSpawns.Clear();
+                _gpuPendingRecolors.Clear();
 
                 // 可选：GPU 模式每帧回读到 CPU store（仅为兼容 Gizmos / 查询，开启会严重降速）。
                 // Optional: per-frame GPU→CPU readback in GPU mode (compat for Gizmos/queries only; severe perf hit when on).
@@ -791,6 +864,7 @@ namespace Fs.Liquid2D
         // 本フレームの接触サンプルを Liquid2DBodyForce にまとめ各動的体へ派遣。浮力は「下方接触」で別集計し、上に乗る粒子の偽浮力を防ぐ。
         private void DispatchBodyForces(NativeArray<float2> velSum, NativeArray<float4> contact, NativeArray<float4> buoyancy, float dt)
         {
+            var gpu = _solver as SphGpuSolver;
             for (int b = 0; b < _dynamicReceivers.Count && b < velSum.Length; b++)
             {
                 var r = _dynamicReceivers[b];
@@ -803,7 +877,7 @@ namespace Fs.Liquid2D
                 // 无接触 = 物体不在流体中：仍派发一个零力包，让接收者重置内部状态（如覆盖率归 0，避免出水后门控残留）；接收者据 ContactCount≤0 早退、不施任何力。
                 // No contact = body not in fluid: still dispatch a zero force so the receiver resets internal state (e.g. coverage → 0, so the gate doesn't linger after leaving water); the receiver early-returns on ContactCount ≤ 0, applying no force.
                 // 非接触＝流体外：ゼロ力を派遣しレシーバーの状態（被覆率を 0 等）をリセット。レシーバーは ContactCount≤0 で早退。
-                if (contactCount <= 0) { r.ApplyLiquidForces(new Liquid2DBodyForce { Dt = dt }); continue; }
+                if (contactCount <= 0) { r.ApplyLiquidForces(new Liquid2DBodyForce { BuoyancyScale = 1f, Dt = dt }); continue; }
 
                 float invCount = 1f / contactCount;
                 float2 fluidVel = velSum[b] * invCount;
@@ -828,6 +902,7 @@ namespace Fs.Liquid2D
                     BuoyancyFluidDensity = buoyancyDensity,
                     BuoyancySubmergedVolume = buoy.z,
                     ShellCoverageVolume = buoy.w,
+                    BuoyancyScale = gpu != null ? gpu.BuoyancyScale(b) : 1f,
                     Dt = dt,
                 });
             }
@@ -951,6 +1026,31 @@ namespace Fs.Liquid2D
         }
 
 #if UNITY_EDITOR
+        // Enter Play Mode 关闭 Domain Reload 时（Unity 6.3 的 2D 模板默认如此），静态字段带着上一次 Play 的值进来：
+        // _isQuitting 会挡住单例创建，旧单例带着旧粒子残留。在最早的 SubsystemRegistration 恢复初始值，
+        // 之后用户在 BeforeSceneLoad 里设的静态配置不受影响。新增静态状态时这里要一起加。
+        // With Domain Reload off (the default of the Unity 6.3 2D template), statics keep the previous Play's values:
+        // _isQuitting would block creating the singleton and the old one lingers with its particles. Restore the initial values
+        // at SubsystemRegistration, the earliest stage, so static config set by users at BeforeSceneLoad is not overwritten.
+        // Any new static state must be added here too.
+        // Domain Reload 無効時は静的フィールドが前回 Play の値を保持するため、最も早い SubsystemRegistration で初期値へ戻します。
+        // その後 BeforeSceneLoad で設定された静的設定には影響しません。静的状態を追加したらここにも追加してください。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            EditorDestroyInstance();
+            _instance = null;
+            _isQuitting = false;
+            MaxParticlesPerTag = 0;
+            ClearOnSceneLoad = true;
+            MaxStepsPerFrame = 3;
+            Params = SolverParams.Default;
+            Mode = Liquid2DSimulationMode.Gpu;
+            ColorMixMode = Liquid2DColorMixMode.Oklab;
+            _gpuReadbackToStore = false;
+            GpuAsyncReadback = false;
+        }
+
         // 编辑器中「Play 模式下重新编译脚本」会触发域重载（domain reload）。本单例是运行时创建的
         // HideAndDontSave 对象，域重载时不会走 OnDestroy，导致 SphGpuSolver 的 ComputeBuffer / NativeArray 泄漏。
         // 在域重载前主动 DestroyImmediate 单例，触发 OnDestroy 完成释放。仅编辑器需要，构建中不存在域重载。

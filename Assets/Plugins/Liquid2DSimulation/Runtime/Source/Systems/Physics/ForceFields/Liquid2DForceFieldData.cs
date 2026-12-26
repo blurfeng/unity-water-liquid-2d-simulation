@@ -39,7 +39,7 @@ namespace Fs.Liquid2D
         /// <summary>速度衰减系数（0=不衰减，1=参考默认；按到中心距离插值）。 // Velocity damping (0=none, 1=reference default; scaled by distance-to-center). // 速度減衰係数。</summary>
         public float VelocityDamping;
 
-        /// <summary>切向（旋流）强度。&gt;0 逆时针，&lt;0 顺时针，0 纯径向。 // Tangential (swirl) strength. &gt;0 CCW, &lt;0 CW, 0 pure radial. // 接線（旋流）強度。</summary>
+        /// <summary>切向（旋流）强度。&gt;0 顺时针，&lt;0 逆时针，0 纯径向。 // Tangential (swirl) strength. &gt;0 CW, &lt;0 CCW, 0 pure radial. // 接線（旋流）強度。</summary>
         public float SwirlStrength;
 
         /// <summary>力场内重力衰减（0=保留全重力，1=中心完全失重；按线性 centreT 插值，复刻参考喷泉）。 // Gravity attenuation inside field (0=full gravity, 1=weightless at center; scaled by linear centreT). // 力場内重力減衰。</summary>

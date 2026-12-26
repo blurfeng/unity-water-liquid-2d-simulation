@@ -260,14 +260,22 @@ namespace Fs.Liquid2D.Samples
         private void EnsureEventSystem()
         {
             if (FindFirstObjectByType<EventSystem>()) return;
-            // 新版 InputSystem 启用时用 InputSystemUIInputModule，否则回退旧版 StandaloneInputModule。
-            // Use InputSystemUIInputModule when the new InputSystem is active; otherwise fall back to the legacy StandaloneInputModule.
-            // 新しい InputSystem が有効な場合は InputSystemUIInputModule を、そうでなければ旧来の StandaloneInputModule を使用します。
+            // 新版 InputSystem 启用且装了包时用 InputSystemUIInputModule，否则回退旧版 StandaloneInputModule。
+            // 示例脚本没有 asmdef，用不了 versionDefines，所以按名字找类型：没装包时也能编译。
+            // Use InputSystemUIInputModule when the new InputSystem is active and its package is installed; otherwise fall back to
+            // the legacy StandaloneInputModule. This script has no asmdef (no versionDefines), so the type is looked up by name to
+            // compile without the package.
+            // 新しい InputSystem が有効でパッケージがある場合は InputSystemUIInputModule、そうでなければ旧来の StandaloneInputModule を
+            // 使用します。asmdef がないため型は名前で検索し、パッケージなしでもコンパイルできます。
+            System.Type module = null;
     #if ENABLE_INPUT_SYSTEM
-            new GameObject("EventSystem", typeof(EventSystem), typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule));
-    #else
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+            module = System.Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
     #endif
+    #if ENABLE_LEGACY_INPUT_MANAGER
+            module ??= typeof(StandaloneInputModule);
+    #endif
+            var go = new GameObject("EventSystem", typeof(EventSystem));
+            if (module != null) go.AddComponent(module);
         }
 
         private static void ClearChildren(Transform t)

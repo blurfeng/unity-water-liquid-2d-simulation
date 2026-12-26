@@ -27,7 +27,7 @@ Shader "Custom/URP/2D/Liquid2DDebugParticleDisplay"
         Pass
         {
             Name "Liquid2DParticleDisplay"
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             Cull Off
             ZWrite Off
 

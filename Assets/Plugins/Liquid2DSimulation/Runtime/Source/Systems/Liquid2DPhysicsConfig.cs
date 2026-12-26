@@ -12,6 +12,9 @@ namespace Fs.Liquid2D
     /// Attach it to any persistent object in the scene.
     /// 2D 流体物理設定コンポーネント（オプション）。SPH デュアル密度ソルバーのグローバルパラメータ、計算モード、
     /// nameTag ごとの生存上限、物理固定タイムステップを設定します。シーン内の常駐オブジェクトにアタッチします。
+    /// <para>设置是全局静态的：之后加载的场景里没有本组件时沿用上一次应用的值；同时有多个时后应用的生效。
+    /// The settings are global: a scene loaded later without this component keeps the last applied values, and with several of them the last one applied wins.
+    /// 設定はグローバルです：本コンポーネントがないシーンを後でロードすると最後に適用した値が残り、複数ある場合は最後に適用したものが有効です。</para>
     /// </summary>
     [AddComponentMenu("Liquid 2D/Systems/Liquid 2D Physics Config")]
     public class Liquid2DPhysicsConfig : MonoBehaviour
@@ -23,7 +26,7 @@ namespace Fs.Liquid2D
         //
         // 默认（gpuReadbackToStore = false）：GPU 模式下粒子数据常驻 GPU，CPU 侧 store 仅在扩容帧同步，
         //   其余帧是陈旧数据 —— 任何走 store 的 CPU 读取（GetPosition/GetVelocity/Gizmos）都不可靠。
-        //   注意：Liquid2DParticleDisplay 与正式 Feature 渲染直读 GPU 缓冲，不经过 store，不受此开关影响、无需开启。
+        //   注意：Liquid2DDebugParticleDisplay 与正式 Feature 渲染直读 GPU 缓冲，不经过 store，不受此开关影响、无需开启。
         //
         // 开启（gpuReadbackToStore = true）：每个 FixedUpdate 的 GPU Step 之后，SphGpuSolver.ReadbackToStore 会把
         //   position / velocity / color / lastMix 从 GPU 缓冲全量回读进 CPU store，当帧即为最新。
@@ -34,7 +37,7 @@ namespace Fs.Liquid2D
         // Default (gpuReadbackToStore = false): In GPU mode, particle data permanently resides on the GPU.
         // The CPU-side store is only synchronized during expansion frames;
         // in all other frames, the data is stale —— any CPU reads via the store (GetPosition/GetVelocity/Gizmos) are unreliable.
-        // Note: Liquid2DParticleDisplay and the official Feature rendering read directly from the GPU buffer
+        // Note: Liquid2DDebugParticleDisplay and the official Feature rendering read directly from the GPU buffer
         // without going through the store, so they are unaffected by this switch and do not require it to be enabled.
         //
         // Enabled (gpuReadbackToStore = true): After the GPU Step of each FixedUpdate,
@@ -48,7 +51,7 @@ namespace Fs.Liquid2D
         // デフォルト（gpuReadbackToStore = false）：GPUモードでは、パーティクルデータは常にGPU上に常駐します。
         //   CPU側の store は拡充フレーム（メモリ拡張時）のみ同期され、
         //   その他のフレームでは古いデータ（Stale Data）となります —— store を経由するすべてのCPU読み込み（GetPosition/GetVelocity/Gizmos）は信頼できません。
-        //   注意：Liquid2DParticleDisplay および正式な Feature レンダリングは、store を経由せずGPUバッファから直接読み込むため、
+        //   注意：Liquid2DDebugParticleDisplay および正式な Feature レンダリングは、store を経由せずGPUバッファから直接読み込むため、
         //   このスイッチの影響を受けず、有効にする必要はありません。
         //
         // 有効化（gpuReadbackToStore = true）：各 FixedUpdate の GPU Step の後、
@@ -114,15 +117,25 @@ namespace Fs.Liquid2D
         [SerializeField, LocalizationTooltip(
              "⚠ 性能警告：GPU 模式下每帧把粒子数据从 GPU 全量回读到 CPU。仅在需要让依赖 CPU 数据的功能" +
              "（Liquid2DDebugGizmos 调试可视化、GetPosition/GetVelocity 查询）在 GPU 模式下工作时才开启。" +
-             "这是同步 GPU→CPU 阻塞点，会严重降低性能（粒子越多越明显），正式使用务必关闭。Liquid2DParticleDisplay 与正式 Feature 渲染不受影响、无需此开关。",
+             "这是同步 GPU→CPU 阻塞点，会严重降低性能（粒子越多越明显），正式使用务必关闭。Liquid2DDebugParticleDisplay 与正式 Feature 渲染不受影响、无需此开关。",
              "⚠ Performance warning: in GPU mode, reads ALL particle data back from GPU to CPU every frame. Enable ONLY when you need " +
              "CPU-data-dependent features (Liquid2DDebugGizmos visualization, GetPosition/GetVelocity queries) to work under GPU mode. " +
              "This is a synchronous GPU→CPU stall that severely degrades performance (worse with more particles); keep it OFF for production. " +
-             "Liquid2DParticleDisplay and the official Feature rendering are unaffected and do not need this.",
+             "Liquid2DDebugParticleDisplay and the official Feature rendering are unaffected and do not need this.",
              "⚠ 性能警告：GPU モードで毎フレーム全粒子データを GPU から CPU へ回読します。CPU データ依存機能" +
              "（Liquid2DDebugGizmos、GetPosition/GetVelocity）を GPU モードで使う場合のみオンにしてください。" +
-             "同期 GPU→CPU ストールで性能が大幅に低下します（粒子が多いほど顕著）。本番では必ずオフに。Liquid2DParticleDisplay と正式 Feature 描画は影響を受けません。")]
+             "同期 GPU→CPU ストールで性能が大幅に低下します（粒子が多いほど顕著）。本番では必ずオフに。Liquid2DDebugParticleDisplay と正式 Feature 描画は影響を受けません。")]
         private bool gpuReadbackToStore;
+
+        [SerializeField, LocalizationTooltip(
+             "GPU 模式下，销毁区域与刚体受力的结果改为异步回读。关闭时（默认），场景里有销毁区域或动态刚体的话，主线程每个物理步都要等 GPU 算完。" +
+             "打开后不用等（只有 GPU 落后满 3 帧时才等一下），但结果晚 1～3 帧：粒子进入销毁区域后多留 1～3 帧才消失，刚体受到的流体力也是 1～3 帧之前的（浮力会按刚体这期间的移动修正，浮体照样停得住）。WebGPU 只能异步，与本开关无关。",
+             "Under GPU mode, read dead-zone results and body forces back asynchronously. When off (default), the main thread waits for the GPU on every physics step " +
+             "if the scene has dead zones or dynamic bodies. When on it doesn't wait (only when the GPU is a full 3 frames behind), but results arrive 1–3 frames late: particles stay 1–3 frames longer after entering " +
+             "a dead zone, and bodies feel fluid forces from 1–3 frames ago (buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest). WebGPU is always asynchronous regardless of this switch.",
+             "GPU モードで破棄領域と剛体への力の結果を非同期で回読します。オフ（既定）では、破棄領域や動的剛体があると毎物理ステップでメインスレッドが GPU を待ちます。" +
+             "オンにすると待ちませんが（GPU が 3 フレーム分遅れた場合のみ待つ）、結果は 1～3 フレーム遅れます（粒子が破棄領域に入ってから消えるまで、剛体が受ける流体力。浮力はその間の剛体の移動量で補正され、浮体はきちんと静止します）。WebGPU は本設定に関係なく常に非同期です。")]
+        private bool _gpuAsyncReadback;
 
         [SerializeField, LocalizationTooltip("重力加速度。", "Gravity acceleration.", "重力加速度。")]
         private Vector2 gravity = new Vector2(0f, -9.8f);
@@ -166,9 +179,9 @@ namespace Fs.Liquid2D
         private float collisionDamping = 0.95f;
 
         [SerializeField, Min(1), LocalizationTooltip(
-             "子步进数（每个固定步细分，提升快速运动与高压力稳定性）。",
-             "Substeps (subdivide each fixed step; improves fast-motion and high-pressure stability).",
-             "サブステップ数（固定ステップを細分し高速運動/高圧の安定性向上）。")]
+             "子步进数（每个固定步细分，提升快速运动与高压力稳定性）。默认物理步长（0.02 秒）下至少用 2，1 子步时稀的液体会喷飞。",
+             "Substeps (subdivide each fixed step; improves fast-motion and high-pressure stability). Use at least 2 at the default 0.02 s timestep: with 1, thin liquids blow up.",
+             "サブステップ数（固定ステップを細分し高速運動/高圧の安定性向上）。既定の物理ステップ（0.02 秒）では 2 以上にしてください。1 だとさらさらした液体が飛び散ります。")]
         private int substeps = 3;
 
         [SerializeField, Min(0f), LocalizationTooltip(
@@ -194,9 +207,9 @@ namespace Fs.Liquid2D
         private bool _clearOnSceneLoad = true;
 
         [SerializeField, LocalizationTooltip(
-             "是否覆盖物理固定时间步长（fixedDeltaTime）。",
-             "Whether to override the physics fixed timestep (fixedDeltaTime).",
-             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。")]
+             "是否覆盖物理固定时间步长（fixedDeltaTime）。运行中关掉时恢复成覆盖之前的值。",
+             "Whether to override the physics fixed timestep (fixedDeltaTime). Turning it off while running restores the value from before the override.",
+             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。実行中にオフにすると上書き前の値へ戻ります。")]
         private bool overrideFixedTimestep;
 
         [SerializeField, Min(0.001f), LocalizationTooltip(
@@ -222,19 +235,43 @@ namespace Fs.Liquid2D
         [SerializeField, LocalizationTooltip(
              "仅编辑器：退出 Play 模式时清空渲染内容，避免停止后画面停留在最后一帧流体上。" +
              "（模拟单例是 HideAndDontSave 对象，退出 Play 不会被引擎自动销毁，会带着上一帧粒子残留进编辑模式被反复合成；" +
-             "本开关在退出时主动销毁单例并刷新 Game 视图。）不影响运行时与打包。",
+             "本开关在退出时主动销毁单例并刷新 Game 视图。）场景里没有本组件时也会清空；只有关掉本开关才保留最后一帧。不影响运行时与打包。",
              "Editor only: clear the rendered content when exiting Play mode, so the view does not stay on the last fluid frame after stop. " +
              "(The simulation singleton is a HideAndDontSave object the engine does NOT auto-destroy on Play exit; it would linger into edit mode " +
-             "carrying last-frame particles and keep getting composited. This switch destroys the singleton on exit and refreshes the Game view.) No effect at runtime or in builds.",
+             "carrying last-frame particles and keep getting composited. This switch destroys the singleton on exit and refreshes the Game view.) Scenes without this component are cleared too; the last frame stays only when this is turned off. No effect at runtime or in builds.",
              "エディタ専用：Play モード終了時に描画内容をクリアし、停止後に画面が最後の流体フレームに留まらないようにします。" +
              "（シミュレーション単例は HideAndDontSave オブジェクトで、Play 終了時にエンジンが自動破棄せず、前フレームの粒子を保持したまま" +
-             "編集モードへ残留し合成され続けます。本スイッチは終了時に単例を破棄し Game ビューを更新します。）実行時・ビルドには影響しません。")]
+             "編集モードへ残留し合成され続けます。本スイッチは終了時に単例を破棄し Game ビューを更新します。）本コンポーネントがないシーンでもクリアされ、オフにした場合のみ最後のフレームが残ります。実行時・ビルドには影響しません。")]
         private bool clearRenderOnExitPlayMode = true;
 #pragma warning restore 0414
+
+        // 第一个启用且 applyOnAwake 的实例，只用来提示重复。 // The first enabled auto-applying instance, only to report a second one. // 重複警告用の最初のインスタンス。
+        private static Liquid2DPhysicsConfig _first;
+
+        // 覆盖固定步长之前的值（0 = 没有覆盖过）。静态的：场景重载后由新实例关掉覆盖时，也能回到真正的原值。
+        // The fixed timestep before it was overridden (0 = never). Static, so an instance from a reloaded scene still restores the real original.
+        // 上書き前の固定タイムステップ（0 = 未上書き）。静的なので、シーン再ロード後のインスタンスでも本来の値へ戻せます。
+        private static float _originalFixedDeltaTime;
+        // 本实例正在覆盖。没覆盖过的实例不去动别的实例或脚本设的值。 // This instance is overriding; one that never did leaves the value alone. // このインスタンスが上書き中か。
+        private bool _overridesFixedTimestep;
 
         private void Awake()
         {
             if (applyOnAwake) Apply();
+        }
+
+        private void OnEnable()
+        {
+            if (!applyOnAwake) return;
+            if (!_first) _first = this;
+            else if (_first != this)
+                Debug.LogWarning($"[Liquid2D] More than one Liquid2DPhysicsConfig applies on Awake ('{_first.name}' and '{name}'). " +
+                                 "The settings are global, so the last one applied wins.", this);
+        }
+
+        private void OnDisable()
+        {
+            if (_first == this) _first = null;
         }
 
         /// <summary>
@@ -247,6 +284,7 @@ namespace Fs.Liquid2D
             Liquid2DSimulation.Mode = mode;
             Liquid2DSimulation.ColorMixMode = colorMixMode;
             Liquid2DSimulation.GpuReadbackToStore = gpuReadbackToStore;
+            Liquid2DSimulation.GpuAsyncReadback = _gpuAsyncReadback;
             Liquid2DSimulation.MaxParticlesPerTag = maxParticlesPerTag;
             Liquid2DSimulation.ClearOnSceneLoad = _clearOnSceneLoad;
             Liquid2DSimulation.MaxStepsPerFrame = _maxStepsPerFrame;
@@ -265,10 +303,25 @@ namespace Fs.Liquid2D
             };
 
             if (overrideFixedTimestep && fixedTimestep > 0f)
+            {
+                if (_originalFixedDeltaTime <= 0f) _originalFixedDeltaTime = Time.fixedDeltaTime;
                 Time.fixedDeltaTime = fixedTimestep;
+                _overridesFixedTimestep = true;
+            }
+            else if (_overridesFixedTimestep)
+            {
+                // 0：另一个实例已经恢复过。 // 0: another instance has already restored it. // 0：別のインスタンスが復元済み。
+                if (_originalFixedDeltaTime > 0f) Time.fixedDeltaTime = _originalFixedDeltaTime;
+                _originalFixedDeltaTime = 0f;
+                _overridesFixedTimestep = false;
+            }
         }
 
 #if UNITY_EDITOR
+        // 关闭 Domain Reload 时静态字段会带进下一次 Play。 // Statics survive into the next Play when Domain Reload is off. // Domain Reload 無効時は静的フィールドが次の Play に残ります。
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => _originalFixedDeltaTime = 0f;
+
         private void OnValidate()
         {
             if (applyOnAwake && Application.isPlaying)
@@ -278,17 +331,18 @@ namespace Fs.Liquid2D
         // 退出 Play 模式时清空渲染内容。模拟单例是 HideAndDontSave 对象，退出 Play 不会被引擎自动销毁，会带着
         // 上一帧粒子数据残留进编辑模式，导致渲染链路把最后一帧流体反复合成（看似“冻结”）。进入编辑模式时主动销毁
         // 单例（_instance 置空 → Pass 早退不再合成），再强制重绘一次 Game 视图刷新空画面即可清空。
-        // 仅在场景中存在启用了 clearRenderOnExitPlayMode 的本组件时触发。
+        // 场景里没有本组件时也清空；只有存在本组件且都关掉了 clearRenderOnExitPlayMode 时才保留。
         // Clear the rendered content when exiting Play mode. The simulation singleton is a HideAndDontSave object the engine
         // does NOT auto-destroy on Play exit; it lingers into edit mode carrying last-frame particle data, so the render chain
         // keeps compositing the final fluid frame ("frozen"). On entering edit mode, destroy the singleton (_instance becomes
         // null → the Pass early-outs and stops compositing), then force one Game-view repaint to refresh the now-empty result.
-        // Triggered only when a Liquid2DPhysicsConfig with clearRenderOnExitPlayMode enabled exists in the scene.
+        // Also clears when the scene has no Liquid2DPhysicsConfig; skipped only when there are some and all of them have
+        // clearRenderOnExitPlayMode turned off.
         // Play モード終了時に描画内容をクリアします。シミュレーション単例は HideAndDontSave オブジェクトで、Play 終了時に
         // エンジンが自動破棄せず、前フレームの粒子データを保持したまま編集モードへ残留し、描画チェーンが最後の流体
         // フレームを合成し続けます（“フリーズ”）。編集モード移行時に単例を破棄（_instance が null → Pass が早期離脱し
         // 合成停止）し、Game ビューを一度強制再描画して空の結果へ更新すればクリアできます。
-        // clearRenderOnExitPlayMode が有効な本コンポーネントがシーンに存在する場合のみ実行します。
+        // 本コンポーネントがないシーンでもクリアします。存在し、すべて clearRenderOnExitPlayMode がオフの場合のみ残します。
         [UnityEditor.InitializeOnLoadMethod]
         private static void RegisterClearRenderOnExitPlayMode()
         {
@@ -298,16 +352,11 @@ namespace Fs.Liquid2D
 
                 var configs = FindObjectsByType<Liquid2DPhysicsConfig>(
                     FindObjectsInactive.Include, FindObjectsSortMode.None);
-                foreach (var config in configs)
-                {
-                    if (config && config.clearRenderOnExitPlayMode)
-                    {
-                        // 先销毁残留的模拟单例清空数据，再重绘刷新画面。 // Destroy the lingering singleton to clear data, then repaint. // 残留単例を破棄してデータをクリアし、再描画。
-                        Liquid2DSimulation.EditorDestroyInstance();
-                        UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
-                        break;
-                    }
-                }
+                if (configs.Length > 0 && !System.Array.Exists(configs, c => c.clearRenderOnExitPlayMode)) return;
+
+                // 先销毁残留的模拟单例清空数据，再重绘刷新画面。 // Destroy the lingering singleton to clear data, then repaint. // 残留単例を破棄してデータをクリアし、再描画。
+                Liquid2DSimulation.EditorDestroyInstance();
+                UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             };
         }
 #endif

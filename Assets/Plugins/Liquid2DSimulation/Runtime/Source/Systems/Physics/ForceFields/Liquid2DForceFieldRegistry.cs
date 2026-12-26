@@ -51,7 +51,9 @@ namespace Fs.Liquid2D
             {
                 var s = _active[i];
                 if (!s || !s.isActiveAndEnabled) continue;
-                if (!s.TryGetField(out var data) || data.Radius <= 0f || data.Strength == 0f) continue;
+                if (!s.TryGetField(out var data) || data.Radius <= 0f) continue;
+                // 径向力、旋流、阻尼、失重各自独立，四项都为 0 才没有效果。 // Radial force, swirl, damping and weightlessness act independently; only all-zero has no effect. // 4 項目はそれぞれ独立。すべて 0 のときのみ無効。
+                if (data.Strength == 0f && data.SwirlStrength == 0f && data.VelocityDamping == 0f && data.GravityAttenuation == 0f) continue;
 
                 // nameTag → groupId 组过滤：空 nameTag 作用于全部（matchAll），否则仅作用于匹配组。
                 // nameTag → groupId filter: empty nameTag affects all (matchAll); otherwise only the matching group.

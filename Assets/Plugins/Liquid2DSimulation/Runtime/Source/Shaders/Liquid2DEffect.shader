@@ -15,7 +15,10 @@ Shader "Custom/URP/2D/Liquid2DEffect"
         {
             Name "Liquid2DEffect"
             
-            Blend SrcAlpha OneMinusSrcAlpha
+            // alpha 单独混合：不透明背景上的液体保持 alpha 为 1，输出到带 alpha 的 RenderTexture 时不会变透明。
+            // Alpha blends separately so liquid over an opaque background keeps alpha 1 in a RenderTexture with alpha.
+            // alpha は別ブレンド：不透明背景上の液体は alpha 1 のままで、alpha 付き RenderTexture でも透けない。
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             Cull Off
             ZWrite Off
             
@@ -32,12 +35,6 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             // これらのキーワードは C# から実行時に SetKeyword で切り替えられる（マテリアルは実行時に new 生成、非シリアライズ）ため、
             // multi_compile で全バリアントを保持する必要がある。shader_feature だとビルド時に剥離され不整合になる。排他キーワードはグループ化。
 
-            // 开启遮挡纹理功能。 // Enable occluder texture feature. // 遮蔽テクスチャ機能を有効化。
-            #pragma multi_compile_local _ _OCCLUDER_ENABLE
-
-            // 透明度倍率：乘法 / 覆盖。 // Opacity multiplier: multiply / replace. // 透明度倍率：乗算 / 上書き。
-            #pragma multi_compile_local _ _OPACITY_MULTIPLY _OPACITY_REPLACE
-
             // 独立透明度场（Gradient 透明度曲线）：开启时采样 RG 场，O=R/G 得覆盖度加权的逐区域透明度倍率，乘入最终 alpha。
             // Independent opacity field (Gradient opacity curve): when on, sample the RG field, O=R/G gives the coverage-weighted
             // per-region opacity multiplier folded into the final alpha. // 独立透明度場：ON で RG 場を採り O=R/G を最終 alpha に乗算。
@@ -46,20 +43,23 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             // 开启水体扰动。 // Enable water distortion. // 水体の歪みを有効化。
             #pragma multi_compile_local _ _DISTORT_ENABLE
 
-            // 开启边缘颜色效果。 // Enable edge color effect. // エッジカラー効果を有効化。
-            #pragma multi_compile_local _ _EDGE_ENABLE
-            // 边缘颜色混合方式：SrcAlpha OneMinusSrcAlpha / lerp。 // Edge color blending: SrcAlpha OneMinusSrcAlpha / lerp. // エッジカラーのブレンド：SrcAlpha OneMinusSrcAlpha / lerp。
+            // 边缘颜色效果，按混合方式分：关 / SrcAlpha OneMinusSrcAlpha / lerp。 // Edge color effect by blend type: off / SrcAlpha OneMinusSrcAlpha / lerp. // エッジカラー効果（ブレンド別）：オフ / SrcAlpha OneMinusSrcAlpha / lerp。
             #pragma multi_compile_local _ _EDGE_BLEND_SA_OMSA _EDGE_BLEND_LERP
 
-            // 开启像素化水体效果。 // Enable pixelated water effect. // ピクセル化水体効果を有効化。
-            #pragma multi_compile_local _ _PIXEL_ENABLE
-            // 开启像素化背景。 // Enable pixelated background. // ピクセル化背景を有効化。
-            #pragma multi_compile_local _ _PIXEL_BG
+            // 像素化效果：关 / 只像素化水体 / 连背景一起像素化。 // Pixelation: off / liquid only / liquid and background. // ピクセル化：オフ / 水体のみ / 背景も含む。
+            #pragma multi_compile_local _ _PIXEL_ENABLE _PIXEL_BG
             // 液体受光：采样光照 Pass（本 Shader 的 Pass 1/2）画好的光照纹理，col.rgb = col.rgb × 调制 + 叠加。
             // Liquid lighting: sample the light textures drawn by the lighting passes (Pass 1/2 of this shader); col.rgb = col.rgb × modulate + additive.
             // 液体の受光：ライティングパス（本シェーダーの Pass 1/2）が描いたライトテクスチャを採り、col.rgb = col.rgb × 乗算 + 加算。
             #pragma multi_compile_local _ _LIGHT_ENABLE
             // ---- Keywords ------------------------------------- End
+
+            #if defined(_EDGE_BLEND_SA_OMSA) || defined(_EDGE_BLEND_LERP)
+            #define EDGE_ENABLED
+            #endif
+            #if defined(_PIXEL_ENABLE) || defined(_PIXEL_BG)
+            #define PIXEL_ENABLED
+            #endif
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
@@ -83,7 +83,9 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             // https://docs.unity3d.com/Manual/SL-SamplerStates.html
             SAMPLER(sampler_linear_clamp_MainTex);
             
+            // 阻挡、遮挡纹理只用 alpha；没设对应的层时 C# 绑黑图（alpha 为 0）。 // Only the alpha of the obstructor / occluder textures is used; C# binds the black texture (alpha 0) when the layer is not set. // 障害物・遮蔽物テクスチャは alpha のみ使用。レイヤー未設定時は C# が黒テクスチャ（alpha 0）をバインド。
             TEXTURE2D_X(_ObstructorTex);
+            TEXTURE2D_X(_OccluderTex);
             SAMPLER(sampler_linear_clamp_ObstructorTex);
 
             // 独立透明度场（RG：R=Σ覆盖×O, G=Σ覆盖）。复用 _MainTex 的采样器。 // Independent opacity field (RG). Reuses the _MainTex sampler. // 独立透明度場(RG)。
@@ -102,11 +104,6 @@ Shader "Custom/URP/2D/Liquid2DEffect"
             SAMPLER(sampler_linear_clamp_BackgroundTex);
             #endif
 
-            #if defined(_OCCLUDER_ENABLE)
-            TEXTURE2D_X(_OccluderTex);
-            SAMPLER(sampler_linear_clamp_OccluderTex);
-            #endif
-
             // 光照纹理（调制 / 叠加）。复用 _MainTex 的采样器。 // Light textures (modulate / additive). Reuse the _MainTex sampler. // ライトテクスチャ（乗算／加算）。
             #if defined(_LIGHT_ENABLE)
             TEXTURE2D_X(_LiquidLightModTex);
@@ -117,7 +114,7 @@ Shader "Custom/URP/2D/Liquid2DEffect"
 CBUFFER_START(UnityPerMaterial)
 
             half _Cutoff; // 透明度裁剪阈值。 // Transparency cutoff threshold. // 透明度クリップ閾値。
-            half _OpacityValue; // 透明度值，用法和模式相关。 // Opacity value, usage depends on mode. // 透明度値、使用方法はモードに依存。
+            half2 _OpacityScaleOffset; // 透明度 = 原透明度 × x + y，三种透明度模式由 C# 换算。 // Opacity = original × x + y; C# maps the three opacity modes to it. // 透明度 = 元の値 × x + y。3 つのモードは C# が換算。
 
             // 水体扰动相关参数。 // Water distortion related parameters. // 水体歪み関連パラメータ。
             #if defined(_DISTORT_ENABLE)
@@ -139,7 +136,7 @@ CBUFFER_START(UnityPerMaterial)
             // half _AspectRatio; // 视口宽高比，用于修正UV坐标。 // Viewport aspect ratio for UV coordinate correction. // UV座標補正用のビューポートアスペクト比。
             #endif
 
-            #if defined(_EDGE_ENABLE)
+            #if defined(EDGE_ENABLED)
             // 注：_EdgeStart 已移除（着色器从未读取它，仅用 _EdgeMixStart/_EdgeEnd）。 // _EdgeStart removed (never read; only _EdgeMixStart/_EdgeEnd are used). // _EdgeStart 削除済み。
             half _EdgeEnd; // 边缘颜色结束位置。 // Edge color end position. // エッジカラー終了位置。
             half _EdgeMixStart; // 边缘颜色混合起始位置。 // Edge color blend start position. // エッジカラーブレンド開始位置。
@@ -147,7 +144,7 @@ CBUFFER_START(UnityPerMaterial)
             #endif
 
             // 像素化相关参数。 // Pixelation related parameters. // ピクセル化関連パラメータ。
-            #if defined(_PIXEL_ENABLE)
+            #if defined(PIXEL_ENABLED)
             float2 _PixelSize;
             #endif
             
@@ -172,7 +169,7 @@ CBUFFER_END
                 float2 uvProcess = IN.uv;
 
                 // ---- 像素化处理 // Pixelation processing // ピクセル化処理 ---- //
-                #if defined(_PIXEL_ENABLE)
+                #if defined(PIXEL_ENABLED)
                 // 计算像素化后的UV坐标。 // Calculate pixelated UV coordinates. // ピクセル化後のUV座標を計算。
                 uvProcess.xy = floor(uvProcess.xy * _PixelSize) / _PixelSize;
                 // return half4(uvPixel,0,1);
@@ -187,7 +184,7 @@ CBUFFER_END
                 clip(col.a - _Cutoff);
 
                 // ---- 边缘颜色-计算lerp值 // Edge color - calculate lerp value // エッジカラー - lerp値計算 ---- //
-                #if defined(_EDGE_ENABLE)
+                #if defined(EDGE_ENABLED)
                 // 计算边缘颜色的混合值。使用透明度处理之前的透明度值才能分辨出边缘。
                 // Calculate edge color blend value. Use transparency value before processing to distinguish edges.
                 // エッジカラーのブレンド値を計算。処理前の透明度値を使用してエッジを識別。
@@ -195,17 +192,11 @@ CBUFFER_END
                 #endif
 
                 // ---- 透明度处理 // Transparency processing // 透明度処理 ---- //
-                #if defined(_OPACITY_MULTIPLY)
-                col.a = col.a * _OpacityValue; // 透明度乘以一个值，整体调节透明度。 // Multiply transparency by a value for overall transparency adjustment. // 透明度に値を乗算して全体的な透明度を調整。
-                #elif defined(_OPACITY_REPLACE)
-                col.a = _OpacityValue; // 直接覆盖透明度。 // Directly override transparency. // 透明度を直接上書き。
-                #endif
-                // 注意：如果不启用任何透明度模式，则保持原有透明度不变。
-                // Note: If no transparency mode is enabled, keep original transparency unchanged.
-                // 注意：透明度モードが有効でない場合、元の透明度を変更せず保持。
+                // 默认模式保持原透明度，乘法模式乘以透明度值，覆盖模式直接用透明度值。 // Default keeps the original opacity, Multiply scales it, Replace uses the opacity value directly. // Default は元の透明度、Multiply は乗算、Replace は透明度値をそのまま使用。
+                col.a = col.a * _OpacityScaleOffset.x + _OpacityScaleOffset.y;
 
                 // ---- 边缘颜色-应用边缘色 // Edge color - apply edge color // エッジカラー - エッジカラー適用 ---- //
-                #if defined(_EDGE_ENABLE)
+                #if defined(EDGE_ENABLED)
                 
                 #if defined(_EDGE_BLEND_SA_OMSA)
                 // 计算边缘混合权重。 // Calculate edge blend weight. // エッジブレンド重みを計算。
@@ -313,9 +304,9 @@ CBUFFER_END
                 // 混合流体颜色和背景颜色。 // Blend fluid color and background color. // 流体カラーと背景カラーをブレンド。
                 half4 distortBlendColor;
                 distortBlendColor.rgb = col.rgb * col.a + colBg.rgb * (1 - col.a);
-                // 正常混合是 col.a + colBg.a * (1 - col.a) 但是 colBg.a 是1，所以简化了。
-                // Normal blending is col.a + colBg.a * (1 - col.a) but colBg.a is 1, so it's simplified.
-                // 通常のブレンドはcol.a + colBg.a * (1 - col.a)ですが、colBg.aは1なので簡略化されました。
+                // 背景当作不透明（不读 colBg.a，它是 0），混合后的 alpha 恒为 1。
+                // The background counts as opaque (colBg.a is not read; it is 0), so the blended alpha is always 1.
+                // 背景は不透明とみなす（colBg.a は 0 で読まない）ため、ブレンド後のアルファは常に 1。
                 distortBlendColor.a = 1.0; // 混合以后已经包含了背景色，不需要和原有背景混合了，直接不透明。 // After blending already contains background color, no need to blend with original background, directly opaque. // ブレンド後は既に背景色が含まれているため、元の背景とブレンドする必要はなく、直接不透明。
                 col = distortBlendColor;
                 
@@ -343,11 +334,11 @@ CBUFFER_END
                 // 混合流体颜色和背景颜色。 // Blend fluid color and background color. // 流体カラーと背景カラーをブレンド。
                 half4 pixelBlendColor;
                 pixelBlendColor.rgb = col.rgb * col.a + colBg.rgb * (1 - col.a);
-                // 正常混合是 col.a + colBg.a * (1 - col.a) 但是 colBg.a 是1，所以简化了。
+                // 背景当作不透明（不读 colBg.a，它是 0），混合后的 alpha 恒为 1。
                 // 混合以后已经包含了背景色，不需要和原有背景混合了，直接不透明。 
-                // Normal blending is col.a + colBg.a * (1 - col.a) but colBg.a is 1, so it's simplified.
+                // The background counts as opaque (colBg.a is not read; it is 0), so the blended alpha is always 1.
                 // After blending already contains background color, no need to blend with original background, directly opaque. 
-                // 通常のブレンドはcol.a + colBg.a * (1 - col.a)ですが、colBg.aは1なので簡略化されました。
+                // 背景は不透明とみなす（colBg.a は 0 で読まない）ため、ブレンド後のアルファは常に 1。
                 // ブレンド後は既に背景色が含まれているため、元の背景とブレンドする必要はなく、直接不透明。
                 pixelBlendColor.a = 1.0;
                 col = pixelBlendColor;
@@ -360,13 +351,11 @@ CBUFFER_END
                 #endif
 
                 // ---- 遮挡纹理处理 // Occluder texture processing // 遮蔽テクスチャ処理 ---- //
-                #if defined(_OCCLUDER_ENABLE)
                 // 与阻挡物相同：按遮挡物的 alpha 让出液体，露出场景里已受光的遮挡物。
                 // Same as obstructors: give way by the occluder's alpha so the lit occluder in the scene shows through.
                 // 阻害物と同様：遮蔽物の alpha 分だけ液体を譲り、シーン内の受光済み遮蔽物を見せる。
-                half4 colOccluderTex = SAMPLE_TEXTURE2D_X(_OccluderTex, sampler_linear_clamp_OccluderTex, uvDefault);
+                half4 colOccluderTex = SAMPLE_TEXTURE2D_X(_OccluderTex, sampler_linear_clamp_ObstructorTex, uvDefault);
                 liquidKeep *= 1 - colOccluderTex.a;
-                #endif
                 col.a *= liquidKeep;
 
                 return col;

@@ -12,12 +12,12 @@ using int2 = Unity.Mathematics.int2;
 namespace Fs.Liquid2D
 {
     /// <summary>
-    /// 均匀空间哈希网格（计数排序）。把活动粒子按 cell（边长=核半径 h）分桶，邻居查询遍历 3×3 cell。
+    /// 均匀空间哈希网格（计数排序）。把活动粒子按 cell（边长=核半径 h，混色那次可以更大）分桶，邻居查询遍历 3×3 cell。
     /// 采用哈希到固定大小表 + 候选 cell 坐标精确过滤，避免哈希碰撞导致的重复计数。
-    /// Uniform spatial hash grid (counting sort). Buckets active particles by cell (size = kernel radius h); neighbor
+    /// Uniform spatial hash grid (counting sort). Buckets active particles by cell (size = kernel radius h, or larger for color mixing); neighbor
     /// queries scan 3×3 cells. Uses fixed-size-table hashing + exact candidate-cell filtering to avoid double counting
     /// from hash collisions.
-    /// 一様空間ハッシュグリッド（計数ソート）。アクティブ粒子を cell（辺長=核半径 h）でバケット化し、3×3 cell を走査。
+    /// 一様空間ハッシュグリッド（計数ソート）。アクティブ粒子を cell（辺長=核半径 h、混色時はより大きい場合あり）でバケット化し、3×3 cell を走査。
     /// 固定サイズ表へのハッシュ + 候補 cell 座標の厳密フィルタで、ハッシュ衝突による重複計数を回避。
     /// </summary>
     public struct Liquid2DHashGrid
@@ -31,9 +31,9 @@ namespace Fs.Liquid2D
 
         public static int2 CellCoord(float2 p, float invCell) => (int2)floor(p * invCell);
 
-        // 此哈希必须与 GPU 侧 Liquid2DSph.compute 的 HashCell 逐位一致（同算法前提），改动需同步两处。
-        // This hash must stay bit-identical to HashCell in the GPU-side Liquid2DSph.compute; change both together.
-        // このハッシュは GPU 側 Liquid2DSph.compute の HashCell とビット一致させること。
+        // GPU 侧 Liquid2DSph.compute 用的是另一种哈希；两个求解器不同时运行，不必一致。
+        // The GPU-side Liquid2DSph.compute uses a different hash; the two solvers never run together, so they need not match.
+        // GPU 側 Liquid2DSph.compute は別のハッシュを使う。両ソルバーは同時に動かないため一致させる必要はない。
         public static int Hash(int2 c, int tableSize)
         {
             unchecked

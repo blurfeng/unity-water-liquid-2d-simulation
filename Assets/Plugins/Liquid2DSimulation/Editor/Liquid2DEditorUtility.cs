@@ -1,7 +1,10 @@
 using System.Collections.Generic;
+using System.Linq;
 #if !UNITY_6000_0_OR_NEWER
 using System.Reflection;
 #endif
+using System.Runtime.CompilerServices;
+using System.Text;
 using Fs.Liquid2D.Localization;
 using UnityEditor;
 using UnityEngine;
@@ -191,18 +194,71 @@ namespace Fs.Liquid2D.Editor
         }
 
         /// <summary>
-        /// 流体所用 Renderer 的索引：默认 Renderer 是 2D Renderer 或 Universal Renderer 就用它，否则用列表中第一个这两种之一；
-        /// 没有则返回 -1。
-        /// Index of the renderer used for liquid: the default renderer if it is a 2D Renderer or Universal Renderer, else
-        /// the first of either in the list; -1 if there is none.
-        /// 流体に使う Renderer のインデックス：デフォルトが 2D Renderer か Universal Renderer ならそれ、そうでなければ一覧で
-        /// 最初のどちらか。無い場合は -1。
+        /// 流体所用 Renderer 的索引，只考虑 2D Renderer 和 Universal Renderer。默认 Renderer 是 2D Renderer 或带 Liquid2DFeature 时用它；
+        /// 否则用第一个带 Liquid2DFeature 的（示例自带的除外），再退到默认 Renderer、列表中第一个。没有则返回 -1。
+        /// Index of the renderer used for liquid, considering only 2D Renderers and Universal Renderers. The default renderer if it is a
+        /// 2D Renderer or has a Liquid2DFeature; else the first one that has a Liquid2DFeature (the samples' own renderers excluded),
+        /// then the default renderer, then the first in the list. -1 if there is none.
+        /// 流体に使う Renderer のインデックス。2D Renderer と Universal Renderer のみが対象です。デフォルトが 2D Renderer か
+        /// Liquid2DFeature を持つ場合はそれ、そうでなければ Liquid2DFeature を持つ最初のもの（サンプル付属を除く）、次にデフォルト、一覧の最初。無い場合は -1。
         /// </summary>
         public static int FindLiquidRendererIndex(ScriptableRendererData[] renderers, int defaultIndex)
         {
-            if (defaultIndex >= 0 && defaultIndex < renderers.Length && IsLiquidRenderer(renderers[defaultIndex]))
-                return defaultIndex;
-            return System.Array.FindIndex(renderers, IsLiquidRenderer);
+            bool defaultOk = defaultIndex >= 0 && defaultIndex < renderers.Length && IsLiquidRenderer(renderers[defaultIndex]);
+            // 默认是 2D Renderer 时，场景相机用的就是它，应当配它，不管别处有没有。默认是 Universal 时它常常只给 3D 用。
+            // A 2D Renderer default is what the scene's cameras use, so it is the one to set up wherever else the Feature is.
+            // A Universal default is often there for 3D only.
+            if (defaultOk && (IsRenderer2D(renderers[defaultIndex]) || HasLiquidFeature(renderers[defaultIndex]))) return defaultIndex;
+            // 打开过示例的工程里有示例自带的 Renderer，它不是用户自己配置的。
+            // Projects that have opened a sample carry the samples' renderers, which are not the user's own setup.
+            int configured = System.Array.FindIndex(renderers, r => IsLiquidRenderer(r) && HasLiquidFeature(r) &&
+                                                                    r.name != "Liquid2DRenderer2D" && r.name != "Liquid2DUniversalRenderer");
+            if (configured >= 0) return configured;
+            return defaultOk ? defaultIndex : System.Array.FindIndex(renderers, IsLiquidRenderer);
+        }
+
+        /// <summary>
+        /// 要给流体配置的 Renderer 的索引。与 <see cref="FindLiquidRendererIndex"/> 相同，只是默认 Renderer 是 Universal Renderer、还没有哪个 Renderer 配好，
+        /// 而打开的场景里的相机都用同一个 2D Renderer 或 Universal Renderer 时，返回相机用的那个。
+        /// 相机在每个质量等级上用的是同一个索引，配到别的 Renderer 上，相机就看不到液体。
+        /// Index of the renderer to set up for liquid. Same as <see cref="FindLiquidRendererIndex"/>, except that when the default renderer is a Universal
+        /// Renderer, none is set up yet and the cameras in the open scenes all use the same 2D Renderer or Universal Renderer, that one is returned.
+        /// Cameras use the same index on every quality level, so they would not show liquid set up on another renderer.
+        /// 流体用に設定する Renderer のインデックス。<see cref="FindLiquidRendererIndex"/> と同じですが、デフォルトが Universal Renderer で、まだどの Renderer も設定されておらず、
+        /// 開いているシーンのカメラがすべて同じ 2D Renderer または Universal Renderer を使っている場合は、それを返します。
+        /// カメラはどの品質レベルでも同じインデックスを使うため、別の Renderer に設定すると液体が映りません。
+        /// </summary>
+        public static int FindLiquidRendererIndexForScene(ScriptableRendererData[] renderers, int defaultIndex)
+        {
+            int found = FindLiquidRendererIndex(renderers, defaultIndex);
+            if (found < 0 || IsRenderer2D(renderers[found]) || HasLiquidFeature(renderers[found])) return found;
+
+            int used = -1;
+            foreach (var camera in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None))
+            {
+                if (!TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
+                if (used >= 0 && index != used) return found;
+                used = index;
+            }
+            // 相机用的已有 Feature 时，它是示例自带的 Renderer（否则上面就选中它了），不替用户配它。
+            // One that already has a Feature is a sample's own renderer (or it would have been found above), not the one to set up.
+            // すでに Feature があるのはサンプル付属の Renderer（そうでなければ上で選ばれている）なので対象外。
+            return used >= 0 && used < renderers.Length && IsLiquidRenderer(renderers[used]) && !HasLiquidFeature(renderers[used]) ? used : found;
+        }
+
+        // The renderer a camera uses; false for Overlay cameras, which draw on top of a base camera and are not given the liquid renderer.
+        internal static bool TryGetCameraRendererIndex(Camera camera, ScriptableRendererData[] renderers, int defaultIndex, out int index)
+        {
+            var data = camera.GetComponent<UniversalAdditionalCameraData>();
+            index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
+            // URP falls back to the default renderer for -1 and for invalid indices.
+            if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
+            return !data || data.renderType == CameraRenderType.Base;
+        }
+
+        internal static bool HasLiquidFeature(ScriptableRendererData rendererData)
+        {
+            return rendererData && rendererData.rendererFeatures.Exists(f => f is Liquid2DFeature);
         }
 
         private static bool IsLiquidRenderer(ScriptableRendererData rendererData)
@@ -393,5 +449,81 @@ namespace Fs.Liquid2D.Editor
         /// <see cref="EditorLanguage"/> で文言を選びます（システムに従う場合：中国語 / 日本語、それ以外は英語）。
         /// </summary>
         public static string L(string zh, string en, string ja) => LocalizationTooltipAttribute.Localize(zh, en, ja);
+
+        // EditorUtility.DisplayDialog cuts its message at 512 characters (Unity 6000.3) or about 512 UTF-8 bytes (2022.3) and shows only
+        // "(For the full message, see the editor log file)" in place of the rest. UTF-8 bytes are the stricter of the two; a little is left spare.
+        private const int _maxDialogBytes = 480;
+
+        /// <summary>
+        /// <see cref="DialogText"/> 的一段或清单里的一行：<see cref="string.Format(string, object[])"/> 的格式和参数。段落的参数可以是一份清单（一组这样的行）。
+        /// A paragraph of <see cref="DialogText"/>, or a line of a list in it: format and arguments as for <see cref="string.Format(string, object[])"/>. An argument of a paragraph can be a list of such lines.
+        /// <see cref="DialogText"/> の 1 段落、またはその中の一覧の 1 行：<see cref="string.Format(string, object[])"/> と同じ書式と引数。段落の引数には、このような行の一覧も渡せます。
+        /// </summary>
+        public static System.FormattableString DialogLine(string format, params object[] args) => FormattableStringFactory.Create(format, args);
+
+        /// <summary>
+        /// 拼出系统弹框的正文，保证 Unity 能完整显示（太长时 Unity 会把后面的截掉）。放不下时缩短参数里的文字、再截短清单并写明还有几项（靠前的清单优先显示），完整内容打到 Console；段落本身的文字不会缩短，所以要写得简短。
+        /// Builds the message of a system dialog so that Unity shows all of it (Unity cuts off the end of a long one). When it does not fit, text arguments are shortened, then lists are cut with a note of how many
+        /// items are left out (earlier lists get the room first), and the complete text goes to the Console. The wording of the paragraphs themselves is never shortened, so keep it brief.
+        /// システムダイアログの本文を、Unity が全文を表示できる長さで組み立てます（長すぎると Unity が末尾を切り捨てます）。収まらない場合は引数の文字列を短縮し、次に一覧を途中までにして残りの件数を示し（前にある一覧を優先）、
+        /// 全文を Console に出力します。段落自体の文言は短縮しないため、簡潔に書いてください。
+        /// </summary>
+        public static string DialogText(params System.FormattableString[] paragraphs)
+        {
+            var lists = paragraphs.SelectMany(p => p.GetArguments()).OfType<IReadOnlyList<System.FormattableString>>().ToList();
+            var shown = lists.Select(l => l.Count).ToArray();
+
+            string Compose(int maxArgBytes)
+            {
+                string Fill(System.FormattableString text) => string.Format(text.Format, text.GetArguments().Select(a => a switch
+                {
+                    IReadOnlyList<System.FormattableString> list => (object)List(list),
+                    string s => Shorten(s, maxArgBytes),
+                    _ => a
+                }).ToArray());
+                string List(IReadOnlyList<System.FormattableString> list)
+                {
+                    int count = shown[lists.IndexOf(list)];
+                    var lines = list.Take(count).Select(l => "• " + Fill(l));
+                    if (count < list.Count) lines = lines.Append(count == 0 ? "…" : string.Format(L("… 另有 {0} 项", "… and {0} more", "… ほか {0} 件"), list.Count - count));
+                    return string.Join("\n", lines);
+                }
+                return string.Join("\n\n", paragraphs.Select(Fill));
+            }
+            bool Fits(string text) => Encoding.UTF8.GetByteCount(text) <= _maxDialogBytes;
+
+            string full = Compose(int.MaxValue);
+            if (Fits(full)) return full;
+
+            Debug.Log("[Liquid 2D] " + full);
+            string Cut(int maxArgBytes) => Compose(maxArgBytes) + "\n\n" + L("（关闭后可在 Console 看全文）", "(Full text in the Console after closing this)", "（全文は閉じて Console で）");
+            const int minArgBytes = 44;
+            foreach (int maxArgBytes in new[] { 160, 120, 80, 60, minArgBytes })
+                if (Cut(maxArgBytes) is var shorter && Fits(shorter)) return shorter;
+
+            // Still too long: show as many lines as there is room for, from the first list on.
+            System.Array.Clear(shown, 0, shown.Length);
+            for (int i = 0; i < lists.Count; i++)
+            {
+                while (shown[i] < lists[i].Count && Fits(Cut(minArgBytes))) shown[i]++;
+                while (shown[i] > 0 && !Fits(Cut(minArgBytes))) shown[i]--;
+                // Details of a later list would make it look like the more important one.
+                if (shown[i] == 0 && lists[i].Count > 0) break;
+            }
+            return Cut(minArgBytes);
+        }
+
+        // Cuts the middle out: the ends tell paths and lists of names apart best.
+        private static string Shorten(string text, int maxBytes)
+        {
+            if (Encoding.UTF8.GetByteCount(text) <= maxBytes) return text;
+            int half = (maxBytes - 3) / 2, head = 0, tail = text.Length;
+            while (Encoding.UTF8.GetByteCount(text.Substring(0, head + 1)) <= half) head++;
+            while (Encoding.UTF8.GetByteCount(text.Substring(tail - 1)) <= half) tail--;
+            // Not through the middle of a surrogate pair.
+            if (head > 0 && char.IsHighSurrogate(text[head - 1])) head--;
+            if (tail < text.Length && char.IsLowSurrogate(text[tail])) tail++;
+            return text.Substring(0, head) + "…" + text.Substring(tail);
+        }
     }
 }

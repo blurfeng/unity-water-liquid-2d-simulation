@@ -11,6 +11,9 @@ namespace Fs.Liquid2D
     /// centroid (tipping/bobbing).
     /// 本フレームに流体が動的物体へ与える合力情報（双方向カップリングのデータ）。接触処の平均流体速度・接触質心・接触粒子数・平均
     /// 流体密度を含み、レシーバーは相対速度抗力で駆動（押し流す）し、アルキメデス浮力で浮沈させ、必要なら質心で力矩を生みます。
+    /// 异步回读（<see cref="Liquid2DSimulation.GpuAsyncReadback"/>、WebGPU）时这些是几帧之前的数据，自己算浮力时要乘上 <see cref="BuoyancyScale"/>。
+    /// With async readback (<see cref="Liquid2DSimulation.GpuAsyncReadback"/>, WebGPU) the data is a few frames old; multiply by <see cref="BuoyancyScale"/> when you compute buoyancy yourself.
+    /// 非同期回読時は数フレーム前のデータです。浮力を自分で計算する場合は <see cref="BuoyancyScale"/> を掛けてください。
     /// </summary>
     public struct Liquid2DBodyForce
     {
@@ -20,7 +23,7 @@ namespace Fs.Liquid2D
         /// <summary>接触质心（世界坐标）。仅当 <see cref="ContactCount"/> &gt; 0 时有效。 // Contact centroid (world). Valid only when ContactCount &gt; 0. // 接触質心（ワールド）。</summary>
         public float2 ContactCenter;
 
-        /// <summary>本帧与该物体接触的流体粒子数（用于浮力/阻力缩放，0 表示未接触）。 // Fluid particles contacting the body this frame (scales buoyancy/drag; 0 = no contact). // 接触粒子数。</summary>
+        /// <summary>本帧与该物体接触的流体粒子数（用于浮力/阻力缩放，0 表示未接触）。一个粒子碰到该物体的几个碰撞器都只计一次。 // Fluid particles contacting the body this frame (scales buoyancy/drag; 0 = no contact). A particle counts once no matter how many of the body's colliders it touches. // 接触粒子数。複数のコライダーに触れても 1 粒子は 1 回だけ数える。</summary>
         public int ContactCount;
 
         /// <summary>接触处的平均流体密度（按全部接触粒子的材质 Density 求平均，用于参考/兼容；阿基米德浮力请改用 <see cref="BuoyancyFluidDensity"/>）。 // Average fluid mass density over all contacts (reference/compat; use BuoyancyFluidDensity for Archimedes buoyancy). // 全接触の平均流体密度（参考・互換）。</summary>
@@ -57,6 +60,13 @@ namespace Fs.Liquid2D
         /// Submerge モードで物体の外殻層帯にある流体粒子の被覆面積の和（セル面積 (2r)²=4r²）。「この値 / 体積」で drag/減衰をスケール（空中の疎な殻層→抗力≈0→自由落下）。Push では未使用。
         /// </summary>
         public float ShellCoverageVolume;
+
+        /// <summary>
+        /// 浮力要乘的倍数（≥ 0）。异步回读时把几帧之前的浸没量修正到现在，里面含上升时按速度加的阻尼；不乘的话，轻的浮体会一直弹。乘完再按完全浸没封顶。同步时恒为 1。
+        /// Factor for the buoyancy (≥ 0). With async readback it brings the submersion of a few frames ago up to now, including damping by speed while the body rises; without it, light floating bodies bounce forever. Cap at full submersion after multiplying. Always 1 when synchronous.
+        /// 浮力に掛ける倍率（≥ 0）。非同期回読時に数フレーム前の浸水量を現在に合わせる（上昇中の速度による減衰を含む）。掛けないと軽い浮体が弾み続ける。掛けた後に完全浸水で上限を設けること。同期時は常に 1。
+        /// </summary>
+        public float BuoyancyScale;
 
         /// <summary>本帧物理步长（秒），便于接收者把力换算为速度变化。 // This frame's physics timestep (s). // 本フレームの物理ステップ（秒）。</summary>
         public float Dt;

@@ -100,6 +100,8 @@ namespace Fs.Liquid2D.Editor
 
             EditorGUILayout.Space();
 
+            DrawMaterialPresetRow();
+
             // 其余字段走默认绘制，避免重复手绘。 // Remaining fields use default drawing.
             DrawPropertiesExcluding(serializedObject, "m_Script", "RenderSettings");
             DrawScaleAndLifetimeHints();
@@ -217,6 +219,50 @@ namespace Fs.Liquid2D.Editor
         {
             if (_renderOrder == null) return;
             EditorGUILayout.PropertyField(_renderOrder, new GUIContent("Render Order", _renderOrder.tooltip));
+        }
+
+        // 只在用户选中某一项时写入；下拉本身不回显当前值，多选时不会把第一个资产的值带给其他资产。
+        // Writes only on an explicit pick; the popup never mirrors the current values, so multi-selection can't leak the first asset's values.
+        // 明示的に選んだときだけ書き込みます。現在値は表示しないため、複数選択で先頭アセットの値が他へ移ることはありません。
+        private void DrawMaterialPresetRow()
+        {
+            int picked = EditorGUILayout.Popup(new GUIContent(
+                    L("材质预设", "Material Preset", "マテリアルプリセット"),
+                    L("选择后用该预设覆盖下方 Material 的全部字段（可撤销）。",
+                        "Picking one overwrites every field of Material below (undoable).",
+                        "選ぶと下の Material の全フィールドを上書きします（元に戻せます）。")),
+                0, new[]
+                {
+                    new GUIContent(L("选择…", "Choose…", "選択…")),
+                    new GUIContent(L("水", "Water", "水")),
+                    new GUIContent(L("熔岩", "Lava", "溶岩")),
+                    new GUIContent(L("泡沫", "Foam", "泡")),
+                    new GUIContent(L("沙", "Sand", "砂")),
+                });
+            if (picked <= 0) return;
+
+            serializedObject.ApplyModifiedProperties();
+            ApplyMaterialPreset(targets, picked);
+            serializedObject.Update();
+        }
+
+        // index：1 水、2 熔岩、3 泡沫、4 沙。 // 1 water, 2 lava, 3 foam, 4 sand. // 1 水、2 溶岩、3 泡、4 砂。
+        private static void ApplyMaterialPreset(Object[] descriptors, int index)
+        {
+            Undo.RecordObjects(descriptors, "Apply Material Preset");
+            foreach (Object o in descriptors)
+            {
+                var descriptor = (Liquid2DParticleDescriptor)o;
+                // 每个资产各建一份，不共用实例。 // One instance per asset. // アセットごとに別インスタンス。
+                descriptor.Material = index switch
+                {
+                    1 => Liquid2DParticleMaterial.Water(),
+                    2 => Liquid2DParticleMaterial.Lava(),
+                    3 => Liquid2DParticleMaterial.Foam(),
+                    _ => Liquid2DParticleMaterial.Sand(),
+                };
+                EditorUtility.SetDirty(descriptor);
+            }
         }
 
         private void DrawSpriteRow()
@@ -378,7 +424,8 @@ namespace Fs.Liquid2D.Editor
                 // Must be > 0: 0 or negative overflows the speed normalization (t saturates to 1), so every particle samples
                 // the gradient's end (max-speed color). Auto-correct to 1 so the config is immediately valid (covers the
                 // legacy 0 left in old assets). // 0 以下は不可、1 に自動補正。
-                if (_gradientSpeedMax.floatValue <= 0f)
+                // 多选时不自动改：floatValue 是第一个资产的值，写回会改掉所有选中资产。 // Never auto-write in multi-edit: floatValue is the first asset's and writing it changes them all. // 複数選択時は自動補正しない。
+                if (_gradientSpeedMax.floatValue <= 0f && !serializedObject.isEditingMultipleObjects)
                 {
                     _gradientSpeedMax.floatValue = 1f;
                     EditorGUILayout.HelpBox(

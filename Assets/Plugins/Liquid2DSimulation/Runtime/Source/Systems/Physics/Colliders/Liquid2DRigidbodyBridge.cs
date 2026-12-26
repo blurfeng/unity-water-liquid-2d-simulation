@@ -48,9 +48,9 @@ namespace Fs.Liquid2D
         private bool useBuoyancy = true;
 
         [SerializeField, Min(0f), LocalizationTooltip(
-             "物体体积（2D 面积，用作排开体积）。0=自动从 Liquid2DCollider 形状求和。手填可覆盖自动值。",
-             "Body volume (2D area, the displaced volume). 0 = auto-sum from Liquid2DCollider shapes. Set a value to override.",
-             "物体の体積（2D 面積、排除体積）。0=Liquid2DCollider 形状から自動合計。手入力で上書き。")]
+             "物体体积（2D 面积，用作排开体积）。0=自动从 Liquid2DCollider 形状求和，碰撞器互相重叠时会偏大，请手填。",
+             "Body volume (2D area, the displaced volume). 0 = auto-sum from Liquid2DCollider shapes, which is too large when they overlap; enter it by hand then.",
+             "物体の体積（2D 面積、排除体積）。0=Liquid2DCollider 形状から自動合計。コライダーが重なると大きくなりすぎるため手入力してください。")]
         private float bodyVolume;
 
         [SerializeField, Min(1f), LocalizationTooltip(
@@ -88,6 +88,9 @@ namespace Fs.Liquid2D
         // 复用的托管暂存（仅自动体积计算用，一次性）。 // Reused scratch for auto-volume (one-shot). // 自動体積用スクラッチ。
         private static readonly List<Liquid2DColliderData> _areaData = new List<Liquid2DColliderData>(8);
         private static readonly List<float2> _areaPoints = new List<float2>(32);
+
+        // 有 OnEnable，Inspector 才显示启用勾选框。 // OnEnable is what makes the Inspector show the enable checkbox. // OnEnable があると Inspector に有効チェックが表示される。
+        private void OnEnable() { }
 
         protected virtual void Awake()
         {
@@ -184,6 +187,11 @@ namespace Fs.Liquid2D
             // 本フレームの内部被覆率（0~1）= 浮力排除体積（水没は全方向内部被覆）/ 体積を記録、四周施力ゲートに使用。浮力浸水率と同源。
             float effVol = EffectiveVolume();
             _lastCoverage01 = effVol > 1e-6f ? Mathf.Clamp01(force.BuoyancySubmergedVolume / effVol) : 0f;
+            // 本组件禁用、或刚体不是 Dynamic 时，液体不改变刚体的速度；上面的覆盖率仍要更新，它门控物体对液体的作用。
+            // With this component disabled or a non-Dynamic body, the liquid never changes the body's velocity; the coverage above is still tracked because it gates the body's effect on the liquid.
+            // 本コンポーネント無効時や Dynamic 以外の剛体では、液体は剛体の速度を変えない。上の被覆率は液体への作用のゲートなので更新する。
+            if (!isActiveAndEnabled || _rb.bodyType != RigidbodyType2D.Dynamic) return;
+
             // 浸没比例（0..1）。阻力/阻尼用「全向接触数」（四周浸没即受阻）；浮力用「物体下方接触数」（仅下方粒子托起物体），
             // 避免压在物体顶部的粒子产生虚假上浮——这正是「低密度方块被顶部流体一起带飞」问题的根因。
             // Submerged fraction (0..1). Drag/damping use all-direction contacts; buoyancy uses below-body contacts only (only
@@ -196,16 +204,17 @@ namespace Fs.Liquid2D
             // displaced volume / bodyVolume, so buoyancy scales linearly with depth (stable equilibrium at the density-matched depth),
             // avoiding the bobbing caused by count-based early saturation.
             // 浮力浸水率：Push は下方接触数、Submerge は真の排除体積 / 体積（深さに比例、安定平衡）。
-            float submergedBuoyancy;
+            float wet; // 没封顶的浸没比例。 // Not capped yet. // 上限適用前。
             if (IsSubmergeBody)
             {
                 float vol = EffectiveVolume();
-                submergedBuoyancy = vol > 1e-6f ? Mathf.Clamp01(force.BuoyancySubmergedVolume / vol) : 0f;
+                wet = vol > 1e-6f ? force.BuoyancySubmergedVolume / vol : 0f;
             }
             else
             {
-                submergedBuoyancy = fullSubmersionContacts > 0f ? Mathf.Clamp01(force.BuoyancyContactCount / fullSubmersionContacts) : 1f;
+                wet = fullSubmersionContacts > 0f ? force.BuoyancyContactCount / fullSubmersionContacts : 1f;
             }
+            float submergedBuoyancy = Mathf.Clamp01(wet);
 
             // drag/阻尼缩放比例。Push 用全向接触数比例；Submerge 用「壳层覆盖率」= 表面外壳层带覆盖面积 / 物体体积——
             // 只有物体真正被流体包住时壳层才饱满（drag/阻尼正常），空中擦过零散粒子壳层稀疏 → drag/阻尼≈0 → 物体直接自由下落。
@@ -267,7 +276,8 @@ namespace Fs.Liquid2D
             {
                 float gMag = Physics2D.gravity.magnitude;
                 Vector2 up = gMag > 1e-6f ? -Physics2D.gravity / gMag : Vector2.up;
-                float buoyForce = force.BuoyancyFluidDensity * gMag * EffectiveVolume() * submergedBuoyancy; // 阿基米德浮力幅值。 // magnitude. // 浮力の大きさ。
+                // 阿基米德浮力幅值；异步时先把几帧之前的浸没比例修正到现在。 // Magnitude; in async mode the submerged fraction of a few frames ago is brought up to now first. // 浮力の大きさ。非同期時は浸水率を現在に合わせる。
+                float buoyForce = force.BuoyancyFluidDensity * gMag * EffectiveVolume() * Mathf.Clamp01(wet * force.BuoyancyScale);
                 if (buoyForce > 0f) _rb.AddForce(up * buoyForce, ForceMode2D.Force);
             }
 

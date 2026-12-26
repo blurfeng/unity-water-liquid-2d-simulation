@@ -287,15 +287,15 @@ namespace Fs.Liquid2D
         public string NameTag = "Liquid2D";
         
         [LocalizationTooltip(
-             "液体阻挡层遮罩。指定哪些层的物体会阻挡液体效果。一般是挡板或容器等，他们会完全阻挡液体及时自身是透明的。相当于阻挡物的横截面。",
-             "Liquid obstructor layer mask. Specifies which layers of objects will block liquid effects. Usually barriers or containers that completely block liquid even if they are transparent. Equivalent to the cross-section of obstructor.",
-             "液体障害物レイヤーマスク。どのレイヤーのオブジェクトが液体効果をブロックするかを指定します。通常は障壁やコンテナなどで、自身が透明であっても液体を完全にブロックします。障害物の断面に相当します。")]
+             "液体阻挡层遮罩。指定哪些层的物体会阻挡液体效果。一般是挡板或容器等，他们会完全阻挡液体及时自身是透明的。相当于阻挡物的横截面。在 Volume 条目里设为 Nothing 时沿用 Feature 的遮罩。",
+             "Liquid obstructor layer mask. Specifies which layers of objects will block liquid effects. Usually barriers or containers that completely block liquid even if they are transparent. Equivalent to the cross-section of obstructor. In a Volume entry, Nothing means the Feature's mask is used.",
+             "液体障害物レイヤーマスク。どのレイヤーのオブジェクトが液体効果をブロックするかを指定します。通常は障壁やコンテナなどで、自身が透明であっても液体を完全にブロックします。障害物の断面に相当します。Volume の項目で Nothing の場合は Feature のマスクを使用します。")]
         public LayerMaskType ObstructorRenderingLayerMask;
 
         [LocalizationTooltip(
-             "液体遮挡层遮罩。指定哪些层的物体会遮挡液体效果，但不会阻挡流体流动。一般是地形、墙壁、玻璃瓶的正面等。",
-             "Liquid occlusion layer mask. Specifies which layers of objects will occlude liquid effects but will not block fluid flow. Usually terrain, walls, the front of glass bottles, etc.",
-             "液体遮蔽レイヤーマスク。どのレイヤーのオブジェクトが液体効果を遮蔽するかを指定しますが、流体の流れをブロックしません。通常は地形、壁、ガラス瓶の前面などです。"
+             "液体遮挡层遮罩。指定哪些层的物体会遮挡液体效果，但不会阻挡流体流动。一般是地形、墙壁、玻璃瓶的正面等。在 Volume 条目里设为 Nothing 时沿用 Feature 的遮罩。",
+             "Liquid occlusion layer mask. Specifies which layers of objects will occlude liquid effects but will not block fluid flow. Usually terrain, walls, the front of glass bottles, etc. In a Volume entry, Nothing means the Feature's mask is used.",
+             "液体遮蔽レイヤーマスク。どのレイヤーのオブジェクトが液体効果を遮蔽するかを指定しますが、流体の流れをブロックしません。通常は地形、壁、ガラス瓶の前面などです。Volume の項目で Nothing の場合は Feature のマスクを使用します。"
              )]
         public LayerMaskType OccluderRenderingLayerMask;
         
@@ -354,12 +354,26 @@ namespace Fs.Liquid2D
              "流体ライティング設定。液体本色とエッジ色をシーンのライティングの影響を受けるようにします。")]
         public LightingSettings Lighting = new LightingSettings();
 
+        // 扭曲是否生效：透明度模式为 Replace 且值为 1（不透明）时不做，看不到背景。 // Whether distortion takes effect: skipped when Opacity Mode is Replace with value 1 (opaque), as no background shows through. // 歪みが有効か：Opacity Mode が Replace で値が 1（不透明）のときは背景が見えないため行わない。
+        internal bool IsDistortActive => Distort.Enable && !(OpacityMode == EOpacityMode.Replace && OpacityValue >= 1f);
+
+        // 合成要不要采样背景：只有扭曲和像素化背景用得到，用得到才拷贝背景。 // Whether the composite samples the background: only distortion and the pixelated background do, and only then is it copied. // 合成が背景をサンプリングするか：歪みと背景ピクセル化のみ。必要なときだけ背景をコピーする。
+        internal bool NeedsBackground => IsDistortActive || Pixel.Enable && Pixel.PixelBg;
+
+        // 透明度 = 原透明度 × x + y。三种模式写成同一个式子，Shader 不用为它们分变体。 // Opacity = original × x + y. One formula for the three modes, so the shader needs no variants for them. // 透明度 = 元の値 × x + y。3 つのモードを 1 つの式で表し、シェーダーバリアントを不要にする。
+        internal Vector4 OpacityScaleOffset => OpacityMode switch
+        {
+            EOpacityMode.Multiply => new Vector4(OpacityValue, 0f),
+            EOpacityMode.Replace => new Vector4(0f, OpacityValue),
+            _ => new Vector4(1f, 0f),
+        };
+
         /// <summary>
         /// 把 src 的所有字段逐一拷贝到本实例（写入既有的嵌套子对象，不分配新对象）。
-        /// 这是 Liquid2DPass.UpdateSettings 每帧合并 Volume/默认设置的唯一入口——新增配置字段时只需在对应
+        /// 这是 Liquid2DVolume.ResolveSettings 每帧合并 Volume/默认设置的唯一入口——新增配置字段时只需在对应
         /// CopyFrom 补一行，避免在 Pass 里逐字段三元合并时遗漏（曾导致 Distort.Magnitude 被静默丢弃）。
         /// Copy every field of src into this instance (writing into the existing nested sub-objects, no allocation).
-        /// Single source of truth for the per-frame Volume/default merge in Liquid2DPass.UpdateSettings; adding a config
+        /// Single source of truth for the per-frame Volume/default merge in Liquid2DVolume.ResolveSettings; adding a config
         /// field only needs a line here, preventing the kind of omission that silently dropped Distort.Magnitude.
         /// src の全フィールドを本インスタンスへ逐次コピー（既存のネスト子オブジェクトに書込み、無確保）。
         /// </summary>

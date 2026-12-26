@@ -10,25 +10,22 @@
 // 2D SPH デュアル密度ソルバー Compute Shader（GPU 常駐）。CPU の SphJobs を逐語ミラー。
 
 #pragma kernel ScatterSpawn
+#pragma kernel ScatterColor
 #pragma kernel ExternalForces
 #pragma kernel ClearGrid
 #pragma kernel CountBuckets
-#pragma kernel PrefixSum
+#pragma kernel ScanInBlock
+#pragma kernel ScanBlockSums
+#pragma kernel AddBlockOffsets
 #pragma kernel ScatterSlots
 #pragma kernel Density
 #pragma kernel Pressure
 #pragma kernel Viscosity
-#pragma kernel CopyVelocity
 #pragma kernel ClearImpulse
 #pragma kernel IntegrateCollide
 #pragma kernel MixColor
 #pragma kernel CopyColor
 #pragma kernel DeadZoneKill
-// 并行前缀和（工作高效多块 Blelloch 扫描，替代串行 PrefixSum）。 // Parallel prefix sum (work-efficient multi-block Blelloch scan, replaces serial PrefixSum). // 並列前缀和。
-#pragma kernel ScanInBlock
-#pragma kernel ScanBlockSums
-#pragma kernel AddBlockOffsets
-#pragma kernel PrefixVerify
 // 扩容时在 GPU 上把旧缓冲拷进新缓冲（按元素类型各一个，只绑 2 个缓冲）。 // Grow: GPU-side old→new buffer copy (one per element type, binds only 2 buffers). // 扩容時の GPU 側コピー。
 #pragma kernel CopyGrow1
 #pragma kernel CopyGrow2
@@ -42,18 +39,23 @@ static const float PI = 3.14159265358979f;
 // 近傍走査の予算上限。異常な凝集時に O(N^2) を防ぎ TDR を回避。
 static const int MaxScan = 128;
 
-// ---- 并行前缀和参数（工作高效 Blelloch，bank-conflict-free）。 // Parallel prefix-sum params (work-efficient Blelloch, bank-conflict-free). // 並列前缀和パラメータ。 ----
-#define SCAN_BLOCK 1024              // 元素/块（须为 2 的幂）。 // elements per block (must be power of two). // ブロック当たり要素数。
-#define SCAN_THREADS 512            // 线程/块 = SCAN_BLOCK/2（每线程处理 2 元素）。 // threads per block = SCAN_BLOCK/2. // スレッド/ブロック。
-#define LOG_NUM_BANKS 5             // groupshared 32 banks（D3D/现代后端）。 // 32 banks. // バンク数 log2。
-#define CONFLICT_FREE_OFFSET(n) ((n) >> LOG_NUM_BANKS)
+// 找邻居时上下左右各看几格。格子边长是 h / 2：比边长 h、看 3×3 格，少看约四成不在范围内的粒子。须与 SphGpuSolver._cellsPerRadius 一致。
+// Cells to look at on each side when searching neighbors. A cell is h / 2 wide: about 40% fewer particles outside the radius are visited than with cells of h and 3×3 of them. Must match SphGpuSolver._cellsPerRadius.
+// 近傍探索で各方向に見るセル数。セル幅は h / 2。SphGpuSolver._cellsPerRadius と一致させる。
+#define CELL_REACH 2
+// 混色看的格数：接触距离（两个粒子半径之和）可以比 h 大，多看一格，到 1.5h 都不会漏。 // Cells for color mixing: the contact distance (sum of two radii) can exceed h; one more cell covers up to 1.5h. // 混色で見るセル数。接触距離は h を超えることがあるため 1 セル多く見る（1.5h まで）。
+#define MIX_REACH 3
+
+// ---- 并行前缀和参数。 // Parallel prefix-sum parameters. // 並列前缀和パラメータ。 ----
+#define SCAN_THREADS 128 // 每组线程数。128 是 Vulkan 与 OpenGL ES 3.1 保证的下限，再多的话 Mali-G52（上限 384）一类 GPU 跑不了。 // Threads per group. 128 is the minimum Vulkan and OpenGL ES 3.1 guarantee; larger groups fail on GPUs like Mali-G52 (limit 384). // グループ当たりスレッド数。Vulkan と OpenGL ES 3.1 が保証する下限。
+#define SCAN_STRIDE 32   // 每个线程负责的桶数。 // Buckets per thread. // スレッド当たりバケット数。
+#define SCAN_BLOCK (SCAN_THREADS * SCAN_STRIDE) // 每组（块）的桶数，须与 SphGpuSolver._scanBlock 一致。 // Buckets per group (block); must match SphGpuSolver._scanBlock. // ブロック当たりバケット数。SphGpuSolver._scanBlock と一致させる。
 
 // ---- 粒子数据（slot 索引，容量 = store.Capacity，跨帧驻留）。 // Particle data (slot-indexed, capacity = store.Capacity, resident). ----
 RWStructuredBuffer<float2> Positions;
 RWStructuredBuffer<float2> Predicted;
 RWStructuredBuffer<float2> Velocities;
-RWStructuredBuffer<float2> VelNext;
-RWStructuredBuffer<float2> Densities;    // (density, nearDensity)
+RWStructuredBuffer<float> Densities;
 // 渲染用平滑标量 (x=密度, y=速度大小, z=Impact 冲击泡沫累加器 F)（EMA/累加，跨帧驻留）。仅供渐变渲染读取，物理不用。合并为单个缓冲以规避 D3D11 每 kernel 8 UAV 上限（ScatterSpawn 恰好触顶）。
 // Render-only smoothed scalars (x=density, y=speed, z=Impact accumulator F) (EMA/accumulate, resident). For gradient rendering, unused by physics. Merged into one buffer to stay within D3D11's 8-UAV-per-kernel limit (ScatterSpawn was at the cap).
 // レンダー用平滑スカラー (x=密度, y=速度, z=泡累加器 F)。D3D11 の 8 UAV 制限回避のため単一バッファに統合。
@@ -97,13 +99,13 @@ StructuredBuffer<float2> ColliderPoints;
 struct ForceField { float2 center; float radius; float strength; float velocityDamping; float swirlStrength; float gravityAttenuation; float falloff; int mode; int groupId; int matchAll; };
 StructuredBuffer<ForceField> ForceFields;
 
-// 动态体接触累积（合并为单个 UAV，规避 D3D11 每 kernel 8 UAV 上限）。按 body 索引，每体占 ACCUM_STRIDE 个 int 通道，均定点化 × impulseScale。
-// 通道：0=入射流速和 x，1=入射流速和 y，2=全向接触数，3=接触质心和 x，4=接触质心和 y，5=全向接触密度和，6=浮力接触数，7=浮力接触密度和，8=浮力接触排开体积和(Σπr²×scale)。
+// 动态体接触累积（合并为单个 UAV，规避 D3D11 每 kernel 8 UAV 上限）。按 body 索引，每体占 ACCUM_STRIDE 个 int 通道，定点化 × impulseScale，体积通道（8、9）× volumeScale。
+// 通道：0=入射流速和 x，1=入射流速和 y，2=全向接触数，3=接触质心和 x，4=接触质心和 y，5=全向接触密度和，6=浮力接触数，7=浮力接触密度和，8=浮力接触排开体积和，9=壳层覆盖。
 // Per-dynamic-body contact accumulation merged into one UAV (works around D3D11's 8-UAV-per-kernel limit). Indexed by body,
-// ACCUM_STRIDE int channels each (fixed-point × impulseScale). Channels: 0=velSum.x, 1=velSum.y, 2=contactCount, 3=centroidSum.x,
+// ACCUM_STRIDE int channels each (fixed-point × impulseScale; the volume channels 8 and 9 use volumeScale). Channels: 0=velSum.x, 1=velSum.y, 2=contactCount, 3=centroidSum.x,
 // 4=centroidSum.y, 5=densitySum, 6=buoyCount(n.y<0), 7=buoyDensitySum.
-// 動的体の接触累積を単一 UAV に統合（D3D11 の 8 UAV/kernel 制限回避）。body ごとに ACCUM_STRIDE チャンネル（定点化 × impulseScale）。
-// 通道 8 = 浮力排开体积和(Σ4r²×scale×densityFactor)：Submerge 为全方向内部覆盖，同时作覆盖率信号回读门控四周施力；Push 为下方接触。通道 9 = 壳层覆盖。
+// 動的体の接触累積を単一 UAV に統合（D3D11 の 8 UAV/kernel 制限回避）。body ごとに ACCUM_STRIDE チャンネル（定点化 × impulseScale、体積チャンネル 8・9 は × volumeScale）。
+// 通道 8 = 浮力排开体积和(Σ4r²×volumeScale×densityFactor)：Submerge 为全方向内部覆盖，同时作覆盖率信号回读门控四周施力；Push 为下方接触。通道 9 = 壳层覆盖。
 // Channel 8 = buoyancy displaced volume (Σ4r²): Submerge = all-direction interior coverage, also read back as the coverage signal for the surrounding-force gate; Push = below-contacts. Channel 9 = shell coverage.
 // チャンネル 8 = 浮力排除体積（Submerge は全方向内部被覆、被覆率信号兼用）、9 = 殻層被覆。
 #define ACCUM_STRIDE 10
@@ -124,21 +126,22 @@ RWStructuredBuffer<int> BodyAccum;
 struct GpuDeadZone { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int groupId; int matchAll; int invert; };
 StructuredBuffer<GpuDeadZone> DeadZones;
 StructuredBuffer<float2> DeadZonePoints; // 销毁区域多边形顶点（与碰撞体 ColliderPoints 分离）。 // dead-zone polygon vertices (separate from ColliderPoints).
-RWStructuredBuffer<int> KillFlags;       // 按 k 索引，1=该活动粒子落入销毁区域。 // indexed by k, 1 = active particle inside a dead zone.
+RWStructuredBuffer<int> KillFlags;       // 按 k 索引，slot+1=该活动粒子落入销毁区域，0=没有。 // Indexed by k: slot+1 = active particle inside a dead zone, 0 = not.
 
-// ---- 空间哈希（计数排序，与 CPU 一致）。SortedSlots 存 slot。 ----
-RWStructuredBuffer<float2> SortPositions; // 绑定到 Predicted（主排序）或 Positions（混色排序）。
-RWStructuredBuffer<int> BucketOf;   // 索引 k（紧凑）。 // indexed by k (compact).
-RWStructuredBuffer<int> Counts;     // tableSize
+// ---- 空间哈希（计数排序）。 // Spatial hash (counting sort). // 空間ハッシュ（計数ソート）。 ----
+RWStructuredBuffer<float2> SortPositions; // 要排序的位置：Predicted（邻居计算）或 Positions（混色）。 // Positions to sort: Predicted (neighbor passes) or Positions (color mixing). // ソート対象の位置。
+RWStructuredBuffer<int2> BucketOf;  // 按 k 索引：x=桶号，y=桶内第几个。 // Indexed by k: x = bucket, y = rank inside the bucket. // k で索引：x=バケット、y=バケット内の順番。
+RWStructuredBuffer<int> Counts;     // tableSize+1，最后一个始终为 0。 // tableSize+1; the last one stays 0. // tableSize+1、最後は常に 0。
 RWStructuredBuffer<int> CellStart;  // tableSize+1
-RWStructuredBuffer<int> Cursor;     // tableSize
-RWStructuredBuffer<int> SortedSlots;// activeCount，存 slot。 // stores slots.
-// 并行前缀和：BlockSums = numBlocks 个块总和（上扫后）→ 块全局偏移（块和扫描后）。 // per-block totals → exclusive block offsets. // ブロック和→オフセット。
-RWStructuredBuffer<int> BlockSums;
-// 对拍校验输出[4]（仅编辑器调度）：[0]=首个不一致 index(-1=无)，[1]=期望，[2]=实得，[3]=种类(0=CellStart,1=Cursor,2=末元素)。 // parity-check output (editor only). // 対拍出力。
-RWStructuredBuffer<int> ScanMismatch;
+RWStructuredBuffer<int> BlockSums;  // 每块的粒子数，ScanBlockSums 之后是块的起点。 // Particles per block; block offsets after ScanBlockSums. // ブロックごとの粒子数 → 開始位置。
 
-// ---- 生成上传源（仅 ScatterSpawn 使用，只含动态状态；静态属性由 CPU 整块上传）。 // Spawn upload sources (ScatterSpawn only, dynamic state). ----
+// ---- 按桶排好序的粒子数据（下标是排序后的位置）。邻居循环只读这些：同一格子的粒子挨在一起，比按 slot 间接读快。 // Particle data in bucket order. Neighbor loops read only these: particles of a cell sit together, faster than indirect reads by slot. // バケット順に並べた粒子データ。近傍ループはこれだけを読む。 ----
+RWStructuredBuffer<int> SortedSlots;
+RWStructuredBuffer<float2> SortedPositions;
+RWStructuredBuffer<float4> SortedDensities;  // x=密度，y=近密度，z=压力，w=近压力。 // x=density, y=near density, z=pressure, w=near pressure. // 密度、近密度、圧力、近圧力。
+RWStructuredBuffer<float2> SortedVelocities; // Pressure 之后的速度，供 Viscosity 读。 // Velocities after Pressure, read by Viscosity. // Pressure 後の速度。
+
+// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）；ScatterColor 只用 UploadSlots、UploadColor。 // Spawn upload sources (ScatterSpawn, dynamic state); ScatterColor uses UploadSlots and UploadColor only. ----
 StructuredBuffer<int>    UploadSlots;
 StructuredBuffer<float2> UploadPos;
 StructuredBuffer<float2> UploadVel;
@@ -155,7 +158,10 @@ int numParticles;   // = activeCount，遍历上界。 // = activeCount, loop bo
 int numUploads;
 int numCopy;        // CopyGrow* 拷贝的元素数（= 旧容量）。 // element count for CopyGrow* (= old capacity). // コピー要素数。
 int tableSize;
-int numBlocks;      // = ceil(tableSize / SCAN_BLOCK)，并行前缀和的块数。 // number of scan blocks. // 走査ブロック数。
+int numBlocks;      // 并行前缀和的块数 = ceil((tableSize + 1) / SCAN_BLOCK)。 // Number of prefix-sum blocks. // 前缀和のブロック数。
+float cellSize;     // = h / CELL_REACH
+float rowScale;     // tableSize / 2^32，见 RowOffset。 // See RowOffset. // RowOffset を参照。
+float maxRadius;    // 粒子半径的上界，混色时用来快速排除。 // Upper bound of particle radii, for quick rejection when mixing colors. // 粒子半径の上限。
 int numColliders;
 int numBodies;
 int numForceFields;
@@ -174,9 +180,10 @@ float2 gravity;
 float dt;
 float time;
 float impulseScale;
+float volumeScale; // 体积通道的定点倍率，比 impulseScale 大：4r² 很小，小粒子会被截成 0。 // fixed-point scale of the volume channels, larger than impulseScale: 4r² is tiny and small particles would truncate to 0. // 体積チャンネルの定点倍率。
 int colorMixMode; // 0=LinearRgb, 1=Oklab, 2=Ryb
 int persistenceLutSize; // 持久度曲线 LUT 每类型长度（= Liquid2DParticleRenderSettings.PersistenceCurveLutSize）。 // per-type persistence-curve LUT length. // 持続度カーブ LUT 長。
-int initRenderScalars; // ScatterSpawn 是否初始化 RenderScalars：1=增量生成置哨兵；0=首次建缓冲的全量上传（CPU 已写好哨兵，不覆盖）。 // whether ScatterSpawn inits RenderScalars: 1=incremental (sentinel), 0=first-creation full upload (CPU already wrote sentinels). // 初期化フラグ。
+int initRenderScalars; // ScatterSpawn 是否初始化 RenderScalars：1=增量生成置哨兵；0=首次建缓冲的全量上传（CPU 已写好，不覆盖）。 // whether ScatterSpawn inits RenderScalars: 1=incremental (sentinel), 0=first-creation full upload (already written by the CPU). // 初期化フラグ。
 
 // ============ 核函数。 ============
 float Poly6Coef()     { return 4.0f  / (PI * pow(h, 8.0f)); }
@@ -190,16 +197,40 @@ float SpikyPow3(float dst, float coef) { if (dst >= h) return 0; float v = h - d
 float DerivSpikyPow2(float dst, float coef) { if (dst > h) return 0; float v = h - dst; return -v*coef; }
 float DerivSpikyPow3(float dst, float coef) { if (dst > h) return 0; float v = h - dst; return -v*v*coef; }
 
-// ============ 空间哈希（与 CPU Liquid2DHashGrid 同一公式）。 ============
-// 备注：编译器会对下面的有符号取模 `hsh % tableSize` 报告
-//   "integer modulus may be much slower, try using uints if possible" —— 这是性能提示，非错误。
-//   此处刻意保留有符号 int 取模（含负值 `+tableSize` 修正），以与 CPU 侧 Liquid2DHashGrid.Hash 逐位一致，
-//   保证 CPU/GPU 两种求解器落入相同的哈希桶（"同算法"前提）。改成 uint 取模会改变负哈希值的桶号、与 CPU 分叉，故不要改。
-// CPU(SphCpuSolver) と GPU ソルバーは同時に動作しないため、ハッシュ値が一致する必要はない。uint 剰余を使い符号付き剰余警告を回避する。
-// The CPU (SphCpuSolver) and GPU solvers run mutually exclusive, so their hash values need not match. Use uint modulus to avoid the signed-modulus perf warning.
-// CPU(SphCpuSolver)与 GPU 求解器不同时运行，散列值无需一致。改用 uint 取模消除有符号取模性能警告。
+// ============ 空间哈希。 ============
 int2 CellCoord(float2 p) { return (int2)floor(p * invCellSize); }
-int HashCell(int2 c) { uint hsh = (uint)((c.x * 73856093) ^ (c.y * 19349663)); return (int)(hsh % (uint)tableSize); }
+// 桶号 = (x + 每行的偏移) mod tableSize：同一行相邻的格子桶也相邻，所以找邻居时一行格子就是连续的一段，每个粒子只查 5 段（混色 7 段）。
+// 行偏移按黄金分割铺开（y × 0.618… 的小数部分 × tableSize）：tableSize ≥ 89 时，任意相邻 7 行的偏移至少差 7，任何桶都不会被查到两次，因此不用核对粒子在哪个格子，只看距离。
+// CPU 与 GPU 求解器不同时运行，和 Liquid2DHashGrid 不必一致。
+// Bucket = (x + a per-row offset) mod tableSize: cells next to each other in a row get adjacent buckets, so a row of cells is one contiguous range and each particle scans only 5 ranges (7 for color mixing).
+// Row offsets are spread by the golden ratio (fraction of y × 0.618… × tableSize): with tableSize ≥ 89 the offsets of any 7 consecutive rows differ by at least 7, so no bucket is ever scanned twice and the distance test alone is enough (no cell check).
+// The CPU and GPU solvers never run together, so this need not match Liquid2DHashGrid.
+// バケット = (x + 行ごとのオフセット) mod tableSize。同じ行の隣り合うセルはバケットも隣り合うため、1 行分のセルが連続した 1 区間になる。行オフセットは黄金比で分散し、同じバケットを二度走査しない。
+int RowOffset(int y) { return min((int)((float)((uint)y * 2654435769u) * rowScale), tableSize - 1); }
+int Column(int x) { return (int)((uint)(x + 0x40000000) % (uint)tableSize); }
+int WrapBucket(int b) { return b < tableSize ? b : b - tableSize; }
+int HashCell(int2 c) { return WrapBucket(Column(c.x) + RowOffset(c.y)); }
+// 离 p 不到 radius、在第 cell.y + dy 行的格子，在排好序的数组里的范围 [x, y)；column = Column(cell.x - MIX_REACH)。桶号绕回 0 时 y 会超过 numParticles，下标用 WrapSorted 折回。
+// Range [x, y) in the sorted arrays of the cells in row cell.y + dy that come within radius of p; column = Column(cell.x - MIX_REACH). When the buckets wrap around to 0, y exceeds numParticles; fold indices with WrapSorted.
+// cell.y + dy 行のうち p から radius 以内に入るセルの、ソート済み配列での範囲 [x, y)。バケットが 0 に戻る場合は y が numParticles を超えるため WrapSorted で折り返す。
+int2 RowRange(float2 p, int2 cell, int column, int dy, float radius)
+{
+    int y = cell.y + dy;
+    float gap = dy == 0 ? 0 : dy > 0 ? y * cellSize - p.y : p.y - (y + 1) * cellSize; // p 到这一行的竖直距离。 // Vertical distance from p to the row. // p から行までの縦の距離。
+    float w2 = radius * radius - gap * gap;
+    if (w2 <= 0) return int2(0, 0);
+    float w = sqrt(w2);
+    int x0 = clamp((int)floor((p.x - w) * invCellSize) - cell.x, -MIX_REACH, MIX_REACH);
+    int x1 = clamp((int)floor((p.x + w) * invCellSize) - cell.x, x0, MIX_REACH);
+    int b = WrapBucket(WrapBucket(column + x0 + MIX_REACH) + RowOffset(y));
+    int e = b + x1 - x0 + 1;
+    // 先选下标再读一次：HLSL 的 ?: 两边都会求值，写成“条件 ? CellStart[e] : CellStart[e - tableSize]”会用负下标越界读，Mali 上可能丢设备。
+    // Pick the index first, then read once: both sides of ?: are evaluated in HLSL, so "cond ? CellStart[e] : CellStart[e - tableSize]" would read at a negative index, which can lose the device on Mali.
+    // 先に添字を選んでから 1 回だけ読む。HLSL の ?: は両辺を評価するため、両辺で読むと負の添字で範囲外を読み、Mali ではデバイスロストになり得る。
+    bool wrap = e > tableSize;
+    return int2(CellStart[b], CellStart[wrap ? e - tableSize : e] + (wrap ? numParticles : 0));
+}
+int WrapSorted(int s) { return s < numParticles ? s : s - numParticles; }
 
 // ============ 碰撞体投影（移植 Liquid2DColliderMath）。 ============
 bool ProjCircle(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
@@ -345,12 +376,31 @@ void ScatterSpawn(uint3 id : SV_DispatchThreadID)
     Colors[slot] = c;
     ColorsNext[slot] = c;
     LastMixTime[slot] = time;
-    Densities[slot] = float2(0, 0);
+    Densities[slot] = 0;
     // 渲染平滑标量：增量生成（initRenderScalars=1）置哨兵 (-1)，CopyColor 检测到 <0 即快照到本帧真实值；
-    // 首次建缓冲的全量上传（initRenderScalars=0）不覆盖——CPU 已把整块写成哨兵（见 SphGpuSolver.HandleCapacity）；扩容时现有粒子的平滑值由 CopyGrow3 在 GPU 上拷过去。
+    // 首次建缓冲的全量上传（initRenderScalars=0）不覆盖——CPU 已从 store 写好整块（见 SphGpuSolver.HandleCapacity）；扩容时现有粒子的平滑值由 CopyGrow3 在 GPU 上拷过去。
     // Render scalars: incremental spawn (initRenderScalars=1) sets sentinel (-1), CopyColor snaps to the actual value; the
-    // first-creation full upload (0) does NOT overwrite (CPU wrote sentinels); on grow CopyGrow3 carries the smoothed values over. // 哨兵/連続保持。
+    // first-creation full upload (0) does NOT overwrite (the CPU wrote them from the store); on grow CopyGrow3 carries the smoothed values over. // 哨兵/連続保持。
     if (initRenderScalars != 0) RenderScalars[slot] = float3(-1, -1, 0); // x=y=-1 哨兵（首帧快照密度/速度）；z=0 泡沫累加器起点。 // sentinel x=y=-1; z=0 foam start. // 哨兵。
+}
+
+// 把 SetColor 改过的颜色写到对应 slot。 // Write colors changed by SetColor to their slots. // SetColor で変更された色を slot に書込み。
+[numthreads(NumThreads,1,1)]
+void ScatterColor(uint3 id : SV_DispatchThreadID)
+{
+    int m = (int)id.x; if (m >= numUploads) return;
+    int slot = UploadSlots[m];
+    Colors[slot] = UploadColor[m];
+    ColorsNext[slot] = UploadColor[m];
+}
+
+// 计数排序第一步：记下粒子的桶号和它在桶里是第几个。 // Counting sort, step 1: record the particle's bucket and its rank inside it. // 計数ソートの第 1 段。
+void CountParticle(int k, float2 p)
+{
+    int b = HashCell(CellCoord(p));
+    int rank;
+    InterlockedAdd(Counts[b], 1, rank);
+    BucketOf[k] = int2(b, rank);
 }
 
 [numthreads(NumThreads,1,1)]
@@ -396,176 +446,116 @@ void ExternalForces(uint3 id : SV_DispatchThreadID)
     v += (gravity * gs * gWeight + fieldAccel) * dt;
     if (damp > 0.0f) v -= v * saturate(damp * dt);
 
+    float2 predicted = pos + v * predictionFactor;
+    // 坏掉的粒子（NaN/无穷）这一子步当作静止在原点，免得邻居也算出 NaN；IntegrateCollide 随后修好它。 // Treat broken particles (NaN/Inf) as resting at the origin for this substep so their neighbors don't turn NaN too; IntegrateCollide then repairs them. // 壊れた粒子（NaN/無限大）はこのサブステップでは原点に静止しているものとして扱い、近傍に NaN を広げない。修復は IntegrateCollide が行う。
+    if (!isfinite(predicted.x) || !isfinite(predicted.y)) { predicted = float2(0, 0); v = float2(0, 0); }
     Velocities[i] = v;
-    Predicted[i] = pos + v * predictionFactor;
+    Predicted[i] = predicted;
+    CountParticle(k, predicted);
 }
 
 [numthreads(NumThreads,1,1)]
 void ClearGrid(uint3 id : SV_DispatchThreadID)
 {
-    int t = (int)id.x; if (t >= tableSize) return;
+    int t = (int)id.x; if (t > tableSize) return;
     Counts[t] = 0;
 }
 
+// 按最终位置计数（混色用）；邻居计算那次并在 ExternalForces 里。 // Counts by final positions (for color mixing); the neighbor-pass count is part of ExternalForces. // 最終位置で計数（混色用）。
 [numthreads(NumThreads,1,1)]
 void CountBuckets(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
-    int b = HashCell(CellCoord(SortPositions[i]));
-    BucketOf[k] = b;
-    InterlockedAdd(Counts[b], 1);
-}
-
-[numthreads(1,1,1)]
-void PrefixSum(uint3 id : SV_DispatchThreadID)
-{
-    int acc = 0;
-    for (int t = 0; t < tableSize; t++) { CellStart[t] = acc; Cursor[t] = acc; acc += Counts[t]; }
-    CellStart[tableSize] = acc;
+    CountParticle(k, Positions[ActiveIndices[k]]);
 }
 
 [numthreads(NumThreads,1,1)]
 void ScatterSlots(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int b = BucketOf[k];
-    int pos;
-    InterlockedAdd(Cursor[b], 1, pos);
-    SortedSlots[pos] = ActiveIndices[k];
+    int2 bucket = BucketOf[k];
+    int s = CellStart[bucket.x] + bucket.y;
+    int i = ActiveIndices[k];
+    SortedSlots[s] = i;
+    SortedPositions[s] = SortPositions[i];
 }
 
-// ============ 并行前缀和（工作高效多块 Blelloch 扫描）============
-// 三步替代串行 PrefixSum，逐位等价产出：CellStart[t]=Σ Counts[0..t-1]（独占前缀）、CellStart[tableSize]=总数、Cursor[t]=CellStart[t]。
-//   ① ScanInBlock：每块（SCAN_BLOCK 元素）groupshared 内做 bank-conflict-free Blelloch 独占扫描 → 写块内局部前缀到 CellStart，块总和到 BlockSums。
-//   ② ScanBlockSums：单线程串行扫 numBlocks 个块总和 → BlockSums 变为各块全局偏移，并写 CellStart[tableSize]=总数。（numBlocks≪tableSize，可忽略）
-//   ③ AddBlockOffsets：每元素加本块偏移，并写 Cursor=CellStart。
-// Work-efficient multi-block Blelloch scan, bit-identical to the serial PrefixSum. ① per-block exclusive scan in groupshared;
-// ② serial scan of the small block-sums; ③ add per-block offsets + write Cursor. // 並列前缀和（多ブロック）。
-groupshared int gScan[SCAN_BLOCK + (SCAN_BLOCK >> LOG_NUM_BANKS) + 1];
+// ============ 并行前缀和 ============
+// CellStart[t] = 前 t 个桶的粒子数之和，CellStart[tableSize] = 总数，与逐个累加的结果相同。每个线程组处理一块（SCAN_BLOCK 个桶）：
+//   每个线程先累加自己的 SCAN_STRIDE 个桶，组内对 128 个小计求前缀和，再从自己的起点展开写回。
+// 只有一块时（粒子约 2000 个以内）这一次派发就是最终结果；多块时再由 ScanBlockSums 算出各块的起点、AddBlockOffsets 加到后面的块上。
+// CellStart[t] = particles in the first t buckets, CellStart[tableSize] = total; same result as adding one by one. Each group handles one block (SCAN_BLOCK buckets):
+// every thread sums its SCAN_STRIDE buckets, the group prefix-sums the 128 subtotals, then each thread expands from its own offset.
+// With a single block (up to about 2000 particles) that one dispatch is the final result; otherwise ScanBlockSums computes the block offsets and AddBlockOffsets adds them to the later blocks.
+// 並列前缀和。各グループが 1 ブロックを処理し、ブロックが 1 つだけならこのディスパッチだけで完了する。
+groupshared int gScan[SCAN_THREADS];
 
 [numthreads(SCAN_THREADS,1,1)]
 void ScanInBlock(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
-    int thid = (int)gtid.x;
-    int block = (int)gid.x;
-    int baseIdx = block * SCAN_BLOCK;
+    uint thread = gtid.x;
+    int first = ((int)gid.x * SCAN_THREADS + (int)thread) * SCAN_STRIDE;
+    int last = min(first + SCAN_STRIDE, tableSize + 1);
+    int own = 0;
+    for (int a = first; a < last; a++) own += Counts[a];
+    gScan[thread] = own;
 
-    int ai = thid;
-    int bi = thid + (SCAN_BLOCK >> 1);
-    int bankA = CONFLICT_FREE_OFFSET(ai);
-    int bankB = CONFLICT_FREE_OFFSET(bi);
-    int gA = baseIdx + ai;
-    int gB = baseIdx + bi;
-    // 载入（越界补 0）。 // load (pad out-of-range with 0). // 範囲外は 0。
-    gScan[ai + bankA] = (gA < tableSize) ? Counts[gA] : 0;
-    gScan[bi + bankB] = (gB < tableSize) ? Counts[gB] : 0;
-
-    int offset = 1;
-    // 上扫（reduce）。 // up-sweep. // 上り走査。
-    for (int d = SCAN_BLOCK >> 1; d > 0; d >>= 1)
+    // 每轮把前半段的总和加到后半段上，log2(128) = 7 轮。读的那个元素本轮不会被写。 // Each round adds the lower half's total to the upper half, log2(128) = 7 rounds; the element read is never written in that round. // 各ラウンドで前半の合計を後半に加算（7 ラウンド）。
+    [unroll]
+    for (uint d = 1; d < SCAN_THREADS; d <<= 1)
     {
         GroupMemoryBarrierWithGroupSync();
-        if (thid < d)
-        {
-            int a = offset * (2 * thid + 1) - 1;
-            int b = offset * (2 * thid + 2) - 1;
-            a += CONFLICT_FREE_OFFSET(a);
-            b += CONFLICT_FREE_OFFSET(b);
-            gScan[b] += gScan[a];
-        }
-        offset <<= 1;
+        if ((thread & d) != 0) gScan[thread] += gScan[(thread & ~(d - 1)) - 1];
     }
-    // 存块总和并把末元素清 0（Blelloch 独占扫描要求）。 // save block total, then clear the last element. // ブロック和を保存し末尾を 0。
-    if (thid == 0)
+
+    if (thread == SCAN_THREADS - 1) BlockSums[gid.x] = gScan[thread];
+    int sum = gScan[thread] - own;
+    for (int t = first; t < last; t++)
     {
-        int last = (SCAN_BLOCK - 1) + CONFLICT_FREE_OFFSET(SCAN_BLOCK - 1);
-        BlockSums[block] = gScan[last];
-        gScan[last] = 0;
+        CellStart[t] = sum;
+        sum += Counts[t];
     }
-    // 下扫（down-sweep）。 // down-sweep. // 下り走査。
-    for (int d2 = 1; d2 < SCAN_BLOCK; d2 <<= 1)
-    {
-        offset >>= 1;
-        GroupMemoryBarrierWithGroupSync();
-        if (thid < d2)
-        {
-            int a = offset * (2 * thid + 1) - 1;
-            int b = offset * (2 * thid + 2) - 1;
-            a += CONFLICT_FREE_OFFSET(a);
-            b += CONFLICT_FREE_OFFSET(b);
-            int t = gScan[a];
-            gScan[a] = gScan[b];
-            gScan[b] += t;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-    // 回写块内局部独占前缀（越界不写）。 // write back local exclusive prefix. // 局所前缀を書戻し。
-    if (gA < tableSize) CellStart[gA] = gScan[ai + bankA];
-    if (gB < tableSize) CellStart[gB] = gScan[bi + bankB];
 }
 
-// 串行扫块总和（numBlocks 个）→ 各块全局偏移；并写总数到 CellStart[tableSize]。numBlocks≪tableSize，串行可忽略。
+// 各块总和 → 各块起点。块很少（一百万粒子约 500 块），单线程累加即可。 // Block totals → block offsets. Few blocks (about 500 for a million particles), so one thread is enough. // ブロック和 → 開始位置。数が少ないため 1 スレッドで十分。
 [numthreads(1,1,1)]
 void ScanBlockSums(uint3 id : SV_DispatchThreadID)
 {
-    int acc = 0;
+    int sum = 0;
     for (int b = 0; b < numBlocks; b++)
     {
         int v = BlockSums[b];
-        BlockSums[b] = acc;
-        acc += v;
+        BlockSums[b] = sum;
+        sum += v;
     }
-    CellStart[tableSize] = acc; // 总数。 // grand total. // 総数。
 }
 
-// 每元素加本块全局偏移（→ 全局独占前缀），并写 Cursor=CellStart。 // add per-block offset, write Cursor=CellStart. // ブロックオフセット加算。
+// 从第二块起加上本块的起点。 // Add the block offset, from the second block on. // 2 番目以降のブロックに開始位置を加算。
 [numthreads(NumThreads,1,1)]
 void AddBlockOffsets(uint3 id : SV_DispatchThreadID)
 {
-    int t = (int)id.x; if (t >= tableSize) return;
-    int v = CellStart[t] + BlockSums[(uint)t / (uint)SCAN_BLOCK];
-    CellStart[t] = v;
-    Cursor[t] = v;
+    int t = (int)id.x + SCAN_BLOCK; if (t > tableSize) return;
+    CellStart[t] += BlockSums[(uint)t / (uint)SCAN_BLOCK];
 }
 
-// 对拍校验（仅编辑器调度）：串行重算独占前缀，与并行结果逐元素比对，记录首个不一致到 ScanMismatch。
-// Parity check (editor-only dispatch): recompute the serial exclusive scan and compare element-by-element; record the first mismatch. // 対拍。
-[numthreads(1,1,1)]
-void PrefixVerify(uint3 id : SV_DispatchThreadID)
-{
-    ScanMismatch[0] = -1; ScanMismatch[1] = 0; ScanMismatch[2] = 0; ScanMismatch[3] = 0;
-    int acc = 0;
-    for (int t = 0; t < tableSize; t++)
-    {
-        if (CellStart[t] != acc) { ScanMismatch[0] = t; ScanMismatch[1] = acc; ScanMismatch[2] = CellStart[t]; ScanMismatch[3] = 0; return; }
-        if (Cursor[t] != acc)    { ScanMismatch[0] = t; ScanMismatch[1] = acc; ScanMismatch[2] = Cursor[t];    ScanMismatch[3] = 1; return; }
-        acc += Counts[t];
-    }
-    if (CellStart[tableSize] != acc) { ScanMismatch[0] = tableSize; ScanMismatch[1] = acc; ScanMismatch[2] = CellStart[tableSize]; ScanMismatch[3] = 2; }
-}
-
+// 顺带算出压力，Pressure 的邻居循环就不用再查材质。按排好序的次序遍历：同一线程组里的粒子挨在一起，邻居数据多半已在缓存里。
+// Also computes the pressures so Pressure's neighbor loop needs no material lookups. Walks particles in sorted order: a thread group's particles sit together, so their neighbor data is mostly cached.
+// 圧力もここで計算し、Pressure の近傍ループでマテリアルを引かずに済ませる。ソート順に走査するためキャッシュ効率が良い。
 [numthreads(NumThreads,1,1)]
 void Density(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
-    float2 pi = Predicted[i];
+    float2 pi = SortedPositions[k];
     float h2 = h * h; float c2 = SpikyPow2Coef(); float c3 = SpikyPow3Coef();
     float density = 0, nearDensity = 0;
     int budget = MaxScan;
-    int2 ci = CellCoord(pi);
-    for (int dy = -1; dy <= 1 && budget > 0; dy++)
-    for (int dx = -1; dx <= 1 && budget > 0; dx++)
+    int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
+    for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
-        int2 qc = ci + int2(dx, dy);
-        int b = HashCell(qc); int start = CellStart[b]; int end = CellStart[b + 1];
-        for (int s = start; s < end; s++)
+        int2 range = RowRange(pi, ci, column, dy, h);
+        for (int s = range.x; s < range.y; s++)
         {
-            int j = SortedSlots[s];
-            int2 jc = CellCoord(Predicted[j]);
-            if (jc.x != qc.x || jc.y != qc.y) continue;
-            float2 r = pi - Predicted[j]; float r2 = dot(r, r);
+            float2 r = pi - SortedPositions[WrapSorted(s)]; float r2 = dot(r, r);
             if (r2 >= h2) continue;
             float dist = sqrt(r2);
             density += SpikyPow2(dist, c2);
@@ -573,11 +563,14 @@ void Density(uint3 id : SV_DispatchThreadID)
             if (--budget <= 0) break;
         }
     }
-    Densities[i] = float2(density, nearDensity);
+    int i = SortedSlots[k];
+    MaterialData mat = Materials[TypeId[i]];
+    float pressure = (density - targetDensity * mat.targetDensityScale) * pressureMultiplier;
+    float nearPressure = nearDensity * nearPressureMultiplier * mat.nearPressureMultiplierScale * (0.5f + mat.cohesion);
+    SortedDensities[k] = float4(density, nearDensity, pressure, nearPressure);
+    Densities[i] = density;
 }
 
-float PressureFor(int slot) { float rho0 = targetDensity * Materials[TypeId[slot]].targetDensityScale; return (Densities[slot].x - rho0) * pressureMultiplier; }
-float NearPressureFor(int slot) { MaterialData mat = Materials[TypeId[slot]]; return Densities[slot].y * nearPressureMultiplier * mat.nearPressureMultiplierScale * (0.5f + mat.cohesion); }
 // 两个粒子完全重合时的压力方向（从 i 指向 j）：按粒子对取伪随机方向，i、j 互为反向，重合的粒子因此会分开（同 CPU 的 KernelMath.CoincidentDir）。
 // Pressure direction (i towards j) for coincident particles: pseudo-random per pair, opposite for i and j, so they separate (see CPU KernelMath.CoincidentDir).
 // 完全に重なった 2 粒子の圧力方向（i から j へ）：ペアごとの擬似乱数方向で i と j が逆向き、重なった粒子は離れる（CPU の KernelMath.CoincidentDir と同じ）。
@@ -594,80 +587,66 @@ float2 CoincidentDir(int i, int j)
 void Pressure(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
-    float2 pi = Predicted[i];
-    float densityI = Densities[i].x;
-    if (densityI <= 1e-8f) return;
-    float pressureI = PressureFor(i);
-    float nearPressureI = NearPressureFor(i);
+    int i = SortedSlots[k];
+    float2 pi = SortedPositions[k];
+    float4 di = SortedDensities[k];
     float h2 = h * h; float cd2 = DerivP2Coef(); float cd3 = DerivP3Coef();
     float2 pressureForce = 0;
     int budget = MaxScan;
-    int2 ci = CellCoord(pi);
-    for (int dy = -1; dy <= 1 && budget > 0; dy++)
-    for (int dx = -1; dx <= 1 && budget > 0; dx++)
+    int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
+    for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
-        int2 qc = ci + int2(dx, dy);
-        int b = HashCell(qc); int start = CellStart[b]; int end = CellStart[b + 1];
-        for (int s = start; s < end; s++)
+        int2 range = RowRange(pi, ci, column, dy, h);
+        for (int s = range.x; s < range.y; s++)
         {
-            int j = SortedSlots[s];
-            if (j == i) continue;
-            int2 jc = CellCoord(Predicted[j]);
-            if (jc.x != qc.x || jc.y != qc.y) continue;
-            float2 offset = Predicted[j] - pi; float r2 = dot(offset, offset);
+            int n = WrapSorted(s);
+            if (n == k) continue;
+            float2 offset = SortedPositions[n] - pi; float r2 = dot(offset, offset);
             if (r2 >= h2) continue;
             float r = sqrt(r2);
-            float2 dir = r > 1e-6f ? offset / r : CoincidentDir(i, j);
-            float densityJ = Densities[j].x; float nearJ = Densities[j].y;
-            if (densityJ <= 1e-8f || nearJ <= 1e-8f) continue;
-            float sharedP = (pressureI + PressureFor(j)) * 0.5f;
-            float sharedNear = (nearPressureI + NearPressureFor(j)) * 0.5f;
-            pressureForce += dir * DerivSpikyPow2(r, cd2) * sharedP / densityJ;
-            pressureForce += dir * DerivSpikyPow3(r, cd3) * sharedNear / nearJ;
+            float2 dir;
+            [branch] if (r > 1e-6f) dir = offset / r; else dir = CoincidentDir(i, SortedSlots[n]);
+            float4 dj = SortedDensities[n];
+            if (dj.x <= 1e-8f || dj.y <= 1e-8f) continue;
+            pressureForce += dir * DerivSpikyPow2(r, cd2) * ((di.z + dj.z) * 0.5f) / dj.x;
+            pressureForce += dir * DerivSpikyPow3(r, cd3) * ((di.w + dj.w) * 0.5f) / dj.y;
             if (--budget <= 0) break;
         }
     }
-    Velocities[i] += (pressureForce / densityI) * dt;
+    float2 v = Velocities[i];
+    if (di.x > 1e-8f) v += (pressureForce / di.x) * dt;
+    SortedVelocities[k] = v;
 }
 
+// 公式与 CPU 的 SphViscosityJob 一致：系数上限 1/(自身权重 + 邻居权重和)，超过就会发散。 // Same formula as the CPU SphViscosityJob: the factor is capped at 1/(own weight + neighbor weights); beyond that it diverges. // CPU の SphViscosityJob と同じ式。係数の上限を超えると発散する。
 [numthreads(NumThreads,1,1)]
 void Viscosity(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
-    float2 pi = Predicted[i]; float2 vi = Velocities[i];
+    int i = SortedSlots[k];
+    float2 pi = SortedPositions[k]; float2 vi = SortedVelocities[k];
     float h2 = h * h; float c6 = Poly6Coef();
     float strength = viscosityStrength + Materials[TypeId[i]].viscosity;
     float2 force = 0;
+    float weight = Poly6(0, c6);
     int budget = MaxScan;
-    int2 ci = CellCoord(pi);
-    for (int dy = -1; dy <= 1 && budget > 0; dy++)
-    for (int dx = -1; dx <= 1 && budget > 0; dx++)
+    int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
+    for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
-        int2 qc = ci + int2(dx, dy);
-        int b = HashCell(qc); int start = CellStart[b]; int end = CellStart[b + 1];
-        for (int s = start; s < end; s++)
+        int2 range = RowRange(pi, ci, column, dy, h);
+        for (int s = range.x; s < range.y; s++)
         {
-            int j = SortedSlots[s];
-            if (j == i) continue;
-            int2 jc = CellCoord(Predicted[j]);
-            if (jc.x != qc.x || jc.y != qc.y) continue;
-            float2 r = pi - Predicted[j]; float r2 = dot(r, r);
+            int n = WrapSorted(s);
+            if (n == k) continue;
+            float2 r = pi - SortedPositions[n]; float r2 = dot(r, r);
             if (r2 >= h2) continue;
-            force += (Velocities[j] - vi) * Poly6(sqrt(r2), c6);
+            float w = Poly6(sqrt(r2), c6);
+            force += (SortedVelocities[n] - vi) * w;
+            weight += w;
             if (--budget <= 0) break;
         }
     }
-    VelNext[i] = vi + force * strength * dt;
-}
-
-[numthreads(NumThreads,1,1)]
-void CopyVelocity(uint3 id : SV_DispatchThreadID)
-{
-    int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
-    Velocities[i] = VelNext[i];
+    Velocities[i] = vi + force * min(strength * dt, 1.0f / weight);
 }
 
 [numthreads(NumThreads,1,1)]
@@ -676,6 +655,46 @@ void ClearImpulse(uint3 id : SV_DispatchThreadID)
     int b = (int)id.x; if (b >= numBodies) return;
     int accBase = b * ACCUM_STRIDE;
     [unroll] for (int c = 0; c < ACCUM_STRIDE; c++) BodyAccum[accBase + c] = 0;
+}
+
+// 结算一个粒子对一个动态体的接触（该物体全部碰撞器的命中已合并），每个粒子对每个物体最多调用一次。归类与 CPU 的 SphIntegrateCollideJob.WriteContact 一致：
+//   阻力、质心：Push，或 Submerge 只碰到表面外壳层；浮力：Push 只算物体下方的（pushY<0），Submerge 算内部覆盖（全方向）；壳层覆盖：Submerge 壳层。
+//   粒子在一块碰撞器内部、又在相邻一块的壳层里时，它在整个物体的内部，不算壳层。
+// Settle one particle's contact with one dynamic body (hits on all its colliders already merged); at most once per particle and body. Roles match SphIntegrateCollideJob.WriteContact on the CPU:
+//   drag/centroid = Push, or Submerge outer shell only; buoyancy = Push below the body (pushY<0), Submerge interior (all directions); shell coverage = Submerge shell.
+//   A particle inside one piece and in the shell of the next is inside the body, not shell.
+// 1 粒子と 1 動的体の接触を集計（全コライダーの命中は統合済み、粒子・物体ごとに最大 1 回）。役割は CPU の WriteContact と同じ。
+void AddBodyContact(int body, bool push, bool shell, bool interior, float pushY, float densityFactor, float2 pos, float2 vIncoming, float pr, float density)
+{
+    if (body < 0) return;
+    if (interior) shell = false;
+    int accBase = body * ACCUM_STRIDE;
+    bool pushBelow = push && pushY < 0;
+    // 每粒子排开面积 (2r)²=4r²（定点）；Submerge 再乘密度门控：低密度粘着水滴→≈0→不计入浮力/阻尼/drag，物体照常自由下落。 // Per-particle displaced area 4r² (fixed-point), density-gated for Submerge: low-density stuck droplets → ≈0. // 排除面積（Submerge は密度ゲートを乗算）。
+    float area = 4.0 * pr * pr * volumeScale;
+    int gatedArea = (int)round(area * densityFactor);
+    int densFixed = (int)(density * impulseScale);
+    if (push || shell)
+    {
+        InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_X], (int)(vIncoming.x * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_Y], (int)(vIncoming.y * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CONTACT], 1);
+        // ⚠ 接触质心以定点 int(p·impulseScale=256) 原子累加。在「远离原点的大世界 + 高接触数 + 开启 applyTorque」时
+        // 可能溢出 int32：安全包络约 |p| · 接触数 < 2^31/256 ≈ 8.4e6（如 |p|~2000、接触数 < ~4200）。超出会让质心回绕
+        // 致力矩作用点错乱（仅 applyTorque 时有影响；速度/密度通道远更安全；CPU 浮点累加不受影响）。HLSL 无原子浮点加，
+        // 暂以定点保留；如需更大世界请减小 impulseScale 或改为相对某基准累加。 // Fixed-point centroid can overflow int32 in huge worlds with many contacts + applyTorque; safe envelope |p|·count < ~8.4e6. // 大世界+高接触+applyTorque で溢れ得る。
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_X], (int)(pos.x * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_Y], (int)(pos.y * impulseScale));
+        InterlockedAdd(BodyAccum[accBase + ACCUM_DENSITY], densFixed);
+    }
+    if (shell)
+        InterlockedAdd(BodyAccum[accBase + ACCUM_SHELL_VOLUME], gatedArea);
+    if (pushBelow || interior)
+    {
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_N], 1);
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_DENSITY], densFixed);
+        InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_VOLUME], pushBelow ? (int)round(area) : gatedArea);
+    }
 }
 
 [numthreads(NumThreads,1,1)]
@@ -702,13 +721,19 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
     float e = saturate(mat.restitution) * collisionDamping;
     // 该粒子 SPH 密度相对静止密度的比例（Submerge 壳层力的密度门控用）：孤立水滴≈0.1~0.2、自由水面≈0.5、内部≈1。 // Particle SPH density relative to rest (gate for Submerge shell force): isolated droplet ≈0.1~0.2, surface ≈0.5, interior ≈1. // 静止密度比（Submerge 密度ゲート）。
     float rho0 = targetDensity * mat.targetDensityScale;
-    float densityRatio = rho0 > 1e-6 ? Densities[i].x / rho0 : 1.0;
+    float densityRatio = rho0 > 1e-6 ? Densities[i] / rho0 : 1.0;
+
+    // 正在结算的动态体与它的命中汇总（同一物体的碰撞器在列表里相邻）。 // The dynamic body being settled and its merged hits (a body's colliders are adjacent in the list). // 集計中の動的体と命中集計。
+    int hitBody = -1;
+    bool hitPush = false, hitShell = false, hitInterior = false;
+    float hitPushY = 0, hitDensityFactor = 0;
+    float2 hitPos = 0;
 
     for (int ci = 0; ci < numColliders; ci++)
     {
         GpuCollider col = Colliders[ci];
-        // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。 // Group filter (bitmask). // グループ絞り込み（ビットマスク）。
-        if (col.matchAll == 0 && (col.groupMask & (1 << gi)) == 0) continue;
+        // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。掩码只有 32 位，更后面的组不命中。 // Group filter (bitmask; groups past the 32nd never match). // グループ絞り込み（ビットマスク、33 番目以降は不一致）。
+        if (col.matchAll == 0 && (gi >= 32 || (col.groupMask & (1 << gi)) == 0)) continue;
         // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
         float band = pr * 1.5;
         float queryR = col.colliderMode == 0 ? pr : pr + band;
@@ -759,48 +784,27 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
         }
         if (accumulateImpulse == 1 && col.dynamic == 1 && col.bodyIndex >= 0)
         {
-            // 合并累积缓冲：每体 ACCUM_STRIDE 个 int 通道（见顶部宏）。 // Merged accumulation: ACCUM_STRIDE int channels per body. // 統合累積バッファ。
-            int accBase = col.bodyIndex * ACCUM_STRIDE;
-            // 排开/壳层面积乘密度门控：低密度粘着水滴→≈0→不计入浮力/阻尼/drag，物体照常自由下落。 // Displaced/shell area ×density-gate: low-density stuck droplets → ≈0. // 排除/殻層面積×密度ゲート。
-            int volFixed = (int)(4.0 * pr * pr * impulseScale * densityFactor); // 每粒子排开面积 (2r)²=4r²（定点化、密度加权）。 // per-particle displaced area (fixed-point, density-weighted). // 排除面積。
-            int densFixed = (int)(mat.density * impulseScale);
-
-            // 归类：Push → drag(全部) + 浮力(下方接触)；Submerge 内部覆盖 → 仅浮力；Submerge 壳层 → drag + 壳层覆盖（不计浮力）。
-            // Role: Push → drag(all) + buoyancy(below-contacts); Submerge interior → buoyancy only; Submerge shell → drag + shell coverage (no buoyancy).
-            // 役割：Push、Submerge 内部=浮力のみ、Submerge 殻層=drag+殻層被覆。
-            bool isPush = col.colliderMode == 0;
-            bool interiorSub = !isPush && !submergeShell; // Submerge 内部覆盖。 // Submerge interior. // 内部。
-
-            // 入射流速 + 全向接触（drag 冲走 + 质心 + 缩放）：Push 全部、Submerge 仅壳层；内部覆盖不计入 drag（空中重叠粒子不拖住物体）。
-            // Incoming velocity + all-direction contact (drag + centroid): Push all, Submerge shell only; interior excluded from drag.
-            // 入射流速 + 接触：Push 全部、Submerge 殻層のみ。
-            if (!interiorSub)
+            // 换了物体：结算上一个。同一物体的多个碰撞器合并成一次接触，拆成几块、叠放几份都不会多算。
+            // The body changed: settle the previous one. Hits on several colliders of one body merge into a single contact, so splitting or stacking colliders never counts twice.
+            // 物体が変わったら前の分を集計。同一物体の複数コライダーへの命中は 1 回の接触にまとめる。
+            if (hitBody != col.bodyIndex)
             {
-                InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_X], (int)(vIncoming.x * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_VEL_Y], (int)(vIncoming.y * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CONTACT], 1);
-                // ⚠ 接触质心以定点 int(p·impulseScale=256) 原子累加。在「远离原点的大世界 + 高接触数 + 开启 applyTorque」时
-                // 可能溢出 int32：安全包络约 |p| · 接触数 < 2^31/256 ≈ 8.4e6（如 |p|~2000、接触数 < ~4200）。超出会让质心回绕
-                // 致力矩作用点错乱（仅 applyTorque 时有影响；速度/密度通道远更安全；CPU 浮点累加不受影响）。HLSL 无原子浮点加，
-                // 暂以定点保留；如需更大世界请减小 impulseScale 或改为相对某基准累加。 // Fixed-point centroid can overflow int32 in huge worlds with many contacts + applyTorque; safe envelope |p|·count < ~8.4e6. // 大世界+高接触+applyTorque で溢れ得る。
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_X], (int)(p.x * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_CENT_Y], (int)(p.y * impulseScale));
-                InterlockedAdd(BodyAccum[accBase + ACCUM_DENSITY], densFixed);
+                AddBodyContact(hitBody, hitPush, hitShell, hitInterior, hitPushY, hitDensityFactor, hitPos, vIncoming, pr, mat.density);
+                hitBody = col.bodyIndex;
+                hitPush = false; hitShell = false; hitInterior = false;
+                hitPushY = 0; hitDensityFactor = 0;
             }
-            // 壳层覆盖（drag/阻尼缩放用，Σ4r²）：仅 Submerge 壳层。 // Shell coverage (Σ4r², for drag/damping scale): Submerge shell only. // 殻層被覆。
-            if (submergeShell)
-                InterlockedAdd(BodyAccum[accBase + ACCUM_SHELL_VOLUME], volFixed);
-            // 浮力（排开体积）：Push 仅下方接触（n.y<0）；Submerge 内部覆盖全方向计入=被流体包裹的整体浮力（z 同时作覆盖率信号，桥接器据 z/体积 门控空中误浮）。
-            // Buoyancy (displaced volume): Push below-contacts only (n.y<0); Submerge interior all directions = whole-body buoyancy of an enveloped body (z doubles as the coverage signal; the bridge gates the airborne case by z/volume).
-            // 浮力：Push は下方接触のみ、Submerge 内部は全方向（整体浮力、z は被覆率信号兼用）。
-            if ((isPush && n.y < 0) || interiorSub)
+            hitPos = p;
+            if (col.colliderMode == 0) { hitPush = true; hitPushY += corr.y; }
+            else
             {
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_N], 1);
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_DENSITY], densFixed);
-                InterlockedAdd(BodyAccum[accBase + ACCUM_BUOY_VOLUME], volFixed);
+                if (submergeShell) hitShell = true; else hitInterior = true;
+                hitDensityFactor = max(hitDensityFactor, densityFactor);
             }
         }
     }
+
+    AddBodyContact(hitBody, hitPush, hitShell, hitInterior, hitPushY, hitDensityFactor, hitPos, vIncoming, pr, mat.density);
 
     if (!isfinite(p.x) || !isfinite(p.y)) { p = oldP; v = float2(0, 0); }
     Positions[i] = p;
@@ -910,14 +914,15 @@ float3 RgbToRyb(float3 rgb)
 void MixColor(uint3 id : SV_DispatchThreadID)
 {
     int k = (int)id.x; if (k >= numParticles) return;
-    int i = ActiveIndices[k];
+    int i = SortedSlots[k];
     float4 ci4 = Colors[i];
     MixData mi = MixDatas[TypeId[i]];
     if (mi.enabled == 0 || mi.speed <= 0) { ColorsNext[i] = ci4; return; }
     if (time - LastMixTime[i] < mi.interval) { ColorsNext[i] = ci4; return; }
 
     int gi = GroupId[i];
-    float2 pi = Positions[i]; float ri = Radii[i];
+    float2 pi = SortedPositions[k]; float ri = Radii[i];
+    float reach = ri + maxRadius;
 
     // Oklab 模式在 Lab 空间逐粒子累积；其余模式在 RGB 空间累积。
     // Oklab mode accumulates per-particle in Lab space; other modes in RGB.
@@ -927,24 +932,22 @@ void MixColor(uint3 id : SV_DispatchThreadID)
     float wsum = 0;
 
     int budget = MaxScan;
-    int2 cc = CellCoord(pi);
-    for (int dy = -1; dy <= 1 && budget > 0; dy++)
-    for (int dx = -1; dx <= 1 && budget > 0; dx++)
+    int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
+    for (int dy = -MIX_REACH; dy <= MIX_REACH && budget > 0; dy++)
     {
-        int2 qc = cc + int2(dx, dy);
-        int b = HashCell(qc); int start = CellStart[b]; int end = CellStart[b + 1];
-        for (int s = start; s < end; s++)
+        int2 range = RowRange(pi, ci, column, dy, reach);
+        for (int s = range.x; s < range.y; s++)
         {
-            int j = SortedSlots[s];
-            if (j == i) continue;
-            int2 jc = CellCoord(Positions[j]);
-            if (jc.x != qc.x || jc.y != qc.y) continue;
+            int n = WrapSorted(s);
+            if (n == k) continue;
+            float2 r = pi - SortedPositions[n]; float r2 = dot(r, r);
+            if (r2 >= reach * reach) continue;
+            int j = SortedSlots[n];
             int gj = GroupId[j];
             if (gi != gj && gi != 0 && gj != 0) continue;
             if (MixDatas[TypeId[j]].enabled == 0) continue;
             float contact = ri + Radii[j];
-            float2 r = pi - Positions[j];
-            if (dot(r, r) >= contact * contact) continue;
+            if (r2 >= contact * contact) continue;
             float4 cj = Colors[j];
             if (colorMixMode == 1) // Oklab：在 Lab 空间累积。 // Oklab: accumulate in Lab space. // Lab 空間で累積。
             {
@@ -1013,7 +1016,7 @@ void CopyColor(uint3 id : SV_DispatchThreadID)
     // first frame → snap; else EMA. Impact: generation = surfaceness × impact; F = max(F·decay, generation). // 哨兵で快照、否則 EMA。
     float3 rs = RenderScalars[i];
     int type = TypeId[i];
-    float rawD = Densities[i].x;
+    float rawD = Densities[i];
     float rawS = length(Velocities[i]);
     float prevD = rs.x; // 上一帧平滑密度（或哨兵<0）。 // previous smoothed density (or sentinel <0). // 前フレーム平滑密度。
     bool firstFrame = rs.x < 0.0;
@@ -1098,10 +1101,10 @@ bool DeadZoneInside(GpuDeadZone dz, float2 p)
 }
 
 // 销毁区域标记：落入区域且组过滤通过的活动粒子置 KillFlags[k]=slot+1（0=不销毁；求解后由 CPU 回收 slot）。
-// 写 slot 而非 1：WebGPU 异步回读时结果晚几帧才到，活动列表已变，CPU 靠它直接找到粒子。
+// 写 slot 而非 1：异步回读时结果晚几帧才到，活动列表已变，CPU 靠它直接找到粒子。
 // Dead-zone marking: active particles inside a zone (group filter passing) set KillFlags[k]=slot+1 (0 = keep; CPU recycles after solve).
-// Writing the slot (not 1) lets the WebGPU async readback, which lands frames later after the active list changed, find the particle directly.
-// 破棄領域マーキング：領域内かつグループ絞り込み通過の活動粒子に KillFlags[k]=slot+1（WebGPU 非同期回読で slot を直接特定）。
+// Writing the slot (not 1) lets an async readback, which lands frames later after the active list changed, find the particle directly.
+// 破棄領域マーキング：領域内かつグループ絞り込み通過の活動粒子に KillFlags[k]=slot+1（非同期回読で slot を直接特定）。
 [numthreads(NumThreads,1,1)]
 void DeadZoneKill(uint3 id : SV_DispatchThreadID)
 {

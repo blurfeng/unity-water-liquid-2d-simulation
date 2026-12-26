@@ -2,10 +2,13 @@ using Fs.Liquid2D.Localization;
 using Unity.Mathematics;
 using UnityEngine;
 
-// 新版 InputSystem 可用时引入命名空间。
-// Import the new InputSystem namespace when available.
-// 新しい InputSystem が利用可能な場合に名前空間をインポートします。
-#if ENABLE_INPUT_SYSTEM
+// 新版 InputSystem 可用时引入命名空间。ENABLE_INPUT_SYSTEM 只表示输入设置选了 New／Both，不保证装了包；
+// ENABLE_INPUT_SYSTEM_PACKAGE 由本程序集的 versionDefines 在装了 com.unity.inputsystem 时定义。
+// Import the new InputSystem namespace when available. ENABLE_INPUT_SYSTEM only reflects the New/Both input setting, not
+// that the package is installed; ENABLE_INPUT_SYSTEM_PACKAGE comes from this asmdef's versionDefines when it is.
+// 新しい InputSystem が利用可能な場合に名前空間をインポートします。ENABLE_INPUT_SYSTEM は入力設定のみを示し、
+// パッケージの有無は asmdef の versionDefines が定義する ENABLE_INPUT_SYSTEM_PACKAGE で判定します。
+#if ENABLE_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM_PACKAGE
 using UnityEngine.InputSystem;
 #endif
 
@@ -73,7 +76,7 @@ namespace Fs.Liquid2D
             pull = false;
             push = false;
             screenPos = Vector2.zero;
-#if ENABLE_INPUT_SYSTEM
+#if ENABLE_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM_PACKAGE
             var touchscreen = Touchscreen.current;
             if (touchscreen != null)
             {
@@ -155,11 +158,14 @@ namespace Fs.Liquid2D
             var cam = interactionCamera ? interactionCamera : Camera.main;
             if (!cam) return false;
 
-            // 将屏幕坐标转换为世界坐标（z 轴使用相机近截面距离）。
-            // Convert screen position to world space (z uses the camera near clip distance).
-            // スクリーン座標をワールド座標に変換します（z はカメラのニアクリップ面）。
-            Vector3 screenPoint = new Vector3(screenPos.x, screenPos.y, cam.nearClipPlane);
-            Vector3 world = cam.ScreenToWorldPoint(screenPoint);
+            // 世界坐标取指针射线与液体所在的 z = 0 平面的交点，透视相机也对得上。
+            // The world position is where the pointer ray meets the liquid's z = 0 plane, so perspective cameras work too.
+            // ワールド座標はポインターのレイと液体の z = 0 平面の交点（透視カメラにも対応）。
+            Ray ray = cam.ScreenPointToRay(screenPos);
+            if (Mathf.Abs(ray.direction.z) < 1e-6f) return false;
+            float distance = -ray.origin.z / ray.direction.z;
+            if (distance < 0f && !cam.orthographic) return false; // 透视相机背对这个平面。 // Perspective camera facing away. // 透視カメラが平面の反対を向いている。
+            Vector3 world = ray.GetPoint(distance);
 
 #if UNITY_EDITOR
             // 缓存供 OnDrawGizmos 使用，z 归零对齐 2D 场景。

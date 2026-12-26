@@ -43,9 +43,9 @@ namespace Fs.Liquid2D
 
         [Header("Advanced")]
         [SerializeField, LocalizationTooltip(
-             "切向（旋流）强度。大于 0 逆时针、小于 0 顺时针、0 为纯径向。用于主动制造可控的漩涡/涡流效果。",
-             "Tangential (swirl) strength. Greater than 0 = counterclockwise, less than 0 = clockwise, 0 = pure radial. Use to intentionally create controllable vortex/whirlpool effects.",
-             "接線（旋流）強度。0より大きいと反時計回り、0より小さいと時計回り、0で純径方向。渦/旋流効果を能動的に作ります。")]
+             "切向（旋流）强度。大于 0 顺时针、小于 0 逆时针、0 为纯径向。用于主动制造可控的漩涡/涡流效果。",
+             "Tangential (swirl) strength. Greater than 0 = clockwise, less than 0 = counterclockwise, 0 = pure radial. Use to intentionally create controllable vortex/whirlpool effects.",
+             "接線（旋流）強度。0より大きいと時計回り、0より小さいと反時計回り、0で純径方向。渦/旋流効果を能動的に作ります。")]
         private float swirlStrength;
 
         [SerializeField, Range(0f, 1f), LocalizationTooltip(
@@ -80,7 +80,7 @@ namespace Fs.Liquid2D
         /// <summary>速度衰减系数。 // Velocity damping. // 速度減衰係数。</summary>
         public float VelocityDamping { get => velocityDamping; set => velocityDamping = Mathf.Clamp01(value); }
 
-        /// <summary>切向（旋流）强度（&gt;0 逆时针，&lt;0 顺时针）。 // Tangential swirl strength (&gt;0 CCW, &lt;0 CW). // 旋流強度。</summary>
+        /// <summary>切向（旋流）强度（&gt;0 顺时针，&lt;0 逆时针）。 // Tangential swirl strength (&gt;0 CW, &lt;0 CCW). // 旋流強度。</summary>
         public float SwirlStrength { get => swirlStrength; set => swirlStrength = value; }
 
         /// <summary>力场内重力衰减（0~1）。 // Gravity attenuation inside field (0~1). // 力場内重力減衰。</summary>

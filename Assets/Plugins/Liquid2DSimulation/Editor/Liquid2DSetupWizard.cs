@@ -25,8 +25,10 @@ namespace Fs.Liquid2D.Editor
         {
             public MessageType Type;
             public string Message;
-            public string FixLabel;
+            public System.FormattableString FixLabel;
             public System.Action Fix;
+            // Not part of "Fix All": it changes something the user may have set on purpose.
+            public bool Manual;
         }
 
 #if UNITY_6000_0_OR_NEWER
@@ -62,9 +64,9 @@ namespace Fs.Liquid2D.Editor
         private void OnGUI()
         {
             EditorGUILayout.HelpBox(L(
-                "检查当前项目的流体渲染配置。有「修复」按钮的项可以一键修复，执行前会列出将要修改的内容，确认后才执行。相机和 Volume 只检查当前打开的场景。",
-                "Checks this project's liquid rendering setup. Items with a Fix button can be fixed in one click; the changes are listed for your confirmation first. Cameras and Volumes are checked in the open scenes only.",
-                "このプロジェクトの流体描画設定をチェックします。「修正」ボタンのある項目はワンクリックで修正でき、実行前に変更内容を確認します。カメラと Volume は開いているシーンのみチェックします。"),
+                "检查当前项目的流体渲染配置。有「修复」按钮的项可以一键修复，执行前会列出将要修改的内容，确认后才执行。相机和停用的 Feature 要逐个修复，「全部修复」不改它们。相机和 Volume 只检查当前打开的场景。",
+                "Checks this project's liquid rendering setup. Items with a Fix button can be fixed in one click; the changes are listed for your confirmation first. Cameras and disabled Features are fixed one at a time: \"Fix All\" leaves them alone. Cameras and Volumes are checked in the open scenes only.",
+                "このプロジェクトの流体描画設定をチェックします。「修正」ボタンのある項目はワンクリックで修正でき、実行前に変更内容を確認します。カメラと無効な Feature は一つずつ修正します（「すべて修正」の対象外）。カメラと Volume は開いているシーンのみチェックします。"),
                 MessageType.None);
 
             // Scene changes made in Play mode would be lost on exit.
@@ -94,7 +96,7 @@ namespace Fs.Liquid2D.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button(L("重新检查", "Refresh", "再チェック"))) Scan();
-                var fixes = _checks.FindAll(c => c.Fix != null);
+                var fixes = _checks.FindAll(c => c.Fix != null && !c.Manual);
                 using (new EditorGUI.DisabledScope(playing || fixes.Count == 0))
                 {
                     if (GUILayout.Button(L("全部修复", "Fix All", "すべて修正"))) toApply = fixes;
@@ -110,11 +112,10 @@ namespace Fs.Liquid2D.Editor
 
         private void Apply(List<Check> checks)
         {
-            string list = "• " + string.Join("\n• ", checks.Select(c => c.FixLabel));
-            if (!EditorUtility.DisplayDialog(Title, string.Format(L(
-                        "将进行以下修改：\n\n{0}\n\n项目设置和资源会立即保存；场景里的修改需要你自己保存。",
-                        "The following changes will be made:\n\n{0}\n\nProject settings and assets are saved immediately; save scene changes yourself.",
-                        "次の変更を行います：\n\n{0}\n\nプロジェクト設定とアセットはすぐに保存されます。シーンの変更はご自身で保存してください。"), list),
+            if (!EditorUtility.DisplayDialog(Title, DialogText(
+                        DialogLine(L("将进行以下修改：\n{0}", "The following changes will be made:\n{0}", "次の変更を行います：\n{0}"), checks.ConvertAll(c => c.FixLabel)),
+                        DialogLine(L("项目设置和资源会立即保存；场景里的修改需要你自己保存。", "Project settings and assets are saved immediately; save scene changes yourself.",
+                            "プロジェクト設定とアセットはすぐに保存されます。シーンの変更はご自身で保存してください。"))),
                     L("执行", "Apply", "実行"), L("取消", "Cancel", "キャンセル")))
                 return;
 
@@ -124,9 +125,9 @@ namespace Fs.Liquid2D.Editor
             Repaint();
         }
 
-        private void Add(MessageType type, string message, string fixLabel = null, System.Action fix = null)
+        private void Add(MessageType type, string message, System.FormattableString fixLabel = null, System.Action fix = null, bool manual = false)
         {
-            _checks.Add(new Check { Type = type, Message = message, FixLabel = fixLabel, Fix = fix });
+            _checks.Add(new Check { Type = type, Message = message, FixLabel = fixLabel, Fix = fix, Manual = manual });
         }
 
         private void Scan()
@@ -143,10 +144,11 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
             Add(MessageType.None, "✓ " + string.Format(L("URP 资产：{0}", "URP asset: {0}", "URP アセット：{0}"), urpAsset.name));
-            CheckQualityLevels(urpAsset);
+            var liquidTags = SceneLiquidTags();
+            CheckQualityLevels(urpAsset, liquidTags);
 
             var renderers = GetRendererDataArray(urpAsset, out int defaultIndex);
-            int liquidIndex = FindLiquidRendererIndex(renderers, defaultIndex);
+            int liquidIndex = FindLiquidRendererIndexForScene(renderers, defaultIndex);
             if (liquidIndex < 0)
             {
                 Add(MessageType.Error, string.Format(L(
@@ -169,8 +171,16 @@ namespace Fs.Liquid2D.Editor
                 ? L("（会一并创建缺少的渲染层）", " (also creates the missing rendering layers)", "（不足しているレンダリングレイヤーも作成）")
                 : "";
             CheckFeatures(liquidRenderer, layersReady, layerNote);
+            // With no Feature at all, CheckFeatures has already said so.
+            var missingTags = HasLiquidFeature(liquidRenderer) ? MissingTags(urpAsset, liquidTags) : new List<string>();
+            if (missingTags.Count > 0)
+                Add(MessageType.Warning, string.Format(L(
+                    "打开的场景里有喷射器使用 NameTag 为 {0} 的液体，但 {1} 上没有同名的 Liquid2DFeature，这些液体不会被渲染。请在 {1} 上添加同名的 Liquid2DFeature，或改描述符的 NameTag。",
+                    "Spawners in the open scenes use liquids with NameTag {0}, but {1} has no Liquid2DFeature with that NameTag, so those liquids are not rendered. Add one to {1}, or change the descriptor's NameTag.",
+                    "開いているシーンのスポナーが NameTag {0} の液体を使っていますが、{1} に同名の Liquid2DFeature がないため描画されません。{1} に同名の Liquid2DFeature を追加するか、記述子の NameTag を変更してください。"),
+                    string.Join(", ", missingTags), liquidRenderer.name));
             CheckCameras(renderers, defaultIndex, liquidIndex);
-            CheckVolumes(layersReady, layerNote);
+            CheckVolumes();
 
             Add(MessageType.Info, string.Format(L(
                 "还需要手动做：给阻挡物的 SpriteRenderer → Additional Settings → Rendering Layer Mask 勾选 {0}，遮挡物勾选 {1}。要在物理上挡住流体，还需要加 Liquid2DCollider。",
@@ -179,10 +189,11 @@ namespace Fs.Liquid2D.Editor
                 ObstructorLayerName, OccluderLayerName));
         }
 
-        private void CheckQualityLevels(RenderPipelineAsset current)
+        private void CheckQualityLevels(RenderPipelineAsset current, List<string> liquidTags)
         {
             var others = new List<string>();
             var configured = new List<string>();
+            var untagged = new List<string>();
             var levels = QualitySettings.names;
             for (int i = 0; i < levels.Length; i++)
             {
@@ -190,13 +201,23 @@ namespace Fs.Liquid2D.Editor
                 if (!asset) asset = GraphicsSettings.defaultRenderPipeline;
                 if (asset == current) continue;
                 // Levels already set up by an earlier run on that level no longer warn, so the warning can be cleared.
-                (IsConfigured(asset as UniversalRenderPipelineAsset) ? configured : others).Add(levels[i]);
+                var urp = asset as UniversalRenderPipelineAsset;
+                if (!IsConfigured(urp)) { others.Add(levels[i]); continue; }
+                var missing = MissingTags(urp, liquidTags);
+                if (missing.Count == 0) configured.Add(levels[i]);
+                else untagged.Add($"{levels[i]} ({asset.name}): {string.Join(", ", missing)}");
             }
             if (configured.Count > 0)
                 Add(MessageType.None, "✓ " + string.Format(L(
                     "质量等级 {0} 的渲染管线资产已配置好 Liquid2DFeature",
                     "Quality level(s) {0}: their render pipeline asset already has Liquid2DFeature set up",
                     "品質レベル {0} のレンダーパイプラインアセットは Liquid2DFeature 設定済み"), string.Join(", ", configured)));
+            if (untagged.Count > 0)
+                Add(MessageType.Warning, string.Format(L(
+                    "这些质量等级缺少打开的场景里用到的液体的 Liquid2DFeature，切到这些等级（或在用它们的平台上）看不到对应的液体。请给相机在这些等级下使用的 Renderer 添加同 NameTag 的 Liquid2DFeature：\n{0}",
+                    "These quality levels lack a Liquid2DFeature for liquids used in the open scenes, so those liquids are invisible on these levels (and on platforms that use them). Add Liquid2DFeatures with these NameTags to the renderers that the cameras use on these levels:\n{0}",
+                    "次の品質レベルには、開いているシーンで使う液体の Liquid2DFeature がなく、そのレベル（およびそれを使うプラットフォーム）では液体が表示されません。これらのレベルでカメラが使う Renderer に同じ NameTag の Liquid2DFeature を追加してください：\n{0}"),
+                    string.Join("\n", untagged)));
             if (others.Count == 0) return;
 
             Add(MessageType.Warning, string.Format(L(
@@ -206,7 +227,7 @@ namespace Fs.Liquid2D.Editor
                 string.Join(", ", others), current.name));
         }
 
-        // Same bar CheckFeatures sets for the current asset: its liquid renderer has a Liquid2DFeature with no Nothing mask.
+        // Same bar CheckFeatures sets for the current asset: its liquid renderer has enabled Liquid2DFeatures with no Nothing mask.
         private static bool IsConfigured(UniversalRenderPipelineAsset asset)
         {
             if (!asset) return false;
@@ -214,7 +235,52 @@ namespace Fs.Liquid2D.Editor
             int index = FindLiquidRendererIndex(renderers, defaultIndex);
             if (index < 0) return false;
             var features = renderers[index].rendererFeatures.OfType<Liquid2DFeature>().ToList();
-            return features.Count > 0 && features.All(f => f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null);
+            return features.Count > 0 && features.All(f => f.isActive && (f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null));
+        }
+
+        // NameTags of the liquids the spawners in the open scenes use. Untagged liquid is drawn by every Feature, so it is left out.
+        private static List<string> SceneLiquidTags()
+        {
+            var tags = new List<string>();
+            void Add(Liquid2DParticleDescriptor descriptor)
+            {
+                string tag = descriptor ? descriptor.RenderSettings?.NameTag : null;
+                if (!string.IsNullOrEmpty(tag) && !tags.Contains(tag)) tags.Add(tag);
+            }
+
+            foreach (var spawner in FindObjectsByType<Liquid2DSpawner>(FindObjectsSortMode.None))
+                foreach (var config in spawner.LiquidParticles)
+                    Add(config?.Descriptor);
+            foreach (var spawner in FindObjectsByType<Liquid2DRegionSpawner>(FindObjectsSortMode.None))
+            {
+                using var so = new SerializedObject(spawner);
+                var regions = so.FindProperty("spawnRegions");
+                for (int i = 0; i < regions.arraySize; i++)
+                {
+                    // Same choice as Liquid2DRegionSpawner.ResolveConfigs: the region's own list if overridden and not empty, else the shared one.
+                    var region = regions.GetArrayElementAtIndex(i);
+                    var list = region.FindPropertyRelative(nameof(Liquid2DSpawnRegion.Particles));
+                    if (!region.FindPropertyRelative(nameof(Liquid2DSpawnRegion.OverrideParticles)).boolValue || list.arraySize == 0) list = so.FindProperty("particles");
+                    for (int j = 0; j < list.arraySize; j++)
+                        Add(list.GetArrayElementAtIndex(j).FindPropertyRelative(nameof(Liquid2DParticleConfig.Descriptor)).objectReferenceValue as Liquid2DParticleDescriptor);
+                }
+            }
+            return tags;
+        }
+
+        // The tags with no Liquid2DFeature on a renderer the open scenes' cameras use with this asset. The current asset's liquid renderer counts
+        // too: a camera that does not use it is reported on its own.
+        // Unticked Features count as present here: they are reported on their own.
+        private static List<string> MissingTags(UniversalRenderPipelineAsset asset, List<string> tags)
+        {
+            var renderers = GetRendererDataArray(asset, out int defaultIndex);
+            var inUse = new HashSet<int>();
+            foreach (var camera in FindObjectsByType<Camera>(FindObjectsSortMode.None))
+                if (TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) inUse.Add(index);
+            if (inUse.Count == 0 || asset == GetCurrentUrpAsset()) inUse.Add(FindLiquidRendererIndex(renderers, defaultIndex));
+            var present = inUse.Where(i => i >= 0 && i < renderers.Length && renderers[i])
+                .SelectMany(i => renderers[i].rendererFeatures.OfType<Liquid2DFeature>()).Select(f => f.NameTag).ToList();
+            return tags.Where(t => !present.Contains(t)).ToList();
         }
 
         // Returns whether both liquid layers exist or can be created, i.e. whether mask fixes can be offered.
@@ -260,7 +326,7 @@ namespace Fs.Liquid2D.Editor
                         "Missing rendering layer(s) {0}. The samples and Liquid2DFeature use them to mark obstructors and occluders; unnamed layers cannot be picked in the Inspector (they show as Unnamed Layer).",
                         "レンダリングレイヤー {0} がありません。サンプルと Liquid2DFeature は障害物・遮蔽物の指定に使います。名前のないレイヤーは Inspector で選べません（Unnamed Layer と表示）。"),
                         string.Join(", ", missing.Select(l => l.Name))),
-                    string.Format(L("在 {0} 中创建渲染层：{1}", "Create rendering layer(s) in {0}: {1}", "{0} にレンダリングレイヤーを作成：{1}"),
+                    DialogLine(L("在 {0} 中创建渲染层：{1}", "Create rendering layer(s) in {0}: {1}", "{0} にレンダリングレイヤーを作成：{1}"),
                         _layerSettingsLocation, string.Join(", ", missing.Select(Describe))),
                     () => EnsureLiquidRenderingLayers(true, out _, out _));
             }
@@ -276,11 +342,11 @@ namespace Fs.Liquid2D.Editor
                     string.Format(L("{0} 上没有 Liquid2DFeature，流体不会被渲染。", "{0} has no Liquid2DFeature, so liquid is not rendered.",
                         "{0} に Liquid2DFeature がないため、流体が描画されません。"), renderer.name),
                     layersReady
-                        ? string.Format(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」，阻挡层 {1}，遮挡层 {2}）",
+                        ? DialogLine(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」，阻挡层 {1}，遮挡层 {2}）",
                             "Add a Liquid2DFeature to {0} (NameTag \"Liquid2D\", obstructor layer {1}, occluder layer {2})",
-                            "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」、障害物レイヤー {1}、遮蔽レイヤー {2}）"),
-                            renderer.name, ObstructorLayerName, OccluderLayerName) + layerNote
-                        : string.Format(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」）",
+                            "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」、障害物レイヤー {1}、遮蔽レイヤー {2}）") + layerNote,
+                            renderer.name, ObstructorLayerName, OccluderLayerName)
+                        : DialogLine(L("在 {0} 上添加 Liquid2DFeature（NameTag「Liquid2D」）",
                             "Add a Liquid2DFeature to {0} (NameTag \"Liquid2D\")", "{0} に Liquid2DFeature を追加（NameTag「Liquid2D」）"),
                             renderer.name),
                     () =>
@@ -291,10 +357,11 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
 
+            CheckDisabledFeatures(renderer);
             foreach (var feature in features)
             {
                 var settings = feature.RenderFeatureSettings;
-                if (settings == null) continue;
+                if (!feature.isActive || settings == null) continue;
 
                 string emptyMasks = DescribeEmptyMasks(settings);
                 if (emptyMasks == null)
@@ -312,9 +379,27 @@ namespace Fs.Liquid2D.Editor
                         "Liquid2DFeature \"{0}\" has an obstructor or occluder mask set to Nothing, so those objects will not block or cover the liquid.",
                         "Liquid2DFeature「{0}」の障害物または遮蔽マスクが Nothing のため、該当オブジェクトが流体を遮ったり覆ったりしません。"),
                         feature.NameTag),
-                    string.Format(L("设置 Liquid2DFeature「{0}」：{1}", "Set on Liquid2DFeature \"{0}\": {1}", "Liquid2DFeature「{0}」に設定：{1}"),
-                        feature.NameTag, emptyMasks) + layerNote,
+                    DialogLine(L("设置 Liquid2DFeature「{0}」：", "Set on Liquid2DFeature \"{0}\": ", "Liquid2DFeature「{0}」に設定：") + emptyMasks + layerNote, feature.NameTag),
                     () => FillEmptyMasks(feature, settings));
+            }
+        }
+
+        private void CheckDisabledFeatures(ScriptableRendererData renderer)
+        {
+            foreach (var feature in renderer.rendererFeatures.OfType<Liquid2DFeature>().Where(f => !f.isActive))
+            {
+                Add(MessageType.Warning,
+                    string.Format(L("{1} 上的 Liquid2DFeature「{0}」被取消了勾选，它的流体不会被渲染。",
+                        "Liquid2DFeature \"{0}\" on {1} is unticked, so its liquid is not rendered.",
+                        "{1} の Liquid2DFeature「{0}」のチェックが外れているため、その流体は描画されません。"), feature.NameTag, renderer.name),
+                    DialogLine(L("勾选 {1} 上的 Liquid2DFeature「{0}」", "Enable Liquid2DFeature \"{0}\" on {1}",
+                        "{1} の Liquid2DFeature「{0}」を有効にする"), feature.NameTag, renderer.name),
+                    () =>
+                    {
+                        Undo.RecordObject(feature, "Enable Liquid2DFeature");
+                        feature.SetActive(true);
+                        EditorUtility.SetDirty(feature);
+                    }, manual: true);
             }
         }
 
@@ -325,20 +410,17 @@ namespace Fs.Liquid2D.Editor
             int targetIndex = liquidIndex == defaultIndex ? -1 : liquidIndex;
             var cameras = FindObjectsByType<Camera>(FindObjectsSortMode.None);
             var ok = new List<string>();
+            // Renderers already checked for disabled features (the liquid renderer is done in CheckFeatures).
+            var checkedRenderers = new HashSet<ScriptableRendererData> { liquidRenderer };
 
             foreach (var camera in cameras)
             {
-                var data = camera.GetComponent<UniversalAdditionalCameraData>();
-                // Overlay cameras draw on top of a base camera and are not given the liquid renderer.
-                if (data && data.renderType != CameraRenderType.Base) continue;
-
-                int index = data ? new SerializedObject(data).FindProperty("m_RendererIndex")?.intValue ?? -1 : -1;
-                // URP falls back to the default renderer for -1 and for invalid indices.
-                if (index < 0 || index >= renderers.Length || !renderers[index]) index = defaultIndex;
+                if (!TryGetCameraRendererIndex(camera, renderers, defaultIndex, out int index)) continue;
                 var renderer = index >= 0 && index < renderers.Length ? renderers[index] : null;
                 if (index == liquidIndex || HasLiquidFeature(renderer))
                 {
                     ok.Add(camera.name);
+                    if (renderer && checkedRenderers.Add(renderer)) CheckDisabledFeatures(renderer);
                     continue;
                 }
 
@@ -348,9 +430,9 @@ namespace Fs.Liquid2D.Editor
                         "Camera \"{0}\" uses renderer {1}, which has no Liquid2DFeature, so it will not show liquid.",
                         "カメラ「{0}」が使う Renderer {1} に Liquid2DFeature がないため、流体が映りません。"),
                         camera.name, renderer ? renderer.name : "-"),
-                    string.Format(L("把相机「{0}」的 Renderer 改为 {1}", "Set the renderer of camera \"{0}\" to {1}",
+                    DialogLine(L("把相机「{0}」的 Renderer 改为 {1}", "Set the renderer of camera \"{0}\" to {1}",
                         "カメラ「{0}」の Renderer を {1} に変更"), camera.name, liquidRenderer.name),
-                    () => SetCameraRenderer(camera, targetIndex));
+                    () => SetCameraRenderer(camera, targetIndex), manual: true);
             }
 
             if (cameras.Length == 0)
@@ -364,7 +446,7 @@ namespace Fs.Liquid2D.Editor
             }
         }
 
-        private void CheckVolumes(bool layersReady, string layerNote)
+        private void CheckVolumes()
         {
             var featureTags = GetAllFeatureNameTags();
             var seen = new HashSet<Liquid2DVolume>();
@@ -372,7 +454,7 @@ namespace Fs.Liquid2D.Editor
             foreach (var volume in FindObjectsByType<Volume>(FindObjectsSortMode.None))
             {
                 var profile = volume.sharedProfile;
-                // Only an active component with an overridden data list replaces Feature settings (Liquid2DPass.UpdateSettings).
+                // Only an active component with an overridden data list replaces Feature settings (Liquid2DVolume.ResolveSettings).
                 if (!profile || !profile.TryGet<Liquid2DVolume>(out var component) || !seen.Add(component) || !component.active ||
                     (component.IsActive.overrideState && !component.IsActive.value) ||
                     !component.Liquid2DVolumeDataList.overrideState || component.Liquid2DVolumeDataList.value == null)
@@ -389,28 +471,9 @@ namespace Fs.Liquid2D.Editor
                             "The Liquid2D entry with NameTag \"{1}\" in Volume Profile \"{0}\" matches no Liquid2DFeature and has no effect.",
                             "Volume Profile「{0}」の NameTag「{1}」の Liquid2D エントリは、対応する Liquid2DFeature がないため効果がありません。"),
                             profile.name, entry.NameTag));
-                        continue;
                     }
-
-                    string emptyMasks = DescribeEmptyMasks(entry);
-                    if (emptyMasks == null || !layersReady) continue;
-
-                    Add(MessageType.Warning,
-                        string.Format(L(
-                            "Volume Profile「{0}」里「{1}」条目的阻挡或遮挡层掩码为 Nothing。条目生效时会连同掩码一起覆盖 Feature 的设置，阻挡物、遮挡物随之失效。",
-                            "The \"{1}\" entry in Volume Profile \"{0}\" has an obstructor or occluder mask set to Nothing. While active, the entry overrides the Feature's settings including the masks, so obstructors / occluders stop working.",
-                            "Volume Profile「{0}」のエントリ「{1}」の障害物または遮蔽マスクが Nothing です。エントリが有効な間はマスクを含めて Feature の設定を上書きするため、障害物・遮蔽物が効かなくなります。"),
-                            profile.name, entry.NameTag),
-                        string.Format(L("设置 Volume Profile「{0}」的「{1}」条目：{2}", "Set on the \"{1}\" entry of Volume Profile \"{0}\": {2}",
-                            "Volume Profile「{0}」のエントリ「{1}」に設定：{2}"), profile.name, entry.NameTag, emptyMasks) + layerNote,
-                        () => FillEmptyMasks(component, entry));
                 }
             }
-        }
-
-        private static bool HasLiquidFeature(ScriptableRendererData rendererData)
-        {
-            return rendererData && rendererData.rendererFeatures.Exists(f => f is Liquid2DFeature);
         }
 
         // "Field → layer" for each mask that is Nothing; null when both are set (masks on other layers are kept as intentional).

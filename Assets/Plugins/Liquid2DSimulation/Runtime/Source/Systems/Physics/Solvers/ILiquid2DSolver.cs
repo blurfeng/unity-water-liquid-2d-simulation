@@ -149,11 +149,32 @@ namespace Fs.Liquid2D
         public int DynamicBodyCount;
 
         /// <summary>
+        /// 各动态体的力接收者（下标即动态体序号）。异步回读的结果晚几帧才到，求解器靠它把结果对回原来的刚体。
+        /// Force receivers of the dynamic bodies (the index is the body index). Async readbacks land a few frames late; the solver uses these to match results to the right bodies.
+        /// 各動的体の力レシーバー（添字＝動的体番号）。非同期回読の結果を元の剛体に対応付けるために使用。
+        /// </summary>
+        public System.Collections.Generic.List<ILiquid2DForceReceiver> DynamicReceivers;
+
+        /// <summary>
         /// GPU 模式：自上次 Step 以来新生成的粒子 slot 列表（供 GPU 增量上传到常驻缓冲）。CPU 模式忽略。
         /// GPU mode: slots spawned since the last Step (for incremental upload into resident GPU buffers). Ignored on CPU.
         /// GPU モード：前回 Step 以降に生成された slot リスト（常駐バッファへの増分アップロード用）。
         /// </summary>
         public System.Collections.Generic.List<int> GPUPendingSpawns;
+
+        /// <summary>
+        /// GPU 模式：自上次 Step 以来被 <see cref="Liquid2DSimulation.SetColor"/> 改过颜色的 slot（颜色在 store 里）。CPU 模式忽略。
+        /// GPU mode: slots recolored by <see cref="Liquid2DSimulation.SetColor"/> since the last Step (the colors are in the store). Ignored on CPU.
+        /// GPU モード：前回 Step 以降に <see cref="Liquid2DSimulation.SetColor"/> で色が変わった slot（色は store にある）。CPU では無視。
+        /// </summary>
+        public System.Collections.Generic.HashSet<int> GPUPendingRecolors;
+
+        /// <summary>
+        /// GPU 模式：异步回读销毁标记与刚体受力，见 <see cref="Liquid2DSimulation.GpuAsyncReadback"/>；此时不填 <see cref="KillFlags"/>，要回收的粒子晚几帧由求解器另行给出。CPU 模式忽略。
+        /// GPU mode: read kill flags and body forces back asynchronously, see <see cref="Liquid2DSimulation.GpuAsyncReadback"/>; <see cref="KillFlags"/> is then left empty and the solver hands over the particles to recycle a few frames later. Ignored on CPU.
+        /// GPU モード：破棄フラグと剛体への力を非同期で回読。その場合 <see cref="KillFlags"/> は設定されず、回収する粒子は数フレーム後にソルバーから渡される。CPU では無視。
+        /// </summary>
+        public bool GPUAsyncReadback;
     }
 
     /// <summary>

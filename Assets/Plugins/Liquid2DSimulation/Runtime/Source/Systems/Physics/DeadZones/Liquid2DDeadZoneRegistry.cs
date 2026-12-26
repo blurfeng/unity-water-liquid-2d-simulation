@@ -56,6 +56,8 @@ namespace Fs.Liquid2D
 
                 var shape = new Liquid2DColliderData();
                 z.Fill(ref shape, _pointScratch);
+                // 顶点不足的多边形没有内部，Bounds 模式下会把全部液体当成在外面。 // A polygon with too few points has no inside; in Bounds mode all liquid would count as outside. // 頂点不足の多角形には内側がなく、Bounds モードでは全液体が外側扱いになります。
+                if (shape.Shape == Liquid2DColliderShape.Polygon && shape.PointCount < 3) continue;
 
                 string tag = z.NameTag;
                 bool matchAll = string.IsNullOrEmpty(tag);

@@ -91,7 +91,7 @@ namespace Fs.Liquid2D
         public bool BoundsMode => boundsMode;
 
         private float2 WorldCenter => new float2(_cachedTransform.position.x, _cachedTransform.position.y);
-        private float ZRotationRadians => _cachedTransform.eulerAngles.z * Mathf.Deg2Rad;
+        private float ZRotationRadians => Liquid2DCollider.PlanarAngle(_cachedTransform);
 
         private void OnEnable()
         {

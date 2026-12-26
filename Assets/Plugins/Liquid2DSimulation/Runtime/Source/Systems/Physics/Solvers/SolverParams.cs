@@ -51,7 +51,7 @@ namespace Fs.Liquid2D
         /// <summary>预测位置系数（predicted = pos + v·predictionFactor，SebLague 取固定 1/120）。 // Prediction factor (fixed 1/120 in reference). // 予測係数。</summary>
         public float PredictionFactor;
 
-        /// <summary>子步进数（每个固定步细分）。 // Substeps per fixed step. // サブステップ数。</summary>
+        /// <summary>子步进数（每个固定步细分），默认步长下至少用 2。 // Substeps per fixed step; use at least 2 at the default timestep. // サブステップ数。既定ステップでは 2 以上。</summary>
         public int Substeps;
 
         /// <summary>

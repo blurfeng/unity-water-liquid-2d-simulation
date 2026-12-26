@@ -79,7 +79,7 @@ namespace Fs.Liquid2D
             "生成区域列表。每个区域可独立配置粒子类型，位置为相对于本 Transform 的偏移。",
             "Spawn region list. Each region can independently configure particle types; position is an offset from this Transform.",
             "スポーン領域リスト。各領域で粒子タイプを個別設定でき、位置はこのTransformからのオフセットです。")]
-        private List<Liquid2DSpawnRegion> spawnRegions;
+        private List<Liquid2DSpawnRegion> spawnRegions = new List<Liquid2DSpawnRegion>();
 
 #if UNITY_EDITOR
         [Space]
@@ -120,9 +120,9 @@ namespace Fs.Liquid2D
         #region 公开方法 Public Methods 公開メソッド
 
         /// <summary>
-        /// 立即用粒子填满所有区域（已有存活粒子的 slot 不重复生成）。
-        /// Immediately fill all regions with particles (existing alive slots are not re-spawned).
-        /// すべての領域を粒子で即座に充填します（既存の生存スロットは再生成されません）。
+        /// 立即用粒子填满所有区域。区域里还有本组件生成的存活粒子时只补差额，从上方的格子补起。
+        /// Immediately fill all regions with particles. Where particles this component spawned are still alive, only the difference is added, starting from the upper grid cells.
+        /// すべての領域を粒子で即座に充填します。このコンポーネントが生成した粒子が生きている場合は不足分だけを、上側のマスから追加します。
         /// </summary>
         public void Spawn()
         {
@@ -204,6 +204,7 @@ namespace Fs.Liquid2D
         {
             _refillInterval = refillFlowRate > 0f ? 1f / refillFlowRate : float.MaxValue;
 
+            EnsureHandleArrays(); // 只开 Refill、不在启动时填充时也要有目标数。 // Refill needs targets even without spawn-on-start. // 補充のみの場合も目標数が必要。
             if (spawnOnStart)
                 Spawn();
         }
@@ -242,7 +243,7 @@ namespace Fs.Liquid2D
                 for (int i = 0; i < regionCount; i++)
                 {
                     int target = _regionTargetCount[i];
-                    if (target <= 0) continue;
+                    if (target <= 0 || !CanRefill(i, sim)) continue;
                     float ratio = (float)_regionHandles[i].Count / target;
                     if (ratio < lowestRatio)
                     {
@@ -273,7 +274,23 @@ namespace Fs.Liquid2D
             _regionHandles = new List<Liquid2DParticleHandle>[count];
             _regionTargetCount = new int[count];
             for (int i = 0; i < count; i++)
+            {
                 _regionHandles[i] = new List<Liquid2DParticleHandle>();
+                var grid = CalculateGridSize(spawnRegions[i].Size, spawnDensity);
+                _regionTargetCount[i] = grid.x * grid.y;
+            }
+        }
+
+        // 区域里还有没到 MaxParticlesPerTag 的标签才补充，否则每补一个就淘汰一个最旧的，液面一直闪。
+        // Refill only while some tag of the region is below MaxParticlesPerTag; otherwise every refill evicts the oldest one and the surface keeps flickering.
+        // タグが MaxParticlesPerTag 未満の場合のみ補充します（そうしないと最古の粒子が淘汰され続けて水面がちらつく）。
+        private bool CanRefill(int idx, Liquid2DSimulation sim)
+        {
+            var configs = ResolveConfigs(spawnRegions[idx]);
+            if (configs == null) return false;
+            foreach (var c in configs) // 多项时权重 0 永远抽不到。 // With several items, weight 0 is never picked. // 複数の場合、重み 0 は選ばれません。
+                if (c != null && c.Descriptor && (c.Weight > 0 || configs.Count == 1) && !sim.IsTagFull(c.Descriptor)) return true;
+            return false;
         }
 
         private void FillRegion(int idx, Liquid2DSimulation sim)
@@ -291,10 +308,15 @@ namespace Fs.Liquid2D
             // 先剪除死亡句柄，避免重复统计。 // Prune dead handles before counting to avoid duplicate entries. // 重複カウントを避けるため先に死亡ハンドルを剪定。
             PruneDeadHandles(idx, sim);
 
+            // 只补差额。跳过前面（下方）的格子：沉下去的液体在下面，空出来的是上面。 // Add only the difference, skipping the first (lower) cells: settled liquid is at the bottom, the room is on top. // 不足分のみ追加。下側のマスを飛ばします。
+            int skip = _regionHandles[idx].Count;
+
             for (int y = 0; y < grid.y; y++)
             {
                 for (int x = 0; x < grid.x; x++)
                 {
+                    if (skip > 0) { skip--; continue; }
+
                     float tx = grid.x > 1 ? x / (grid.x - 1f) : 0.5f;
                     float ty = grid.y > 1 ? y / (grid.y - 1f) : 0.5f;
 
@@ -329,7 +351,7 @@ namespace Fs.Liquid2D
             if (configs == null || configs.Count == 0) return;
 
             var config = configs.RandomWeight();
-            if (config == null || config.Descriptor == null) return;
+            if (config == null || config.Descriptor == null || sim.IsTagFull(config.Descriptor)) return;
 
             // 在区域内随机选取位置（均匀随机，而非固定网格）。
             // Random uniform position within the region bounds (not a fixed grid slot).
@@ -410,6 +432,8 @@ namespace Fs.Liquid2D
             {
                 foreach (var r in spawnRegions)
                 {
+                    Liquid2DParticleConfig.TryInitOnEditorForList(r.Particles);
+
                     // 估算粒子总数（仅供 Inspector 显示参考，实际生成数可能因配置和补充模式而异）。
                     var gs = CalculateGridSize(r.Size, spawnDensity);
                     estimatedParticleCount += gs.x * gs.y;
@@ -573,7 +597,7 @@ namespace Fs.Liquid2D
             if (IsInit) return;
             
             IsInit = true;
-            Size = new Vector2(4f, 4f);
+            if (Size == Vector2.zero) Size = new Vector2(4f, 4f); // 脚本里设好的尺寸保持原样。 // Keep a size set by script. // スクリプトで設定したサイズは維持。
         }
 
         public static void TryInitOnEditorForList(IEnumerable<Liquid2DSpawnRegion> list)

@@ -37,7 +37,13 @@ namespace Fs.Liquid2D
 
         public static void Register(Liquid2DCollider collider)
         {
-            if (collider && !_active.Contains(collider)) _active.Add(collider);
+            if (!collider || _active.Contains(collider)) return;
+            // 同一物体（力接收者）的碰撞器排在一起：求解器按“换了物体就结算”保证每个粒子对每个物体最多计一次。
+            // Keep colliders of the same body (force receiver) adjacent: the solvers settle a body's contact when the body changes, so each particle counts at most once per body.
+            // 同一物体（力レシーバー）のコライダーを隣接させる：ソルバーは物体が変わった時点で集計し、粒子は物体ごとに最大 1 回だけ数えられる。
+            var receiver = collider.ForceReceiver;
+            int last = receiver == null ? -1 : _active.FindLastIndex(c => c && c.ForceReceiver == receiver);
+            _active.Insert(last < 0 ? _active.Count : last + 1, collider);
         }
 
         public static void Unregister(Liquid2DCollider collider)

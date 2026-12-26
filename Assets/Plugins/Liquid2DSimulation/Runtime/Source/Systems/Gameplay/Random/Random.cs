@@ -407,7 +407,6 @@ namespace Fs.Liquid2D.Utility
             // 自定义条件筛选。
             var candidates = items.Where(x => x.CheckCondition(customData)).ToList();
             if (candidates.Count == 0) return null;
-            if (candidates.Count <= count) return candidates;
             
             // 发生概率筛选。
             candidates = candidates.Where(x =>

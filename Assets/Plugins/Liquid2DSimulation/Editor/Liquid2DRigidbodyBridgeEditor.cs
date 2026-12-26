@@ -13,6 +13,7 @@ namespace Fs.Liquid2D.Editor
     /// <see cref="Liquid2DRigidbodyBridge"/> のカスタム Inspector：必須/推奨コンポーネントを検証し、体積と密度を表示。
     /// </summary>
     [CustomEditor(typeof(Liquid2DRigidbodyBridge))]
+    [CanEditMultipleObjects]
     public class Liquid2DRigidbodyBridgeEditor : UnityEditor.Editor
     {
         // 播放模式下选中对象时 Inspector 会每帧重绘；若每帧重算（GetComponentsInChildren 数组分配 + 几何重建 + 字符串插值）
@@ -63,8 +64,10 @@ namespace Fs.Liquid2D.Editor
                     MessageType.Info);
             }
 
-            // 体积 / 密度信息（缓存字符串，避免每帧插值分配）。 // Volume / density info (cached string, no per-frame alloc). // 体積/密度情報（キャッシュ）。
-            EditorGUILayout.HelpBox(_infoText, MessageType.None);
+            // 体积 / 密度信息（缓存字符串，避免每帧插值分配）。多选时各不相同，不显示。
+            // Volume / density info (cached string, no per-frame alloc). Differs per object, so hidden in multi-edit.
+            // 体積/密度情報（キャッシュ）。複数選択ではオブジェクトごとに異なるため表示しない。
+            if (targets.Length == 1) EditorGUILayout.HelpBox(_infoText, MessageType.None);
         }
 
         // 重算并缓存展示数据；体积取 EffectiveVolume()（运行时缓存，由 bridge.OnValidate 在调参时失效）。
@@ -77,8 +80,14 @@ namespace Fs.Liquid2D.Editor
             var bridge = target as Liquid2DRigidbodyBridge;
             if (!bridge) return;
 
-            _hasFluidCollider = bridge.GetComponentInChildren<Liquid2DCollider>(true);
-            _hasUnityCollider = bridge.GetComponentInChildren<Collider2D>(true);
+            // 多选时只要有一个缺就提示。 // In multi-edit, warn if any selected object lacks it. // 複数選択では一つでも欠ければ警告。
+            _hasFluidCollider = _hasUnityCollider = true;
+            foreach (var t in targets)
+            {
+                if (!(t is Liquid2DRigidbodyBridge other) || !other) continue;
+                _hasFluidCollider &= other.GetComponentInChildren<Liquid2DCollider>(true) != null;
+                _hasUnityCollider &= other.GetComponentInChildren<Collider2D>(true) != null;
+            }
 
             var rb = bridge.GetComponent<Rigidbody2D>();
             float volume = bridge.EffectiveVolume();

@@ -53,6 +53,8 @@ namespace Fs.Liquid2D
         // 2D Renderer 下液体受光的前置 Pass（设 2D 光照全局纹理的默认值）。 // Pre-pass for liquid lighting under the 2D Renderer. // 2D Renderer の受光用前置 Pass。
         private Liquid2DLightDefaultsPass _lightDefaultsPass;
 #endif
+        // 是否已按渲染器声明 Color 输入。 // Whether the Color input was declared for the renderer. // レンダラーに応じて Color 入力を宣言済みか。
+        private bool _colorInputConfigured;
         private Material _materialBlur;
         private Material _materialEffect;
         
@@ -85,6 +87,10 @@ namespace Fs.Liquid2D
         public override void Create()
         {
             CheckSettings();
+
+            // URP 会重复调用 Create()，先释放上一次的 Pass（连同它的材质与网格）。 // URP calls Create() repeatedly; release the previous pass (with its materials and mesh) first. // URP は Create() を繰り返し呼ぶため、前回の Pass（マテリアルとメッシュ含む）を先に解放。
+            _liquid2DPass?.Dispose();
+            _liquid2DPass = null;
             
             // 检查 Shader 是否可用。 // Check if Shader is available. // シェーダーが利用可能かチェック。
             if (!shaderBlur || !shaderBlur.isSupported ||
@@ -104,28 +110,62 @@ namespace Fs.Liquid2D
 #if UNITY_6000_0_OR_NEWER
             _lightDefaultsPass = new Liquid2DLightDefaultsPass();
 #endif
+            _colorInputConfigured = false;
         }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
-            // 不在预览相机中渲染。 // Don't render in preview camera. // プレビューカメラではレンダリングしない。
-            // if (renderingData.cameraData.cameraType != CameraType.Game)
-            //     return;
-            
+            // Overlay 相机与 Base 相机共用画面，再画会多出一份液体；预览相机和反射探针相机也不画。
+            // An Overlay camera shares the Base camera's image, so drawing again would duplicate the liquid; preview and reflection probe cameras are skipped too.
+            // Overlay カメラは Base カメラと画面を共有し、再描画すると液体が二重になる。プレビューとリフレクションプローブのカメラも描画しない。
+            if (renderingData.cameraData.renderType == CameraRenderType.Overlay ||
+                renderingData.cameraData.cameraType == CameraType.Preview ||
+                renderingData.cameraData.cameraType == CameraType.Reflection)
+                return;
+
             // 确认 Pass 和材质是否可用。 // Confirm if Pass and materials are available. // Passとマテリアルが利用可能かを確認。
             if (_liquid2DPass == null || _materialBlur == null || _materialEffect == null)
             {
                 // Debug.LogWarning($"Liquid2dFeature: Missing Liquid2d Pass. {GetType().Name} render pass will not execute.");
                 return;
             }
-            
+
+            // 没有要画的粒子就不加 Pass，免得白占一张中间纹理。 // No particles to draw: skip the pass so no intermediate texture is forced. // 描画する粒子が無ければ Pass を追加せず、中間テクスチャを要求しない。
+            if (Liquid2DSimulation.GetRenderableAliveCount(NameTag) == 0) return;
+
 #if UNITY_6000_0_OR_NEWER
             // 光照开关可能由 Volume 在 Pass 内打开，所以 2D Renderer 下总是加上；它只设几个全局值，不画东西。
             // Lighting may be turned on by a Volume inside the Pass, so always add it under the 2D Renderer; it only sets a few globals and draws nothing.
             // ライティングは Volume で Pass 内から有効化され得るため 2D Renderer では常に追加（グローバル設定のみで描画しない）。
             if (!(renderer is UniversalRenderer)) renderer.EnqueuePass(_lightDefaultsPass);
 #endif
+            // 没有中间颜色纹理时整个相机会黑屏；requiresIntermediateTexture 管不到的渲染器用 Color 输入来要。
+            // Without an intermediate color texture the whole camera goes black; renderers not covered by requiresIntermediateTexture get it through the Color input.
+            // 中間カラーテクスチャが無いとカメラ全体が黒くなる。requiresIntermediateTexture が効かないレンダラーでは Color 入力で要求する。
+            if (!_colorInputConfigured)
+            {
+                _colorInputConfigured = true;
+                if (NeedsColorInput(renderer)) _liquid2DPass.ConfigureInput(ScriptableRenderPassInput.Color);
+            }
             renderer.EnqueuePass(_liquid2DPass);
+        }
+
+        // 2D Renderer 总是声明：不会多拷贝，而 URP 14 没有 requiresIntermediateTexture，Unity 6000.2 的 2D Renderer 也不读它。
+        // The 2D Renderer always declares it: no extra copy, and URP 14 has no requiresIntermediateTexture while the 2D Renderer of Unity 6000.2 ignores it.
+        // 2D Renderer では常に宣言する。追加コピーは無く、URP 14 には requiresIntermediateTexture が無い上、Unity 6000.2 の 2D Renderer はそれを読まない。
+        // Universal Renderer 声明 Color 输入会多一次颜色拷贝：Unity 6 用 requiresIntermediateTexture 就够；URP 14 只在 Intermediate Texture 为 Auto 时声明；该设置没有公开接口，只能反射，读不到按 Auto 处理。
+        // Declaring Color input costs the Universal Renderer an extra color copy: Unity 6 relies on requiresIntermediateTexture; URP 14 declares it only when Intermediate Texture is Auto. The
+        // setting has no public API, hence reflection, and is treated as Auto when unreadable.
+        // Universal Renderer では Color 入力の宣言でコピーが 1 回増える。Unity 6 は requiresIntermediateTexture で足り、URP 14 は Intermediate Texture が Auto のときだけ宣言する。公開 API が無いのでリフレクションで読み、読めなければ Auto 扱い。
+        private static bool NeedsColorInput(ScriptableRenderer renderer)
+        {
+            if (!(renderer is UniversalRenderer)) return true;
+#if UNITY_6000_0_OR_NEWER
+            return false;
+#else
+            var field = typeof(UniversalRenderer).GetField("m_IntermediateTextureMode", BindingFlags.Instance | BindingFlags.NonPublic);
+            return !(field?.GetValue(renderer) is IntermediateTextureMode mode) || mode == IntermediateTextureMode.Auto;
+#endif
         }
 
         protected override void Dispose(bool disposing)
