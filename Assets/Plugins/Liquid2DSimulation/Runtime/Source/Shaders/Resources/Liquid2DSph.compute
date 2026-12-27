@@ -26,6 +26,8 @@
 #pragma kernel MixColor
 #pragma kernel CopyColor
 #pragma kernel DeadZoneKill
+#pragma kernel ClearSensors
+#pragma kernel CountSensors
 #pragma kernel InterpolatePositions
 // 扩容时在 GPU 上把旧缓冲拷进新缓冲（按元素类型各一个，只绑 2 个缓冲）。 // Grow: GPU-side old→new buffer copy (one per element type, binds only 2 buffers). // 扩容時の GPU 側コピー。
 #pragma kernel CopyGrow1
@@ -129,8 +131,17 @@ RWStructuredBuffer<int> BodyAccum;
 // ---- Dead zones (matches Liquid2DGpuDeadZone). Shape fields mirror GpuCollider, ending with groupId/matchAll. ----
 struct GpuDeadZone { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int groupId; int matchAll; int invert; };
 StructuredBuffer<GpuDeadZone> DeadZones;
-StructuredBuffer<float2> DeadZonePoints; // 销毁区域多边形顶点（与碰撞体 ColliderPoints 分离）。 // dead-zone polygon vertices (separate from ColliderPoints).
+StructuredBuffer<float2> DeadZonePoints; // 销毁区域和传感器的多边形顶点（与碰撞体 ColliderPoints 分离）。 // Polygon vertices of dead zones and sensors (separate from ColliderPoints).
 RWStructuredBuffer<int> KillFlags;       // 按 k 索引，slot+1=该活动粒子落入销毁区域，0=没有。 // Indexed by k: slot+1 = active particle inside a dead zone, 0 = not.
+
+// ---- 传感器（与 Liquid2DGpuSensor 对齐）。区域的世界包围盒分成 SENSOR_CELLS × SENSOR_CELLS 格，lower 是左下角；groupMask 同 GpuCollider。 // Sensors (matches Liquid2DGpuSensor). The area's world bounding box is split into SENSOR_CELLS × SENSOR_CELLS cells, lower is its lower-left corner; groupMask as in GpuCollider. // センサー（Liquid2DGpuSensor と整合）。領域のワールド境界ボックスを格子に分割し、lower は左下。 ----
+#define SENSOR_CELLS 32 // 一行正好一个 uint，须与 Liquid2DSensorRegistry.Cells 一致。 // One uint per row; must match Liquid2DSensorRegistry.Cells. // 1 行 = 1 uint。Liquid2DSensorRegistry.Cells と一致させる。
+struct GpuSensor { GpuDeadZone zone; float2 lower; float2 cellSize; int groupMask; };
+StructuredBuffer<GpuSensor> Sensors;
+// 每个传感器一段，长 sensorStride：区域里有哪些格 SENSOR_CELLS 行，哪些格有液体 SENSOR_CELLS 行（第 x 位是第 x 列），每种描述符的粒子数。
+// One section of sensorStride per sensor: SENSOR_CELLS rows of cells inside the area, SENSOR_CELLS rows of cells with liquid (bit x = column x), then the particle count per descriptor.
+// センサーごとに sensorStride 個：領域内のセル SENSOR_CELLS 行、流体のあるセル SENSOR_CELLS 行（ビット x = 列 x）、記述子ごとの粒子数。
+RWStructuredBuffer<uint> SensorData;
 
 // ---- 空间哈希（计数排序）。 // Spatial hash (counting sort). // 空間ハッシュ（計数ソート）。 ----
 RWStructuredBuffer<float2> SortPositions; // 要排序的位置：Predicted（邻居计算）或 Positions（混色）。 // Positions to sort: Predicted (neighbor passes) or Positions (color mixing). // ソート対象の位置。
@@ -178,6 +189,8 @@ int numColliders;
 int numBodies;
 int numForceFields;
 int numDeadZones;
+int numSensors;
+int sensorStride;   // SensorData 里每个传感器占几个。 // Entries per sensor in SensorData. // SensorData でのセンサー 1 個分の要素数。
 int accumulateImpulse;
 float h;
 float invCellSize;
@@ -1134,9 +1147,9 @@ bool DZPointInPoly(int start, int count, float2 p)
     return inside;
 }
 
-// 点是否在销毁区域实心形状内。Circle/Box/Capsule 复用 ProjectCollider（pr=0）；Polygon 走 DeadZonePoints。
-// Whether a point is inside a dead-zone solid shape. Circle/Box/Capsule reuse ProjectCollider (pr=0); Polygon uses DeadZonePoints.
-// 点が破棄領域の実心形状内かどうか。
+// 点是否在销毁区域、传感器的实心形状内。Circle/Box/Capsule 直接调各自的函数（pr=0），不经过 ProjectCollider：编译器会把它读碰撞体顶点的代码提到分支外面，场景里没有那些顶点时就越界了。Polygon 走 DeadZonePoints。
+// Whether a point is inside the solid shape of a dead zone or sensor. Circle/Box/Capsule call their own functions (pr=0) instead of ProjectCollider: the compiler hoists its reads of collider vertices out of the branches, which goes out of bounds when the scene has none. Polygon uses DeadZonePoints.
+// 点が破棄領域・センサーの中実形状内かどうか。Circle/Box/Capsule は ProjectCollider を通さず各関数を直接呼ぶ（pr=0）。コライダー頂点の読み取りが分岐の外へ移され、頂点のないシーンで範囲外になるため。Polygon は DeadZonePoints を使う。
 // 单一出口模式：result 始终初始化为 false，FXC 可静态确认所有路径均已赋值，消除 D3D11「未初始化变量」警告。
 // Single-exit pattern: result is always initialised to false so FXC can statically confirm all paths assign it, suppressing the D3D11 uninitialised warning.
 // 単一出口パターン：result を常に false で初期化し FXC が全パスでの代入を静的確認できるようにする。
@@ -1150,11 +1163,12 @@ bool DeadZoneInside(GpuDeadZone dz, float2 p)
     else
     {
         GpuCollider c = (GpuCollider)0;
-        c.shape = dz.shape; c.center = dz.center; c.size = dz.size; c.rotation = dz.rotation;
-        c.radius = dz.radius; c.pointStart = dz.pointStart; c.pointCount = dz.pointCount;
-        c.dynamic = 0; c.bodyIndex = -1;
+        c.center = dz.center; c.size = dz.size; c.rotation = dz.rotation; c.radius = dz.radius;
         float2 corr = 0, n = 0;
-        result = ProjectCollider(c, p, 0.0f, corr, n); // pr=0 → 点在实心形状内。 // pr=0 → point inside solid shape.
+        // pr=0 → 点在实心形状内。 // pr=0 → point inside solid shape.
+        if (dz.shape == 0) result = ProjCircle(c, p, 0.0f, corr, n);
+        else if (dz.shape == 1) result = ProjBox(c, p, 0.0f, corr, n);
+        else if (dz.shape == 2) result = ProjCapsule(c, p, 0.0f, corr, n);
     }
     return result;
 }
@@ -1182,6 +1196,56 @@ void DeadZoneKill(uint3 id : SV_DispatchThreadID)
         if (inside) { kill = 1; break; }
     }
     KillFlags[k] = kill != 0 ? i + 1 : 0;
+}
+
+// 传感器第一步：写好区域里有哪些格，其余清零。 // Sensors, step 1: write the cells inside each area and zero the rest. // センサーの第 1 段：領域内のセルを書き、残りを 0 にする。
+[numthreads(NumThreads,1,1)]
+void ClearSensors(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x; if (i >= (uint)(numSensors * sensorStride)) return;
+    uint y = i % (uint)sensorStride, cells = 0;
+    if (y < SENSOR_CELLS)
+    {
+        GpuSensor s = Sensors[i / (uint)sensorStride];
+        [fastopt] for (uint x = 0; x < SENSOR_CELLS; x++) // 不用 [loop]：开发时加上越界检查后，编译器会一直试着展开它。 // Not [loop]: with the bounds checks used in development, the compiler would try to unroll it forever. // [loop] は使わない：開発用の範囲チェックを加えるとコンパイラが展開を試み続けるため。
+            if (DeadZoneInside(s.zone, s.lower + float2(x + 0.5f, y + 0.5f) * s.cellSize)) cells |= 1u << x;
+    }
+    SensorData[i] = cells;
+}
+
+// 第 y 行里被粒子盖住的格：中心离粒子不到 r 的，加上粒子自己所在的那一格（同 CPU 的 SensorJob.CoveredCells）。 // Cells of row y covered by a particle: those whose center is within r, plus the cell the particle is in (same as SensorJob.CoveredCells on the CPU). // y 行目で粒子が覆うセル（CPU の SensorJob.CoveredCells と同じ）。
+uint CoveredCells(float2 c, float2 r, int y)
+{
+    float dy = (y + 0.5f - c.y) / r.y, w = r.x * sqrt(max(0.0f, 1.0f - dy * dy));
+    int first = (int)ceil(c.x - w - 0.5f), last = (int)floor(c.x + w - 0.5f);
+    if (y == (int)floor(c.y)) { first = min(first, (int)floor(c.x)); last = max(last, (int)floor(c.x)); }
+    first = max(first, 0);
+    last = min(last, SENSOR_CELLS - 1);
+    uint cells = 0;
+    if (first <= last) cells = (0xFFFFFFFFu << (uint)first) & (0xFFFFFFFFu >> (uint)(SENSOR_CELLS - 1 - last));
+    return cells;
+}
+
+// 传感器第二步：数粒子、标出有液体的格（同 CPU 的 SensorJob，为什么这么算见那里）。 // Sensors, step 2: count particles and mark cells with liquid (same as SensorJob on the CPU, which explains why). // センサーの第 2 段：粒子を数え、流体のあるセルに印を付ける（理由は CPU の SensorJob を参照）。
+[numthreads(NumThreads,1,1)]
+void CountSensors(uint3 id : SV_DispatchThreadID)
+{
+    int k = (int)id.x; if (k >= numParticles) return;
+    int i = ActiveIndices[k], gi = GroupId[i], type = TypeId[i];
+    float2 p = Positions[i];
+    float reach = max(Radii[i], 0.75f * min(h, 1.0f / sqrt(max(1e-4f, targetDensity * Materials[type].targetDensityScale))));
+    for (int n = 0; n < numSensors; n++)
+    {
+        GpuSensor s = Sensors[n];
+        if (s.zone.matchAll == 0 && (gi >= 32 || (s.groupMask & (1 << gi)) == 0)) continue;
+        float2 c = (p - s.lower) / s.cellSize, r = reach / s.cellSize; // 以格为单位。 // In cells. // セル単位。
+        if (!all(c + r >= 0) || !all(c - r <= SENSOR_CELLS)) continue;
+        int liquid = n * sensorStride + SENSOR_CELLS;
+        if (DeadZoneInside(s.zone, p)) InterlockedAdd(SensorData[liquid + SENSOR_CELLS + type], 1u);
+        int own = (int)floor(c.y);
+        int first = max(min((int)ceil(c.y - r.y - 0.5f), own), 0), last = min(max((int)floor(c.y + r.y - 0.5f), own), SENSOR_CELLS - 1);
+        for (int y = first; y <= last; y++) InterlockedOr(SensorData[liquid + y], CoveredCells(c, r, y));
+    }
 }
 
 // 扩容拷贝：旧缓冲 [0,numCopy) 原样拷进新缓冲，粒子状态不经 CPU（WebGPU 不支持同步回读，其他平台也少一次停顿）。

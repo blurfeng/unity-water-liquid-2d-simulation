@@ -31,8 +31,8 @@ namespace Fs.Liquid2D
         private static readonly Dictionary<ILiquid2DForceReceiver, int> _receiverToBody =
             new Dictionary<ILiquid2DForceReceiver, int>();
 
-        // 已告警过越界（组 id ≥ 32，超出 int 位掩码上限）的碰撞器标签，按标签去重，避免每帧重复刷屏。
-        // Collider tags already warned as overflowing the 32-group int bitmask (group id ≥ 32); deduped per tag to avoid per-frame spam.
+        // 已告警过越界（组 id ≥ 32，超出 int 位掩码上限）的标签，按标签去重，避免每帧重复刷屏。
+        // Tags already warned as overflowing the 32-group int bitmask (group id ≥ 32); deduped per tag to avoid per-frame spam.
         // int ビットマスク上限（グループ id ≥ 32）超過として警告済みのタグ。タグ単位で去重し毎フレームの重複警告を防ぐ。
         private static readonly HashSet<string> _overflowWarnedTags = new HashSet<string>();
 
@@ -114,38 +114,7 @@ namespace Fs.Liquid2D
                     }
                 }
 
-                // nameTag 列表 → groupMask 组过滤：空列表（或全为空标签）作用于全部（matchAll）；否则把每个非空标签解析出的 groupId
-                // 以 OR 并入位掩码，命中列表中任一组即作用（OR 语义）。位掩码用 int，故全局最多 32 个不同组（组 id 由 GetGroup 密集自 0 递增）。
-                // nameTag list → groupMask filter: an empty list (or all-blank tags) affects all (matchAll); otherwise each non-empty
-                // tag's groupId is OR-ed into the mask, matching ANY group in the list (OR). The int mask caps total groups at 32.
-                // nameTag リスト → groupMask 絞り込み：空リスト（または全空）は全作用、それ以外は各非空タグの groupId を OR。int なので最大 32 グループ。
-                var tags = c.NameTags;
-                int groupMask = 0;
-                bool matchAll = true;
-                if (groupResolver != null && tags != null)
-                {
-                    for (int t = 0; t < tags.Count; t++)
-                    {
-                        string tag = tags[t];
-                        if (string.IsNullOrEmpty(tag)) continue;
-                        matchAll = false;
-                        int gid = groupResolver(tag);
-                        if ((uint)gid < 32u)
-                        {
-                            groupMask |= 1 << gid;
-                        }
-                        else if (_overflowWarnedTags.Add(tag))
-                        {
-                            // 组 id 超过 int 位掩码上限（32），该标签无法参与过滤 → 按标签去重告警一次。
-                            // Group id exceeds the int bitmask limit (32); this tag can't participate in filtering → warn once per tag.
-                            // グループ id が int ビットマスク上限（32）を超過。該当タグは絞り込みに参加不可 → タグ単位で一度だけ警告。
-                            UnityEngine.Debug.LogWarning(
-                                $"[Liquid2D] 碰撞器 nameTag \"{tag}\" 解析出的组 id {gid} 超过位掩码上限 32，该标签的碰撞过滤将被忽略；" +
-                                $"请将全局不同 nameTag 数量控制在 32 以内。 / Collider nameTag \"{tag}\" resolved to group id {gid}, " +
-                                $"exceeding the 32-group bitmask limit; this tag's collision filtering is ignored. Keep the total number of distinct nameTags <= 32.");
-                        }
-                    }
-                }
+                int groupMask = ResolveGroups(c.NameTags, groupResolver, out bool matchAll);
 
                 byte colMode = (byte)c.ColliderMode;
                 float subCoupling = c.SubmergeCoupling;
@@ -192,6 +161,42 @@ namespace Fs.Liquid2D
             var bounds = new ColliderBoundsJob { Colliders = buffer.Colliders, Points = buffer.Points };
             if (allocator == Allocator.Temp) bounds.Execute(); else bounds.Run(); // Temp 的数组不能交给 Job。 // Temp arrays can't be handed to a job. // Temp の配列は Job に渡せない。
             return buffer;
+        }
+
+        /// <summary>
+        /// nameTag 列表 → 组位掩码，碰撞器和传感器共用。空列表（或全为空标签）作用于全部（<paramref name="matchAll"/>）；否则把每个非空标签解析出的 groupId
+        /// 以 OR 并入位掩码，命中列表中任一组即作用（OR 语义）。位掩码用 int，故全局最多 32 个不同组（组 id 由 GetGroup 密集自 0 递增）。
+        /// nameTag list → group bitmask, shared by colliders and sensors. An empty list (or all-blank tags) affects all (<paramref name="matchAll"/>); otherwise each non-empty
+        /// tag's groupId is OR-ed into the mask, matching ANY group in the list (OR). The int mask caps total groups at 32.
+        /// nameTag リスト → グループのビットマスク（コライダーとセンサーで共用）。空リスト（または全空）は全作用（<paramref name="matchAll"/>）、それ以外は各非空タグの groupId を OR。int なので最大 32 グループ。
+        /// </summary>
+        internal static int ResolveGroups(IReadOnlyList<string> tags, Func<string, int> groupResolver, out bool matchAll)
+        {
+            int groupMask = 0;
+            matchAll = true;
+            if (groupResolver == null || tags == null) return groupMask;
+            for (int t = 0; t < tags.Count; t++)
+            {
+                string tag = tags[t];
+                if (string.IsNullOrEmpty(tag)) continue;
+                matchAll = false;
+                int gid = groupResolver(tag);
+                if ((uint)gid < 32u)
+                {
+                    groupMask |= 1 << gid;
+                }
+                else if (_overflowWarnedTags.Add(tag))
+                {
+                    // 组 id 超过 int 位掩码上限（32），该标签无法参与过滤 → 按标签去重告警一次。
+                    // Group id exceeds the int bitmask limit (32); this tag can't participate in filtering → warn once per tag.
+                    // グループ id が int ビットマスク上限（32）を超過。該当タグは絞り込みに参加不可 → タグ単位で一度だけ警告。
+                    UnityEngine.Debug.LogWarning(
+                        $"[Liquid2D] 碰撞器或传感器的 nameTag \"{tag}\" 解析出的组 id {gid} 超过位掩码上限 32，这个标签匹配不到任何流体；" +
+                        $"请将全局不同 nameTag 数量控制在 32 以内。 / nameTag \"{tag}\" of a collider or sensor resolved to group id {gid}, " +
+                        $"exceeding the 32-group bitmask limit; this tag matches no liquid. Keep the total number of distinct nameTags <= 32.");
+                }
+            }
+            return groupMask;
         }
 
         // 整块拷贝：地形有几千个顶点时，逐个写 NativeArray 会占掉大半时间。 // Bulk copy: with the thousands of vertices of a terrain, writing a NativeArray element by element would take most of the time. // 一括コピー（地形の数千頂点を 1 個ずつ書くと時間の大半を占める）。

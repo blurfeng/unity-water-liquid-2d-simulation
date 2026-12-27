@@ -70,6 +70,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
   - [Liquid2DRigidbodyBridge Component](#liquid2drigidbodybridge-component)
 - [🧲 Force Fields](#-force-fields)
 - [💀 Dead Zones and Boundaries](#-dead-zones-and-boundaries)
+- [📏 Fluid Sensors](#-fluid-sensors)
 - [⛲ Particle Spawner Setup Guide](#-particle-spawner-setup-guide)
   - [Controlling Ejection](#controlling-ejection)
   - [Swing and Path Movement](#swing-and-path-movement)
@@ -95,7 +96,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 | Custom SPH physics                | A pure-data SPH dual-density solver, independent of Unity physics, with no per-particle GameObject; smooth even at tens of thousands of particles. |
 | CPU / GPU dual mode               | CPU is based on the Job System + Burst; GPU uses Compute Shaders with resident data for larger scale. Automatically falls back to CPU when the platform doesn't support it. |
 | Rich fluid materials              | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
-| Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), and dead zones for recycling. |
+| Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors (fill ratio, surface height, full and empty events). |
 | Multi color-space mixing          | Fluids of different colors mix when they meet, with three mixing algorithms: Oklab / RYB / LinearRgb.         |
 | Color mode (fixed / gradient)     | Each particle category can use a fixed color or sample an HDR gradient by speed / density / impact, expressing dynamic colors such as flow, foam, and translucent wave crests. |
 | URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer, greatly improving performance. Unity 6 uses the new Render Graph framework; Unity 2022.3 does not use Render Graph and instead uses the classic imperative URP pipeline, with the same result.           |
@@ -552,6 +553,34 @@ Main parameters:
 
 Additionally, a `Liquid2DBounds` collider is provided, which can be used as a closed boundary to keep fluid within a certain range.
 
+## 📏 Fluid Sensors
+The `Liquid 2D/Gameplay/Liquid 2D Sensor` component (`Liquid2DSensor`) measures **how much fluid is in an area** and raises events when fluid enters, when the area is empty again, and when it fills up to a set ratio. Use it for pouring, catching and level-switch gameplay.  
+Demo scene `8 Sensor`: water pours into a cup; when it is full, the lamp lights up, the water stops and the plug is pulled; once it has drained, the lamp goes out, the plug is back and the water pours again. All of it is wired with events, without a script.
+
+The shape of the area is set up like that of a dead zone (`shape` with `size` / `radius` / `length` / `points`), and it moves, rotates and scales with its object. Make it cover the **inside** of the cup. Its width and height are best kept between a few and thirty-odd particle diameters: smaller is inaccurate, and in a larger one scattered drops are overestimated, so split big pools into several sensors. The other parameters:
+- `Name Tags`: Count only the fluids with these tags (several are allowed); empty counts everything. As with colliders, there can be at most 32 different tags in total.
+- `Threshold`: The set ratio. `On Threshold Reached` fires when the fill ratio reaches it.
+- `Hysteresis`: Once reached, the fill ratio must drop this far below the set ratio before `On Threshold Lost` fires, so the events don't keep toggling while the surface sways. Keep it below `Threshold`, or the event only fires once the area is empty.
+- `Events`: The two above, plus `On Liquid Entered` (an empty area now has fluid) and `On Liquid Emptied` (not a single particle is left). Fluids with friction (lava, sand) may leave some behind at the bottom of the cup; use `On Threshold Lost` for them.
+
+You can also read it and subscribe from code:
+```csharp
+using Fs.Liquid2D;
+
+var sensor = GetComponent<Liquid2DSensor>();
+float ratio = sensor.FillRatio;                       // fill ratio, 0 to 1
+int total = sensor.ParticleCount;                     // particles in the area
+int water = sensor.GetParticleCount(waterDescriptor); // particles of one fluid; pass its descriptor
+if (sensor.TryGetSurfaceHeight(out float y)) { }      // world Y of the surface; false when there is none
+sensor.OnThresholdReached.AddListener(() => Debug.Log("Full"));
+```
+
+- The fill ratio is the part of the area covered by fluid, not something derived from the particle count; with the fluid at rest it is usually within 5 percentage points.
+- The surface height is accurate to 1/32 of the area's height. Splashed drops and a thin falling stream don't count as the surface; with an object in the water that is wider than half the area, the surface may be reported below the object.
+- It works in both solve modes. In CPU mode the result is ready in the same step; in GPU mode it is a few frames late (usually 1–3), the main thread doesn't wait for the GPU, and `GpuReadbackToStore` is not needed.
+- Disabling the component resets everything to zero without raising events; calling `ClearAll`, or the last particle disappearing, resets it and raises them.
+- With the object selected, the Scene view draws the area; in Play mode it also draws the surface and shows the fill ratio.
+
 ## ⛲ Particle Spawner Setup Guide
 The `Liquid2DSpawner` particle spawner is used to generate fluid particles, similar to a water pipe or fountain.  
 The following mainly explains the important features or parameters; for more detailed parameters, check the Tooltips in the Inspector panel.
@@ -599,6 +628,7 @@ The component's `Mode` field decides the solve platform. **GPU mode is recommend
 > - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now).  
 > - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`, debug Gizmos.  
 > - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use the methods of the same names on `Liquid2DSimulation.Instance`, which work in both modes. To push all the particles in an area, a force field component is easier.  
+> - To know how much fluid is in an area or how high its surface is, there is no need to read particles: use the [fluid sensor](#-fluid-sensors) component, which also works in GPU mode.  
 >
 > If you really need to read this data in GPU mode, you can enable `GpuReadbackToStore`, but this incurs a **synchronous GPU→CPU stall** with significant overhead, so **keep it off in production**.  
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.

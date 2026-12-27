@@ -819,6 +819,70 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// 传感器：数出每个区域里各种粒子有多少，标出区域里哪些格有液体。结果的排列见 <see cref="Liquid2DSensorBuffer.Results"/>。与 compute 的 ClearSensors、CountSensors 一致。
+    /// Sensors: counts the particles of each kind inside every area and marks the cells that hold liquid. For the layout of the results see <see cref="Liquid2DSensorBuffer.Results"/>. Same as ClearSensors and CountSensors in the compute shader.
+    /// センサー：各領域内の粒子を種類ごとに数え、流体のあるセルに印を付ける。結果の並びは <see cref="Liquid2DSensorBuffer.Results"/>。compute の ClearSensors・CountSensors と同じ。
+    /// </summary>
+    [BurstCompile]
+    internal struct SensorJob : IJobParallelFor // 一个传感器一项。 // One item per sensor. // センサー 1 個につき 1 件。
+    {
+        [ReadOnly] public NativeArray<int> ActiveIndices;
+        public int ActiveCount;
+        [ReadOnly] public NativeArray<float2> Positions;
+        [ReadOnly] public NativeArray<float> Radii;
+        [ReadOnly] public NativeArray<int> TypeId;
+        [ReadOnly] public NativeArray<int> GroupId;
+        [ReadOnly] public NativeArray<Liquid2DMaterialData> Materials;
+        public float TargetDensity, H;
+        [ReadOnly] public NativeArray<Liquid2DSensorData> Sensors;
+        [ReadOnly] public NativeArray<float2> Points;
+        [NativeDisableParallelForRestriction] public NativeArray<uint> Results; // 传入时全为 0。 // All zero on input. // 入力時はすべて 0。
+
+        public void Execute(int n)
+        {
+            const int cells = Liquid2DSensorRegistry.Cells;
+            var s = Sensors[n];
+            int area = Results.Length / Sensors.Length * n, liquid = area + cells, counts = liquid + cells;
+            for (int y = 0; y < cells; y++)
+            for (int x = 0; x < cells; x++)
+                if (Inside(s, s.Lower + new float2(x + 0.5f, y + 0.5f) * s.CellSize)) Results[area + y] |= 1u << x;
+
+            for (int k = 0; k < ActiveCount; k++)
+            {
+                int i = ActiveIndices[k], gi = GroupId[i], type = TypeId[i];
+                if (s.MatchAll == 0 && (gi >= 32 || (s.GroupMask & (1 << gi)) == 0)) continue;
+                float2 p = Positions[i];
+                // 一个粒子盖住离它多远的格：自己的半径，或粒子间距的 0.75 倍（半径很小时，粒子之间的缝也算液体）。这样静止的液体正好连成一片，又不比画面大多少。间距按静止密度算，但不超过 H：隔得更远的粒子不再互相推。
+                // How far a particle covers cells: its radius, or 0.75 of the particle spacing (with tiny radii the gaps between particles are liquid too). Resting liquid then forms one piece without growing much beyond what is drawn. The spacing follows from the rest density, but never exceeds H: beyond it particles stop pushing each other.
+                // 粒子が覆う距離：自身の半径、または粒子間隔の 0.75 倍（半径が小さくても粒子間の隙間を流体とみなす）。静止した流体がちょうど 1 つにつながる。間隔は静止密度から求めるが H を超えない（それより離れた粒子は押し合わない）。
+                float reach = max(Radii[i], 0.75f * min(H, 1f / sqrt(max(1e-4f, TargetDensity * Materials[type].TargetDensityScale))));
+                float2 c = (p - s.Lower) / s.CellSize, r = reach / s.CellSize; // 以格为单位。 // In cells. // セル単位。
+                if (!all(c + r >= 0f) || !all(c - r <= cells)) continue;
+                if (Inside(s, p)) Results[counts + type]++;
+                int own = (int)floor(c.y);
+                int first = max(min((int)ceil(c.y - r.y - 0.5f), own), 0), last = min(max((int)floor(c.y + r.y - 0.5f), own), cells - 1);
+                for (int y = first; y <= last; y++) Results[liquid + y] |= CoveredCells(c, r, y);
+            }
+        }
+
+        // particleRadius = 0：点是否在实心形状内，同销毁区域。 // particleRadius = 0: point-inside-solid test, as for dead zones. // particleRadius = 0：点が実心形状内か（破棄領域と同じ）。
+        private bool Inside(in Liquid2DSensorData s, float2 p) => Liquid2DColliderMath.Project(s.Shape, Points, p, 0f, out _, out _);
+
+        // 第 y 行里被粒子盖住的格：中心离粒子不到 r 的，加上粒子自己所在的那一格（格子比粒子大时，可能没有一个中心够近）。
+        // Cells of row y covered by a particle: those whose center is within r, plus the cell the particle is in (when cells are larger than particles, no center may be close enough).
+        // y 行目で粒子が覆うセル：中心が r 以内のものと、粒子自身がいるセル（セルが粒子より大きいと中心が届かないことがある）。
+        private static uint CoveredCells(float2 c, float2 r, int y)
+        {
+            float dy = (y + 0.5f - c.y) / r.y, w = r.x * sqrt(max(0f, 1f - dy * dy));
+            int first = (int)ceil(c.x - w - 0.5f), last = (int)floor(c.x + w - 0.5f);
+            if (y == (int)floor(c.y)) { first = min(first, (int)floor(c.x)); last = max(last, (int)floor(c.x)); }
+            first = max(first, 0);
+            last = min(last, Liquid2DSensorRegistry.Cells - 1);
+            return first > last ? 0u : (uint.MaxValue << first) & (uint.MaxValue >> (Liquid2DSensorRegistry.Cells - 1 - last));
+        }
+    }
+
+    /// <summary>
     /// 混色时接触距离的上界：会混色的两个不同粒子（至少一个会变色）的半径之和的最大值，不看位置和 NameTag。不混色的液体不计入。
     /// Upper bound of the contact distance when mixing colors: the largest sum of the radii of two different mixing particles, at least one of which changes color, whatever their positions and NameTags. Liquids that don't mix are left out.
     /// 混色時の接触距離の上界：混色する異なる 2 粒子（少なくとも一方は色が変わる）の半径の和の最大値。位置と NameTag は見ない。混色しない液体は除く。

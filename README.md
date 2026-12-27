@@ -70,6 +70,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - [Liquid2DRigidbodyBridge 桥接组件](#liquid2drigidbodybridge-桥接组件)
 - [🧲 力场](#-力场)
 - [💀 死亡区域与边界](#-死亡区域与边界)
+- [📏 流体传感器](#-流体传感器)
 - [⛲ 粒子生成器设置指南](#-粒子生成器设置指南)
   - [控制喷射](#控制喷射)
   - [摆动与路径移动](#摆动与路径移动)
@@ -95,7 +96,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 自研 SPH 物理                     | 纯数据的 SPH 双密度求解器，不依赖 Unity 物理系统，无每粒子 GameObject，万级粒子依然流畅。          |
 | CPU / GPU 双模式                  | CPU 基于 Job System + Burst；GPU 使用 Compute Shader 数据常驻，规模更大。平台不支持时自动回退 CPU。 |
 | 丰富的流体材质                    | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
-| 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收。       |
+| 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器（装满比例、液面高度、装满与流空事件）。       |
 | 多色彩空间混色                    | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
 | 颜色模式（固定 / 梯度）           | 每类粒子可选固定色或按速度 / 密度 / 冲击采样 HDR 渐变，表现流动感、泡沫、浪尖半透等动态色彩。          |
 | URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer，性能大幅提升。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 不使用 Render Graph，改用旧的命令式 URP 管线实现，效果一致。                                    |
@@ -552,6 +553,34 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 
 此外还提供了 `Liquid2DBounds` 碰撞器，可用作把流体限制在某个范围内的封闭边界。
 
+## 📏 流体传感器
+用 `Liquid 2D/Gameplay/Liquid 2D Sensor` 组件（`Liquid2DSensor`）量出一块区域里**有多少流体**，并在流体进来、流空、装到设定比例时触发事件，做倒水、接水、液位开关这类玩法。  
+演示场景 `8 Sensor`：往杯子里倒水，倒满就亮灯、停水、拔掉塞子，流空后灭灯、塞上、重新倒水，全部用事件连出来，没有写脚本。
+
+区域的形状和死亡区域一样设置（`shape` 配合 `size` / `radius` / `length` / `points`），跟着物体移动、旋转、缩放。请把它画成杯子的**里面**，宽和高最好是粒子直径的几倍到三十几倍：太小读不准；太大时零散的水滴会被算大，大水池请分成几个传感器。其余参数：
+- `Name Tags`：只数这些标签的流体，可以填几个；留空则数全部。和碰撞器一样，全局最多 32 种标签。
+- `Threshold`：设定比例。装满比例达到它时触发 `On Threshold Reached`。
+- `Hysteresis`：回差。达到之后，要比设定比例再低这么多才触发 `On Threshold Lost`，水面晃动时事件不会来回触发。要小于 `Threshold`，否则流空才触发。
+- `Events`：上面两个事件，加上 `On Liquid Entered`（空的区域里有了流体）和 `On Liquid Emptied`（一个粒子都不剩）。有摩擦的流体（熔岩、沙）可能有一些留在杯底，请改用 `On Threshold Lost`。
+
+也可以在代码里读取和订阅：
+```csharp
+using Fs.Liquid2D;
+
+var sensor = GetComponent<Liquid2DSensor>();
+float ratio = sensor.FillRatio;                       // 装满比例，0～1
+int total = sensor.ParticleCount;                     // 区域里的粒子数
+int water = sensor.GetParticleCount(waterDescriptor); // 其中某一种流体的粒子数，传入它的描述符
+if (sensor.TryGetSurfaceHeight(out float y)) { }      // 液面的世界 Y 坐标，没有液面时返回 false
+sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
+```
+
+- 装满比例是流体盖住的面积占区域面积的比例，不是按粒子数算的；流体静止时误差一般在 5 个百分点以内。
+- 液面高度的精度是区域高度的 1/32。溅起的水滴和倒下来的细流不算液面；水里有比区域一半还宽的物体时，液面可能报在物体下面。
+- 两种求解模式都能用。CPU 模式当步就有结果；GPU 模式晚几帧（一般 1～3 帧），主线程不等 GPU，也不需要打开 `GpuReadbackToStore`。
+- 禁用组件时各项归零，不触发事件；调用 `ClearAll` 或流体全部消失时，归零并触发事件。
+- 选中物体时，Scene 视图里画出区域；Play 时还会画出液面，标出装满比例。
+
 ## ⛲ 粒子生成器设置指南
 `Liquid2DSpawner` 粒子生成器用于生成流体粒子，类似一个水管或喷泉。  
 以下主要讲解重要的特性或参数，更详细的参数可以直接查看 Inspector 面板的 Tooltip。
@@ -599,6 +628,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 > - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒）。  
 > - 读到的是旧值：`GetPosition`、`GetVelocity`、`Store.GetColor`、调试 Gizmos。  
 > - 写了不起作用：`Store` 上的 `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。请用 `Liquid2DSimulation.Instance` 上的同名方法，两种模式都有效。要推动一片区域里的粒子，用[力场](#-力场)组件更省事。  
+> - 想知道一块区域里有多少流体、水面多高，不用读粒子：用[流体传感器](#-流体传感器)组件，GPU 模式也能用。  
 >
 > 如确需在 GPU 模式下读取这些数据，可开启 `GpuReadbackToStore`，但这会带来**同步的 GPU→CPU 停顿**，开销较大，**生产环境请保持关闭**。  
 > 渲染（Renderer Feature）直接读取 GPU 缓冲，不受此影响。

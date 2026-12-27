@@ -191,6 +191,9 @@ namespace Fs.Liquid2D
         private readonly Liquid2DPendingEdits _gpuPendingEdits = new Liquid2DPendingEdits();
         // GPU 模式异步回读得到的、要回收的 slot（复用的暂存）。 // Slots to recycle from async GPU readbacks (reused scratch). // 非同期回読で回収する slot（再利用）。
         private readonly List<int> _killedSlots = new List<int>();
+        private readonly List<Liquid2DSensorTicket> _sensorTickets = new List<Liquid2DSensorTicket>(); // 复用。 // Reused. // 再利用。
+        // 传感器只看单例里的流体：场景里另有一个空的仿真时（以前自动创建的），不能每步把它们归零。 // Sensors only watch the singleton's liquid: another, empty simulation (created automatically earlier) must not zero them every step. // センサーはシングルトンの流体だけを見る（以前自動作成された空のシミュレーションが毎ステップ 0 に戻さないように）。
+        private bool DrivesSensors => _instance == this;
         // GetGroup 的委托，缓存起来免得每步分配。 // Cached GetGroup delegate, so steps don't allocate. // GetGroup のデリゲート（毎ステップの確保を避ける）。
         private System.Func<string, int> _getGroup;
 
@@ -591,6 +594,7 @@ namespace Fs.Liquid2D
             // GPU solver: zero the render count to stop ghost-rendering immediately (no-op on CPU, mirrors the drained early-out path).
             // GPU ソルバー：描画計数を 0 にし残像描画を即停止（CPU は空操作、排空早期離脱と同じ）。
             _solver?.ResetRenderCount();
+            if (DrivesSensors) Liquid2DSensorRegistry.Drain(); // 放最后：会触发用户的事件。 // Last: it raises user events. // 最後に呼ぶ（ユーザーのイベントが発生する）。
         }
 
         // 该描述符所在的 nameTag 组是否已到 MaxParticlesPerTag（再生成会淘汰最旧的）。 // Whether the descriptor's nameTag group is at MaxParticlesPerTag (spawning more evicts the oldest). // 記述子のグループが上限に達しているか。
@@ -730,6 +734,10 @@ namespace Fs.Liquid2D
         {
             CollectAsyncReadbacks();
             InterpolateRenderPositions();
+            // 放最后：会触发用户的事件。物理步开头不交：那时刚改的 nameTag 还没生效，会把按旧条件数出来的结果当成新的。
+            // Last: it raises user events. Not at the start of a physics step: nameTags changed just before haven't taken effect there, so results counted with the old ones would pass for new.
+            // 最後に呼ぶ（ユーザーのイベントが発生する）。物理ステップの冒頭では渡さない：直前に変えた nameTag がまだ反映されておらず、古い条件の結果が新しいものとして扱われるため。
+            if (_solver is SphGpuSolver gpu) gpu.DeliverSensorResults();
         }
 
         // 算出这一帧画面用的粒子位置。被跳过的物理步不更新 _solvedTime，比例自然到 1（最新位置）；暂停时比例不变，画面停住。
@@ -777,7 +785,7 @@ namespace Fs.Liquid2D
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingEdits.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingEdits.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; if (DrivesSensors) Liquid2DSensorRegistry.Drain(); return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
@@ -804,6 +812,9 @@ namespace Fs.Liquid2D
                 ? new NativeArray<byte>(math.max(1, count), Allocator.TempJob, NativeArrayOptions.ClearMemory)
                 : default;
 
+            // 没有传感器时不建缓冲，求解器也不多做任何事。 // Without sensors no buffers are built and the solver does nothing extra. // センサーがなければバッファを作らず、ソルバーも何もしない。
+            var sensors = Liquid2DSensorRegistry.Count > 0 && DrivesSensors ? Liquid2DSensorRegistry.BuildBuffer(Allocator.TempJob, _getGroup, _materials.Length, _sensorTickets) : default;
+
             var ctx = new Liquid2DSolveContext
             {
                 Store = _store,
@@ -819,6 +830,8 @@ namespace Fs.Liquid2D
                 DeadZones = deadZones,
                 DeadZoneCount = deadZoneCount,
                 KillFlags = killFlags,
+                Sensors = sensors,
+                SensorTickets = _sensorTickets,
                 Time = now,
                 MixMode = (int)ColorMixMode,
                 RenderGradientK = _renderGradientK, // 按类型的渲染平滑 EMA 系数。 // per-type render-smoothing EMA factors. // 型ごとの平滑係数。
@@ -860,6 +873,11 @@ namespace Fs.Liquid2D
 
                 // 回收落入销毁区域的粒子（killFlags 由 CPU/GPU 求解器置位）。 // Recycle particles inside dead zones (killFlags set by CPU/GPU solver). // 破棄領域内の粒子を回収。
                 if (deadZoneCount > 0) ApplyKills(killFlags, count);
+
+                // 传感器的结果当步就有时（CPU 模式），在这里交出去；GPU 模式的由 Update 交。放最后：会触发用户的事件。
+                // Deliver sensor results that are ready in this step (CPU mode); Update delivers those of GPU mode. Last: it raises user events.
+                // このステップで結果が出たセンサー（CPU モード）をここで渡す。GPU モードは Update が渡す。ユーザーのイベントが発生するため最後に行う。
+                if (sensors.Count > 0 && _sensorTickets.Count > 0) Liquid2DSensorRegistry.Apply(_sensorTickets, sensors.Results);
             }
             finally
             {
@@ -872,6 +890,7 @@ namespace Fs.Liquid2D
                 if (deadZones.Zones.IsCreated) deadZones.Zones.Dispose();
                 if (deadZones.Points.IsCreated) deadZones.Points.Dispose();
                 if (killFlags.IsCreated) killFlags.Dispose();
+                sensors.Dispose();
 
                 LastStepMilliseconds = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - stepStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 SolveMillisecondsTotal += LastStepMilliseconds;

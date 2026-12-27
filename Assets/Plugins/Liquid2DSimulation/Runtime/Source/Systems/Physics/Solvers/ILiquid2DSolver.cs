@@ -178,6 +178,16 @@ namespace Fs.Liquid2D
         /// </summary>
         public NativeArray<byte> KillFlags;
 
+        /// <summary>传感器集合，没有传感器时为 default。 // Sensor set; default when there are no sensors. // センサー集合（なければ default）。</summary>
+        internal Liquid2DSensorBuffer Sensors;
+
+        /// <summary>
+        /// 每份传感器结果是给谁的，和 <see cref="Sensors"/> 一一对应。异步回读的 GPU 求解器把它们取走，几帧后自己交结果；还留在这里的，由 <see cref="Liquid2DSimulation"/> 在这一步末尾按 <see cref="Liquid2DSensorBuffer.Results"/> 交出去。
+        /// Whom each sensor result is for, matching <see cref="Sensors"/>. A GPU solver that reads back asynchronously takes them and delivers a few frames later; whatever is left here is delivered by <see cref="Liquid2DSimulation"/> at the end of the step from <see cref="Liquid2DSensorBuffer.Results"/>.
+        /// 各センサー結果の宛先（<see cref="Sensors"/> と対応）。非同期回読の GPU ソルバーは受け取って数フレーム後に自分で渡す。残ったものは <see cref="Liquid2DSimulation"/> がステップの最後に <see cref="Liquid2DSensorBuffer.Results"/> から渡す。
+        /// </summary>
+        internal System.Collections.Generic.List<Liquid2DSensorTicket> SensorTickets;
+
         /// <summary>当前时间（Time.time），用于混色节流等。 // Current time, for mix throttling etc. // 現在時刻（混色スロットリング等）。</summary>
         public float Time;
 

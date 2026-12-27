@@ -131,6 +131,25 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// 传感器的 GPU 上传结构（与 Liquid2DSph.compute 的 GpuSensor 对齐）。形状沿用销毁区域的，多边形的顶点也放在同一个缓冲里，接在销毁区域的后面。stride = 68 bytes。
+    /// GPU-upload form of a sensor (matches GpuSensor in Liquid2DSph.compute). The shape reuses the dead zone's, and polygon vertices share its buffer, after those of the dead zones. stride = 68 bytes.
+    /// センサーの GPU アップロード構造（GpuSensor と整合）。形状は破棄領域のものを流用し、多角形の頂点も同じバッファの後ろに置く。stride = 68 bytes。
+    /// </summary>
+    internal struct Liquid2DGpuSensor
+    {
+        public Liquid2DGpuDeadZone Shape; // GroupId、Invert 不用。 // GroupId and Invert are unused. // GroupId と Invert は未使用。
+        public float2 Lower, CellSize;
+        public int GroupMask;
+
+        public static Liquid2DGpuSensor From(in Liquid2DSensorData s, int pointStart)
+        {
+            var shape = Liquid2DGpuDeadZone.From(new Liquid2DDeadZoneData { Shape = s.Shape, MatchAll = s.MatchAll });
+            shape.PointStart += pointStart;
+            return new Liquid2DGpuSensor { Shape = shape, Lower = s.Lower, CellSize = s.CellSize, GroupMask = s.GroupMask };
+        }
+    }
+
+    /// <summary>
     /// 脚本对一个已有粒子的改动（与 Liquid2DSph.compute 的 ParticleEdit 对齐）。stride = 40 bytes。
     /// A script's edit to one existing particle (matches ParticleEdit in Liquid2DSph.compute). stride = 40 bytes.
     /// スクリプトによる既存粒子 1 個の変更（ParticleEdit と整合）。stride = 40 bytes。

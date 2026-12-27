@@ -187,6 +187,15 @@ namespace Fs.Liquid2D
                         }.Schedule(count, 64, h);
                     }
 
+                    // 传感器同样看最终位置。 // Sensors look at the final positions too. // センサーも最終位置を見る。
+                    if (ctx.Sensors.Count > 0)
+                        h = new SensorJob
+                        {
+                            ActiveIndices = ctx.ActiveIndices, ActiveCount = count, Positions = store.positions, Radii = store.radii,
+                            TypeId = store.typeId, GroupId = store.groupId, Materials = ctx.Materials, TargetDensity = p.TargetDensity, H = p.H,
+                            Sensors = ctx.Sensors.Sensors, Points = ctx.Sensors.Points, Results = ctx.Sensors.Results,
+                        }.Schedule(ctx.Sensors.Count, 1, h);
+
                     // 把末子步密度与速度按类型 EMA 平滑写回 store（供渐变 Foam / Speed 渲染），并算 Impact 冲击泡沫累加器写回 store.renderFoam。读 _densities（末子步 DensityJob 写、之后未被覆盖）与最终 velocities，写 store.densities/renderSpeeds/renderFoam，与其它 job 不冲突。
                     // EMA-smooth (per-type) the last-substep density and final velocity into the store (for gradient render). Reads _densities (from the last DensityJob) and final velocities; writes store.densities/renderSpeeds — disjoint from other jobs.
                     // 末サブステップの密度と速度を型ごと EMA で store へ書戻し。

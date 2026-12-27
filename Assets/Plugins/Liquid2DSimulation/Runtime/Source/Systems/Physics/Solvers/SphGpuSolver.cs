@@ -12,14 +12,14 @@ namespace Fs.Liquid2D
     /// ActiveIndices；新生成的粒子通过 ScatterSpawn 增量写入；store 扩容时在 GPU 上把旧缓冲拷进新缓冲（不经 CPU）。
     /// 渲染层（Liquid2DPass）通过 <see cref="TryGetRenderBuffers"/> 直读 GPU 缓冲（DrawProcedural），无需回读。
     /// 有动态碰撞体或销毁区域时才回读（小数组）：默认同步，主线程要等 GPU；打开 <see cref="Liquid2DSimulation.GpuAsyncReadback"/> 改为异步，晚 1～3 帧生效。
-    /// WebGPU 不支持同步回读：始终异步，全量回读 store 跳过。
+    /// WebGPU 不支持同步回读：始终异步，全量回读 store 跳过。传感器的结果总是异步取，主线程不等它。
     ///
     /// GPU implementation of the SPH dual-density solver (compute shader, resident data). Identical algorithm to
     /// <see cref="SphCpuSolver"/>. Particle buffers are slot-indexed and reside on the GPU; state evolves on the GPU with
     /// no per-frame upload/readback. Only the compact ActiveIndices is uploaded each frame; new particles are written
     /// incrementally via ScatterSpawn; on store growth the old buffers are copied into the new ones on the GPU (no CPU round trip). The render layer reads GPU buffers directly via <see cref="TryGetRenderBuffers"/> (DrawProcedural).
     /// Small readbacks happen only when dynamic colliders or dead zones exist: synchronous by default (the main thread waits for the GPU), asynchronous and 1–3 frames late with <see cref="Liquid2DSimulation.GpuAsyncReadback"/>.
-    /// WebGPU has no synchronous readback: always asynchronous, and full store readback is skipped.
+    /// WebGPU has no synchronous readback: always asynchronous, and full store readback is skipped. Sensor results are always fetched asynchronously, and the main thread never waits for them.
     ///
     /// SPH デュアル密度ソルバーの GPU 実装（Compute Shader、データ常駐）。CPU 実装と完全一致。
     /// </summary>
@@ -28,6 +28,8 @@ namespace Fs.Liquid2D
         #region PropertyToID
 
         private static readonly int _numDeadZones = Shader.PropertyToID("numDeadZones");
+        private static readonly int _numSensors = Shader.PropertyToID("numSensors");
+        private static readonly int _sensorStride = Shader.PropertyToID("sensorStride");
         private static readonly int _dt = Shader.PropertyToID("dt");
         private static readonly int _time = Shader.PropertyToID("time");
         private static readonly int _colorMixMode = Shader.PropertyToID("colorMixMode");
@@ -83,7 +85,7 @@ namespace Fs.Liquid2D
         public Liquid2DSimulationMode Mode => Liquid2DSimulationMode.Gpu;
 
         // 渲染层取数计数归零（排空时由 Liquid2DSimulation 提前返回路径调用，避免残影渲染上一批）。 // Zero the render-facing count (called on the drained early-return path to avoid ghost-rendering). // 描画用カウントを 0 に。
-        public void ResetRenderCount() { _lastCount = 0; DropImpulses(); }
+        public void ResetRenderCount() { _lastCount = 0; DropImpulses(); _sensorReqs.Clear(); }
 
         private const float ImpulseScale = 256f;
         // 体积通道（Σ4r²）的定点倍率，每步按 2048 / H² 取：精度与上限都跟着世界尺度走。H=0.35 时约 16700，半径 0.01 的误差约 7%、0.03 以上不到 1%。
@@ -95,7 +97,7 @@ namespace Fs.Liquid2D
         private readonly bool _valid;
 
         private readonly int _kSpawn, _kApplyEdits, _kExternal, _kClearGrid, _kCount, _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kScatter,
-            _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kInterpolate;
+            _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kClearSensors, _kCountSensors, _kInterpolate;
         private readonly int[] _allKernels;
         // 扩容拷贝核（不进 _allKernels：只绑自己的 CopySrc/CopyDst）。 // Grow-copy kernels (not in _allKernels; bind only their own CopySrc/CopyDst). // 扩容コピーカーネル。
         private readonly int[] _kCopyGrow;
@@ -147,7 +149,8 @@ namespace Fs.Liquid2D
         private const int _accumStride = 10;
         private const int _accumVelX = 0, _accumVelY = 1, _accumContact = 2, _accumCentX = 3, _accumCentY = 4, _accumDensity = 5, _accumBuoyN = 6, _accumBuoyDensity = 7, _accumBuoyVolume = 8, _accumShellVolume = 9;
 
-        private ComputeBuffer _deadZones, _deadZonePoints;
+        private ComputeBuffer _deadZones, _deadZonePoints; // 传感器的多边形顶点接在销毁区域的后面。 // Polygon vertices of the sensors follow those of the dead zones. // センサーの多角形頂点は破棄領域の後ろに置く。
+        private ComputeBuffer _sensors, _sensorData;        // 有传感器时才建。 // Created only when there are sensors. // センサーがあるときだけ作成。
         // 生成上传（仅动态状态；静态属性由 UploadStaticAttributes 直接 SetData）。 // spawn upload (dynamic only). // 生成アップロード。
         private ComputeBuffer _upSlots, _upPos, _upVel, _upColor;
         // 脚本对已有粒子的改动。 // Script edits to existing particles. // スクリプトによる既存粒子の変更。
@@ -191,6 +194,8 @@ namespace Fs.Liquid2D
         }
         private readonly Queue<ImpulseReadback> _impulseReqs = new Queue<ImpulseReadback>();
         private readonly Queue<(AsyncGPUReadbackRequest Request, int Frame, int Step)> _killReqs = new Queue<(AsyncGPUReadbackRequest, int, int)>();
+        private readonly Queue<(AsyncGPUReadbackRequest Request, List<Liquid2DSensorTicket> Tickets)> _sensorReqs = new Queue<(AsyncGPUReadbackRequest, List<Liquid2DSensorTicket>)>();
+        private readonly Stack<List<Liquid2DSensorTicket>> _ticketListPool = new Stack<List<Liquid2DSensorTicket>>();
         private readonly Stack<List<(ILiquid2DForceReceiver Receiver, float2 Center)>> _bodyListPool = new Stack<List<(ILiquid2DForceReceiver, float2)>>(); // 复用，免得每步分配。 // Reused to avoid per-step allocations. // 再利用。
         // _accumA 里现有的结果：每行对应的刚体（同步时为 null，行号就是刚体序号）和体积倍率。
         // The result now in _accumA: the body of each row (null when synchronous, rows are body indices then) and its volume scale.
@@ -228,6 +233,7 @@ namespace Fs.Liquid2D
         private Liquid2DGpuCollider[] _colA; private Liquid2DGpuMixData[] _mixA;
         private Liquid2DGpuForceField[] _ffA;
         private Liquid2DGpuDeadZone[] _dzA; private float2[] _dzPointsA; private int[] _killA;
+        private Liquid2DGpuSensor[] _sensorsA; private uint[] _sensorDataA;
         private int[] _accumA;
         private int[] _upSlotsA; private float2[] _upPosA, _upVelA; private float4[] _upColorA;
         private Liquid2DGpuEdit[] _editsA;
@@ -256,13 +262,15 @@ namespace Fs.Liquid2D
             _kMix = Find("MixColor");
             _kCopyColor = Find("CopyColor");
             _kDeadZone = Find("DeadZoneKill");
+            _kClearSensors = Find("ClearSensors");
+            _kCountSensors = Find("CountSensors");
             _kInterpolate = Find("InterpolatePositions");
             _kCopyGrow = new[] { Find("CopyGrow1"), Find("CopyGrow2"), Find("CopyGrow3"), Find("CopyGrow4") };
 
             _allKernels = new[]
             {
                 _kSpawn, _kApplyEdits, _kExternal, _kClearGrid, _kCount, _kScanInBlock, _kScanBlockSums, _kAddOffsets, _kScatter,
-                _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kInterpolate,
+                _kDensity, _kPressure, _kViscosity, _kClearImpulse, _kIntegrate, _kMix, _kCopyColor, _kDeadZone, _kClearSensors, _kCountSensors, _kInterpolate,
             };
             _valid = Mathf.Min(SystemInfo.maxComputeBufferInputsVertex, DebugMaxVertexBuffers) >= _vertexBufferCount &&
                      System.Array.TrueForAll(_allKernels, IsKernelSupported) && System.Array.TrueForAll(_kCopyGrow, IsKernelSupported);
@@ -336,16 +344,19 @@ namespace Fs.Liquid2D
             int numForceFields = ctx.ForceFields.Count;
             int numDeadZones = ctx.DeadZoneCount;
             int numDeadZonePoints = numDeadZones > 0 && ctx.DeadZones.Points.IsCreated ? Mathf.Max(1, ctx.DeadZones.Points.Length) : 1;
+            int numSensors = ctx.Sensors.Count;
             int tableSize = NextPrime(math.max(128, count * 2)); // compute 的 RowOffset 要求不小于 89。 // RowOffset in the compute requires at least 89. // compute の RowOffset の要件で 89 以上。
 
             EnsureCountBuffers(count);
             EnsureTableBuffers(tableSize);
             EnsureAuxBuffers(numTypes, numColliders, numPoints, numBodies, numForceFields);
-            EnsureDeadZoneBuffers(Mathf.Max(1, numDeadZones), numDeadZonePoints);
+            EnsureDeadZoneBuffers(Mathf.Max(1, numDeadZones), numDeadZonePoints + (numSensors > 0 ? ctx.Sensors.Points.Length : 0));
+            if (numSensors > 0) { Ensure(ref _sensors, numSensors, 68); Ensure(ref _sensorData, ctx.Sensors.Results.Length, 4); }
 
             UploadActiveIndices(ctx, count);
             UploadAux(ctx, numTypes, numColliders, numPoints, numForceFields);
             UploadDeadZones(ctx, numDeadZones, numDeadZonePoints);
+            if (numSensors > 0) UploadSensors(ctx, numSensors, numDeadZonePoints);
             if (_boundSolver != this) { BindAll(); _boundSolver = this; }
             SetConstants(p, count, tableSize, numColliders, numBodies, numForceFields);
             _cs.SetInt(_numDeadZones, numDeadZones);
@@ -395,6 +406,7 @@ namespace Fs.Liquid2D
             // Dead-zone marking (final positions); KillFlags is read back so the CPU recycles the slots.
             // 破棄領域マーキング（最終位置）。KillFlags を回読し CPU が slot を回収。
             if (numDeadZones > 0) _cs.Dispatch(_kDeadZone, gP, 1, 1);
+            if (numSensors > 0) CountSensors(ctx, numSensors, gP);
 
             // 仅有动态碰撞体时回读接触采样（双向耦合）；否则不产生 CPU 同步点。 // Read contact samples only when dynamic bodies exist. // 動的体がある時のみ回読。
             if (hasBodies) ReadbackImpulse(ctx, p, dt); else DropImpulses();
@@ -746,6 +758,14 @@ namespace Fs.Liquid2D
             _deadZonePoints.SetData(_dzPointsA, 0, 0, numDeadZonePoints);
         }
 
+        private void UploadSensors(in Liquid2DSolveContext ctx, int numSensors, int pointStart)
+        {
+            EnsureArray(ref _sensorsA, numSensors);
+            for (int i = 0; i < numSensors; i++) _sensorsA[i] = Liquid2DGpuSensor.From(ctx.Sensors.Sensors[i], pointStart);
+            _sensors.SetData(_sensorsA, 0, 0, numSensors);
+            _deadZonePoints.SetData(ctx.Sensors.Points, 0, pointStart, ctx.Sensors.Points.Length);
+        }
+
         private void BindAll()
         {
             Bind("Positions", _positions); Bind("Predicted", _predicted); Bind("Velocities", _velocities);
@@ -759,6 +779,7 @@ namespace Fs.Liquid2D
             Bind("BodyAccum", _bodyAccum);
             Bind("ForceFields", _forceFields);
             Bind("DeadZones", _deadZones); Bind("DeadZonePoints", _deadZonePoints); Bind("KillFlags", _killFlags);
+            Bind("Sensors", _sensors); Bind("SensorData", _sensorData);
             Bind("BucketOf", _bucketOf); Bind("Counts", _counts); Bind("BlockSums", _blockSums);
             Bind("CellStart", _cellStart); Bind("SortedSlots", _sortedSlots); Bind("SortedPositions", _sortedPositions);
             Bind("SortedDensities", _sortedDensities); Bind("SortedVelocities", _sortedVelocities);
@@ -914,6 +935,42 @@ namespace Fs.Liquid2D
             _killFlags.GetData(_killA, 0, 0, count);
             for (int k = 0; k < count && k < flagsOut.Length; k++)
                 flagsOut[k] = (byte)(_killA[k] != 0 ? 1 : 0);
+        }
+
+        // 传感器计数，并请求异步回读。不支持异步回读的设备只好当场等结果，由 Liquid2DSimulation 在这一步末尾交出去。
+        // Counts for the sensors and requests an asynchronous readback. Devices without async readback have to wait for the result here; Liquid2DSimulation then delivers it at the end of the step.
+        // センサーを集計し非同期回読を要求。非対応の端末ではここで結果を待ち、ステップの最後に Liquid2DSimulation が渡す。
+        private void CountSensors(in Liquid2DSolveContext ctx, int numSensors, int gP)
+        {
+            int length = ctx.Sensors.Results.Length;
+            _cs.SetInt(_numSensors, numSensors);
+            _cs.SetInt(_sensorStride, length / numSensors);
+            _cs.Dispatch(_kClearSensors, Groups(length), 1, 1);
+            _cs.Dispatch(_kCountSensors, gP, 1, 1);
+            if (_noSyncReadback || SystemInfo.supportsAsyncGPUReadback)
+            {
+                var tickets = _ticketListPool.Count > 0 ? _ticketListPool.Pop() : new List<Liquid2DSensorTicket>();
+                tickets.AddRange(ctx.SensorTickets);
+                ctx.SensorTickets.Clear();
+                _sensorReqs.Enqueue((AsyncGPUReadback.Request(_sensorData, length * sizeof(uint), 0), tickets));
+                return;
+            }
+            EnsureArray(ref _sensorDataA, length);
+            _sensorData.GetData(_sensorDataA, 0, 0, length);
+            Unity.Collections.NativeArray<uint>.Copy(_sensorDataA, ctx.Sensors.Results, length);
+        }
+
+        /// <summary>把已经到了的传感器结果交出去。每帧都要调用，而且要放在最后：它会触发用户的事件。 // Delivers the sensor results that have arrived. Call every frame, and last: it raises user events. // 届いたセンサー結果を渡す。毎フレーム、最後に呼ぶこと（ユーザーのイベントが発生するため）。</summary>
+        internal void DeliverSensorResults()
+        {
+            // int.MaxValue：不管多晚都不等。 // int.MaxValue: never wait, however late. // int.MaxValue：どれだけ遅れても待たない。
+            while (_sensorReqs.Count > 0 && IsReady(_sensorReqs.Peek().Request, int.MaxValue))
+            {
+                var (request, tickets) = _sensorReqs.Dequeue();
+                if (!request.hasError) Liquid2DSensorRegistry.Apply(tickets, request.GetData<uint>());
+                tickets.Clear();
+                _ticketListPool.Push(tickets);
+            }
         }
 
         /// <summary>
@@ -1113,11 +1170,11 @@ namespace Fs.Liquid2D
             R(_sortedSlots); R(_sortedPositions); R(_sortedDensities); R(_sortedVelocities);
             R(_materials); R(_mixDatas); R(_renderGradientKBuf); R(_renderDynamicFoamParamsBuf); R(_renderPersistenceLutBuf); R(_colliders); R(_points); R(_forceFields);
             R(_bodyAccum);
-            R(_deadZones); R(_deadZonePoints);
+            R(_deadZones); R(_deadZonePoints); R(_sensors); R(_sensorData);
             R(_upSlots); R(_upPos); R(_upVel); R(_upColor); R(_edits);
             if (_boundSolver == this) _boundSolver = null;
             _positions = null; _active = null;
-            ClearReadbacks();
+            ClearReadbacks(); _sensorReqs.Clear();
             _capacity = 0; _lastCount = 0; _needFullReupload = false;
         }
     }
