@@ -24,6 +24,7 @@ Pro 是 [Liquid 2D Simulation](./README.md) 的付费编辑器工具与工作流
   - [统计页](#统计页)
   - [调参页](#调参页)
   - [回写页：把 Play 中的修改留下来](#回写页把-play-中的修改留下来)
+- [🧱 批量加碰撞器](#-批量加碰撞器)
 - [❓ 常见问题](#-常见问题)
 - [📄 支持与许可](#-支持与许可)
 
@@ -44,6 +45,7 @@ Pro 的工具都在菜单 `Tools/Liquid 2D Simulation/` 下：
 | --- | --- |
 | `Preset Library` | 液体预设库：一键生成一种液体需要的描述符与 Feature，或直接应用到当前场景 |
 | `Debugger` | 调试窗口：Play 中的实时统计、实时调参，以及把 Play 中的修改写回场景和资产 |
+| `Collider Batch` | 批量加碰撞器：让场景里已有的 Unity 碰撞器、Tilemap 和图片一次都能挡住流体 |
 
 ## 🎬 展示场景
 
@@ -161,6 +163,30 @@ Unity 默认在退出 Play 时丢掉场景物体上的修改，Debugger 可以�
 - 调任何一项求解参数时，`Liquid2DPhysicsConfig` 会把它的全部设置一起推给仿真；脚本在运行时改过的模式、GPU 回读等会被改回组件里的值（在 Inspector 里改组件也是如此）。
 - Play 中增删 Volume 条目后，清单按原来的顺序对应，可能对不上。
 - Play 中重新编译脚本会丢掉本次的记录。
+
+## 🧱 批量加碰撞器
+
+菜单 `Tools/Liquid 2D Simulation/Collider Batch`。场景里已经摆好了 Unity 的碰撞器时，不用一个一个去加 `Liquid2DUnityCollider`：窗口列出能挡住流体、又还没有 Liquid2D 碰撞器的物体，勾选后一次加上。形状直接用 Unity 的，之后改了形状也会自动跟上（见主文档的[直接使用 Unity 的碰撞器](./README.md#直接使用-unity-的碰撞器)）。
+
+- **范围**：打开的全部场景，或只看选中的物体和它们的子物体。未激活的物体也会列出。
+- **筛选**：按名字、Layer、是否 Static。**只有看得见、又勾选了的物体才会被改**，按钮上写着数量。单击物体的名字在 Hierarchy 中定位。
+- **列出哪些**：
+
+| 物体 | 默认勾选 | 说明 |
+| --- | --- | --- |
+| 有非触发器的 `Collider2D` | ✓ | 合并进 `CompositeCollider2D` 的，只列 Composite 所在的物体 |
+| 有 `Tilemap`，但没有碰撞器 | — | 勾上会一并加上 `TilemapCollider2D`、`CompositeCollider2D`（Polygons）和 Static 的 `Rigidbody2D`，**角色等物体从此也会被它挡住**。属于父物体的刚体时（如移动平台）只加 `TilemapCollider2D`；自己带刚体的不改刚体类型 |
+| 只有图片（`SpriteRenderer`） | — | 多半是背景。勾上后按图片的物理形状挡住流体 |
+| 碰撞器已禁用、刚体没有勾选 `Simulated`、还没有形状，图片没有物理形状，或瓦片都没有碰撞 | — | 备注写“现在挡不住”。之后有了形状，加上的组件会自动生效 |
+| 属于动态刚体，而这个刚体上已经有手工配的 Liquid2D 碰撞器；或者是动态刚体下的图片，而刚体已经有 `Collider2D` | — | 备注写“形状可能重复”：同一个形状再加一份，浮力会算两遍 |
+
+- **不列出**：只有触发器的、Canvas 下的 UI、已经有任意 Liquid2D 碰撞器的物体。
+- **动态刚体**：勾选「给动态刚体加上 Liquid2DRigidbodyBridge」（默认勾选）后，流体能推动它们，也能让它们浮起来；不加时它们只挡流体。加在刚体所在的物体上，每个刚体只加一个，已经有的不再加。
+- **添加**之前会弹框写明数量，按一次 Ctrl+Z 全部还原，包括代加的 Tilemap 碰撞器和刚体。
+- **Prefab 实例**：只加在实例上，不改 Prefab 资产，列表里标明。想让所有实例都有，在实例的 Inspector 里 Apply，或直接加在 Prefab 上。
+- **已添加**页：列出带 `Liquid2DUnityCollider` 的物体，勾选后批量移除；可以连同不再需要的 `Liquid2DRigidbodyBridge` 一起移除。Unity 自己的碰撞器（包括代加的 Tilemap 碰撞器）保留。
+
+Play 模式和 Prefab Mode 中不能添加或移除。
 
 ## ❓ 常见问题
 

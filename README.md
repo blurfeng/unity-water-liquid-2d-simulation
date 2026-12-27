@@ -132,7 +132,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 价格与许可                              | 免费，MIT 开源                             | 付费（低价，带赞助性质）    |
 | 全部运行时功能（物理、渲染、交互、生成器） | ✓                                          | ✓（内含完整的 Free）        |
 | 配置向导、欢迎窗口                      | ✓                                          | ✓                           |
-| Pro 编辑器工具（液体预设库、调试 / 调参窗口，见 [Pro 使用指南](./README_Pro.md)） | —                          | ✓                           |
+| Pro 编辑器工具（液体预设库、调试 / 调参窗口、批量加碰撞器，见 [Pro 使用指南](./README_Pro.md)） | —                          | ✓                           |
 | 获取方式                                | GitHub（UPM / Releases）、[Asset Store](https://assetstore.unity.com/packages/slug/441370) | [Asset Store](https://assetstore.unity.com/packages/slug/441550) |
 | 支持的引擎版本                          | Unity 6、Unity 2022.3                      | Unity 6、Unity 2022.3       |
 

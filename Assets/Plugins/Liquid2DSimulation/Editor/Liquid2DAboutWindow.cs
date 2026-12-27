@@ -101,15 +101,16 @@ namespace Fs.Liquid2D.Editor
         {
             if (ProVersion != null)
             {
-                EditorGUILayout.HelpBox(string.Format(L("已安装 Liquid 2D Simulation Pro {0}。",
-                    "Liquid 2D Simulation Pro {0} is installed.", "Liquid 2D Simulation Pro {0} がインストールされています。"),
+                EditorGUILayout.HelpBox(string.Format(L("已安装 Liquid 2D Simulation Pro {0}。\n工具都在菜单 Tools/Liquid 2D Simulation 下。",
+                    "Liquid 2D Simulation Pro {0} is installed.\nIts tools are in the menu Tools/Liquid 2D Simulation.",
+                    "Liquid 2D Simulation Pro {0} がインストールされています。\nツールはメニュー Tools/Liquid 2D Simulation にあります。"),
                     ProVersion), MessageType.Info);
                 return;
             }
 
-            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工作流工具。",
-                "Liquid 2D Simulation Pro adds editor workflow tools.",
-                "Liquid 2D Simulation Pro はエディタのワークフローツールを追加します。"), MessageType.None);
+            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工具：液体预设库、调试与调参窗口、批量加碰撞器。",
+                "Liquid 2D Simulation Pro adds editor tools: a liquid preset library, a debugging and tuning window, and batch-adding colliders.",
+                "Liquid 2D Simulation Pro はエディタツールを追加します：液体プリセットライブラリ、デバッグ・調整ウィンドウ、コライダーの一括追加。"), MessageType.None);
             if (GUILayout.Button(L("获取 Pro", "Get Pro", "Pro を入手")))
                 Application.OpenURL(_proStoreUrl);
         }

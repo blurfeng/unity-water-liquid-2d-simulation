@@ -24,6 +24,7 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
   - [Stats tab](#stats-tab)
   - [Tuning tab](#tuning-tab)
   - [Write-Back tab: keep what you changed in Play mode](#write-back-tab-keep-what-you-changed-in-play-mode)
+- [🧱 Collider Batch](#-collider-batch)
 - [❓ FAQ](#-faq)
 - [📄 Support and license](#-support-and-license)
 
@@ -44,6 +45,7 @@ All Pro tools are under the `Tools/Liquid 2D Simulation/` menu:
 | --- | --- |
 | `Preset Library` | Liquid Preset Library: generate the descriptors and Feature a liquid needs in one click, or apply it straight to the open scene |
 | `Debugger` | Debug window: live stats and live tuning in Play mode, and writing Play-mode changes back to the scene and assets |
+| `Collider Batch` | Makes the Unity colliders, Tilemaps and sprites already in the scene block the liquid, all at once |
 
 ## 🎬 Showcase scene
 
@@ -161,6 +163,30 @@ Notes:
 - Tuning any solver parameter makes `Liquid2DPhysicsConfig` push all of its settings to the simulation, so a mode or GPU-readback setting changed by a script at runtime is set back to the component's value (editing the component in the Inspector does the same).
 - If Volume entries are added or removed during Play, the list matches them by their original order and may get out of step.
 - Recompiling scripts during Play discards the current recording.
+
+## 🧱 Collider Batch
+
+Menu `Tools/Liquid 2D Simulation/Collider Batch`. When a scene already has its Unity colliders, there is no need to add a `Liquid2DUnityCollider` to each object by hand: the window lists the objects that could block the liquid but have no Liquid2D collider yet, and adds one to all the ticked ones at once. Unity's own shapes are used, and later changes to them are followed automatically (see [Using Unity's colliders directly](./README_EN.md#using-unitys-colliders-directly) in the main guide).
+
+- **Scope**: all open scenes, or only the selected objects and their children. Inactive objects are listed, too.
+- **Filters**: by name, layer, and whether the object is static. **Only objects that are both shown and ticked are changed**; the button shows how many. Click an object's name to locate it in the Hierarchy.
+- **What is listed**:
+
+| Object | Ticked by default | Notes |
+| --- | --- | --- |
+| Has a `Collider2D` that is not a trigger | ✓ | For colliders merged into a `CompositeCollider2D`, only the object with the composite is listed |
+| Has a `Tilemap` but no collider | — | Ticking it also adds a `TilemapCollider2D`, a `CompositeCollider2D` (Polygons) and a static `Rigidbody2D`, so **it will block characters and other objects, too**. One that belongs to a parent's rigidbody (a moving platform, for example) only gets the `TilemapCollider2D`; one with its own rigidbody keeps its body type |
+| Has only a sprite (`SpriteRenderer`) | — | Mostly backgrounds. When ticked, the sprite's physics shape blocks the liquid |
+| Its colliders are disabled, on a body with `Simulated` off or have no shape yet, its sprite has no physics shape, or none of its tiles has collision | — | Marked "Can't block now". Once there is a shape, the added component works by itself |
+| Belongs to a dynamic rigidbody that already has a Liquid2D collider set up by hand, or is a sprite on a dynamic rigidbody that already has a `Collider2D` | — | Marked "Maybe a duplicate": adding the same shape again counts its buoyancy twice |
+
+- **Not listed**: objects with only triggers, UI under a Canvas, and objects that already have any Liquid2D collider.
+- **Dynamic rigidbodies**: with **Add a Liquid2DRigidbodyBridge to dynamic rigidbodies** ticked (the default), the liquid can push them and make them float; without it they only block the liquid. It goes on the object with the rigidbody, one per body, unless the body already has one.
+- **Add** first shows how many objects will change. A single Ctrl+Z reverts everything, including the added Tilemap colliders and rigidbodies.
+- **Prefab instances**: the component is added to the instance only, never to the prefab asset, and the list says so. To give it to every instance, apply it in the instance's Inspector, or add it to the prefab itself.
+- **Added** tab: lists the objects with a `Liquid2DUnityCollider` and removes it from the ticked ones, along with each `Liquid2DRigidbodyBridge` that is no longer needed if you want. Unity's own colliders stay, including the added Tilemap colliders.
+
+Adding and removing are disabled in Play mode and in Prefab Mode.
 
 ## ❓ FAQ
 
