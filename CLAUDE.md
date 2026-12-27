@@ -43,6 +43,11 @@ exercise and demo the plugin, not to ship.
   start at the same moment both rewrite `Unity_lic.ulf`, and the licensing client then pops up a modal "License revoked"
   dialog that blocks every open editor until someone clicks OK. Pass this rule on to every sub-agent and child session
   that may start Unity.
+- **Delete test projects as soon as a test is finished; never let them pile up.** Unity projects and Player builds made
+  for testing (in `F:\ProjectUnity\L2D-CompatTest`) are throwaway: once the results are written down, delete the ones no
+  longer needed, in the same session that made them. Keep `_tools` and `_reports`, and whatever a running session or an
+  item still waiting for the user's acceptance needs. `Run-CompatTest.ps1` creates missing projects again. Pass this rule
+  on to every sub-agent and child session that runs tests.
 - **Releasing the package** = the `Assets/Plugins/Liquid2DSimulation` subtree only. The UPM git URL
   pins it via `?path=Assets/Plugins/Liquid2DSimulation`. Bump the version in `package.json`.
 
