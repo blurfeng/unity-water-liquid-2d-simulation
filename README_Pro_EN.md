@@ -25,6 +25,7 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
   - [Tuning tab](#tuning-tab)
   - [Write-Back tab: keep what you changed in Play mode](#write-back-tab-keep-what-you-changed-in-play-mode)
 - [🧱 Collider Batch](#-collider-batch)
+- [🎨 Paint Liquid](#-paint-liquid)
 - [❓ FAQ](#-faq)
 - [📄 Support and license](#-support-and-license)
 
@@ -39,13 +40,15 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
 >
 > Pro relies on Free's public API. If the Free version in the project is older than Pro requires, an error in the Console tells you so; re-import the Free bundled with Pro, or update Free.
 
-All Pro tools are under the `Tools/Liquid 2D Simulation/` menu:
+The Pro windows are under the `Tools/Liquid 2D Simulation/` menu:
 
 | Menu | Purpose |
 | --- | --- |
 | `Preset Library` | Liquid Preset Library: generate the descriptors and Feature a liquid needs in one click, or apply it straight to the open scene |
 | `Debugger` | Debug window: live stats and live tuning in Play mode, and writing Play-mode changes back to the scene and assets |
 | `Collider Batch` | Makes the Unity colliders, Tilemaps and sprites already in the scene block the liquid, all at once |
+
+[Paint Liquid](#-paint-liquid) is not in the menu: it appears in the Scene view's toolbar while an object with `Liquid 2D Initial Particles` is selected.
 
 ## 🎬 Showcase scene
 
@@ -187,6 +190,30 @@ Menu `Tools/Liquid 2D Simulation/Collider Batch`. When a scene already has its U
 - **Added** tab: lists the objects with a `Liquid2DUnityCollider` and removes it from the ticked ones, along with each `Liquid2DRigidbodyBridge` that is no longer needed if you want. Unity's own colliders stay, including the added Tilemap colliders.
 
 Adding and removing are disabled in Play mode and in Prefab Mode.
+
+## 🎨 Paint Liquid
+
+To have a container filled from the start instead of waiting for it to fill up, select an object with the `Liquid 2D Initial Particles` component and paint right in the Scene view. The result is a Free particle asset (`Liquid2DParticleAsset`) that the component spawns when entering Play mode (see [Fluid That Is There from the Start](./README_EN.md#fluid-that-is-there-from-the-start) in the main guide), so it also works on machines without Pro.
+
+1. Create an empty object, add `Liquid 2D/Gameplay/Liquid 2D Initial Particles`, and select it.
+2. Click the brush icon, **Paint Liquid**, in the Scene view's toolbar. A panel appears in the view.
+3. Pick a liquid (particle descriptor) in the panel and drag with the **left button** to paint. Hold **Shift** while dragging to erase, and press **Esc** while dragging to drop the stroke. Switch to **Rectangle** to fill (or erase) a whole block, aligned with the object.
+
+- **The first stroke creates the asset.** The panel shows beforehand where: next to the scene (or prefab), never overwriting a file. If the scene has not been saved yet, it goes to `Assets`.
+- **Spacing is automatic**: particles are placed at their rest spacing, so the liquid doesn't burst apart at the start, painting a spot twice doesn't pile it up, and strokes join each other. The spacing follows `Target Density` of the `Liquid2DPhysicsConfig` in the scene, or the default without one.
+- **Painting with another liquid** replaces what was there. Erasing removes every kind.
+- **Colliders are skipped**: nothing is painted inside Liquid2D colliders that block this liquid, closer to them than one particle radius, or outside a `Liquid2DBounds`. What counts is what blocks the liquid in Play mode: Unity colliders only with a `Liquid2DUnityCollider` (add them all at once with [Collider Batch](#-collider-batch)), but not colliders in `Submerge` mode or with other `Name Tags`.
+- **Existing particles are kept as they are**: an asset saved from Play mode has velocities, colors and sizes, and neither painting nor erasing changes the particles you don't touch. New particles start at rest, with the color, size and lifetime of the descriptor.
+- **One undo step per stroke.** What you painted is written to disk when you save the project (or the scene).
+- **When an asset is used in several places** (other objects, a prefab and its instances, or scenes and prefabs under `Assets` that aren't open), the panel says so first, and you choose **Save a Copy for This Object** or **Change All of Them** before you can paint.
+- The panel warns when a nameTag has more particles than `Max Particles Per Tag` of the `Liquid2DPhysicsConfig`, since the rest won't be spawned in Play mode. An asset can hold at most 200,000 painted particles; a stroke that would exceed this is dropped as a whole.
+
+> [!NOTE]
+> - Scaling the object spreads the particles apart, so leave the scale at 1 or set it before painting. If you change it afterwards, erase and paint again.
+> - Particles painted earlier don't react when a collider moves; erase the ones it now covers.
+> - Only this object's particles are taken into account: liquid painted in the same place with two objects overlaps and bursts apart at the start.
+
+Painting is disabled in Play mode.
 
 ## ❓ FAQ
 

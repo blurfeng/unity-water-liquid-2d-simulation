@@ -135,7 +135,7 @@ The plugin comes in two editions, Free and Pro:
 | Price & license                              | Free, MIT open source                         | Paid (low price, partly a way to support the project) |
 | All runtime features (physics, rendering, interaction, spawners) | ✓                         | ✓ (includes the full Free)       |
 | Setup Wizard, Welcome window                 | ✓                                             | ✓                                |
-| Pro editor tools (liquid preset library, debug / tuning windows, batch-adding colliders; see the [Pro Guide](./README_Pro_EN.md)) | — | ✓                          |
+| Pro editor tools (liquid preset library, debug / tuning windows, batch-adding colliders, painting liquid in the Scene view; see the [Pro Guide](./README_Pro_EN.md)) | — | ✓                          |
 | Where to get it                              | GitHub (UPM / Releases), [Asset Store](https://assetstore.unity.com/packages/slug/441370) | [Asset Store](https://assetstore.unity.com/packages/slug/441550) |
 | Supported Unity versions                     | Unity 6, Unity 2022.3                         | Unity 6, Unity 2022.3            |
 
