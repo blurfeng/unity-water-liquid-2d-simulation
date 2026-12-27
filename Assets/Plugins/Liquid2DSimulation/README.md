@@ -65,7 +65,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 
 ### Free 与 Pro
 - **Free**（本包）：全部运行时功能，免费，MIT 开源；GitHub 与 [Asset Store](https://assetstore.unity.com/packages/slug/441370) 提供。
-- **Pro**：付费的编辑器工具与工作流层（液体预设库、调试 / 调参窗口、批量加碰撞器、在 Scene 视图里画液体，用法见 [Pro 使用指南](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro.md)），包内含完整的 Free；在 [Asset Store](https://assetstore.unity.com/packages/slug/441550) 提供。
+- **Pro**：付费的编辑器工具与工作流层（液体预设库、调试 / 调参窗口、批量加碰撞器、在 Scene 视图里画液体、不进 Play 预览液体，用法见 [Pro 使用指南](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro.md)），包内含完整的 Free；在 [Asset Store](https://assetstore.unity.com/packages/slug/441550) 提供。
 - 两个版本都支持 Unity 6 与 Unity 2022.3。
 - **已用 Git URL（UPM）安装了 Free 的项目再导入 Pro 时**，请在导入窗口中**取消勾选** `Plugins/Liquid2DSimulation` 目录，只导入 Pro 自己的目录；否则项目里会出现两个同名程序集 `Liquid2DSimulation`，无法编译。Pro 按程序集名称引用 Free，所以继续使用 Git URL 安装的 Free 也能正常编译。
 
@@ -150,7 +150,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - 调试：`Liquid2DDebugGizmos`、`Liquid2DDebugParticleDisplay` 可绕过渲染管线直接查看粒子。
 
 ### 常见问题
-- **流体不显示**：打开配置向导检查 Renderer、Feature 和相机。注意物理只在 Play 模式运行，编辑模式下看不到粒子。
+- **流体不显示**：打开配置向导检查 Renderer、Feature 和相机。注意物理只在 Play 模式运行，编辑模式下看不到粒子（用 Pro 的 `Preview Liquid` 时除外）。
 - **流体画在物体上面 / 演示场景的阻挡层显示 `Unnamed Layer`**：渲染层不会随插件导入新工程，运行配置向导创建并分配即可。
 - **流体穿过了物体**：渲染层不阻挡流动，需要给物体加 `Liquid2DCollider`。
 - **Volume 条目的阻挡 / 遮挡掩码**：设为 Nothing 时沿用 Feature 的掩码；要用别的渲染层，就在条目里选上。
@@ -201,7 +201,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 
 ### Free and Pro
 - **Free** (this package): every runtime feature, free and MIT open source; available on GitHub and the [Asset Store](https://assetstore.unity.com/packages/slug/441370).
-- **Pro**: a paid layer of editor tools and workflow (liquid preset library, debug / tuning windows, batch-adding colliders, painting liquid in the Scene view; see the [Pro Guide](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_EN.md)); the package includes the full Free. Available on the [Asset Store](https://assetstore.unity.com/packages/slug/441550).
+- **Pro**: a paid layer of editor tools and workflow (liquid preset library, debug / tuning windows, batch-adding colliders, painting liquid in the Scene view, previewing liquid without Play mode; see the [Pro Guide](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_EN.md)); the package includes the full Free. Available on the [Asset Store](https://assetstore.unity.com/packages/slug/441550).
 - Both editions support Unity 6 and Unity 2022.3.
 - **Importing Pro into a project that already has Free installed from a Git URL (UPM)**: in the import window, **untick** the `Plugins/Liquid2DSimulation` folder and import only Pro's own folder. Otherwise the project ends up with two assemblies named `Liquid2DSimulation` and fails to compile. Pro references Free by assembly name, so it compiles against the Git URL install just fine.
 
@@ -286,7 +286,7 @@ These settings are **global** and carry over to scenes without the component; ke
 - Debugging: `Liquid2DDebugGizmos` and `Liquid2DDebugParticleDisplay` show particles without the rendering pipeline.
 
 ### Troubleshooting
-- **No fluid visible**: run the Setup Wizard to check the Renderer, Feature and cameras. Physics only runs in Play mode, so no particles appear in Edit mode.
+- **No fluid visible**: run the Setup Wizard to check the Renderer, Feature and cameras. Physics only runs in Play mode, so no particles appear in Edit mode, except with `Preview Liquid` of Pro.
 - **Fluid draws over objects / the demo's obstructor layer shows `Unnamed Layer`**: rendering layers are not carried into a new project with the plugin; run the Setup Wizard to create and assign them.
 - **Fluid passes through objects**: rendering layers do not block flow; add a `Liquid2DCollider`.
 - **Obstructor / occluder masks of a Volume entry**: when set to Nothing, the Feature's masks are used; pick layers in the entry to use different ones.
@@ -337,7 +337,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 
 ### Free と Pro
 - **Free**（本パッケージ）：すべてのランタイム機能、無料、MIT オープンソース。GitHub と [Asset Store](https://assetstore.unity.com/packages/slug/441370) で入手できます。
-- **Pro**：有料のエディタツール・ワークフロー層（液体プリセットライブラリ、デバッグ / 調整ウィンドウ、コライダーの一括追加、Scene ビューでの液体の描画。使い方は [Pro ガイド](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_JA.md)）。パッケージに Free 一式を同梱。[Asset Store](https://assetstore.unity.com/packages/slug/441550) で入手できます。
+- **Pro**：有料のエディタツール・ワークフロー層（液体プリセットライブラリ、デバッグ / 調整ウィンドウ、コライダーの一括追加、Scene ビューでの液体の描画、Play なしの液体プレビュー。使い方は [Pro ガイド](https://github.com/blurfeng/unity-water-liquid-2d-simulation/blob/main/README_Pro_JA.md)）。パッケージに Free 一式を同梱。[Asset Store](https://assetstore.unity.com/packages/slug/441550) で入手できます。
 - 両エディションとも Unity 6 と Unity 2022.3 に対応します。
 - **Git URL（UPM）で Free をインストール済みのプロジェクトに Pro をインポートする場合**は、インポートウィンドウで `Plugins/Liquid2DSimulation` フォルダの**チェックを外し**、Pro 自身のフォルダだけをインポートしてください。外さないと同名のアセンブリ `Liquid2DSimulation` が 2 つでき、コンパイルできません。Pro はアセンブリ名で Free を参照するため、Git URL でインストールした Free のままで問題なくコンパイルできます。
 
@@ -422,7 +422,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - デバッグ：`Liquid2DDebugGizmos` と `Liquid2DDebugParticleDisplay` で描画パイプラインを通さずにパーティクルを確認できます。
 
 ### トラブルシューティング
-- **流体が表示されない**：セットアップウィザードで Renderer・Feature・カメラを確認します。物理は Play モードでのみ動くため、Edit モードではパーティクルは表示されません。
+- **流体が表示されない**：セットアップウィザードで Renderer・Feature・カメラを確認します。物理は Play モードでのみ動くため、Edit モードではパーティクルは表示されません（Pro の `Preview Liquid` を使う場合を除く）。
 - **流体がオブジェクトの上に描かれる / デモの遮断レイヤーが `Unnamed Layer` と表示される**：レンダリングレイヤーはプラグインと一緒に新しいプロジェクトへ持ち込まれません。セットアップウィザードで作成・割り当てしてください。
 - **流体がオブジェクトをすり抜ける**：レンダリングレイヤーは流れをせき止めません。`Liquid2DCollider` を追加してください。
 - **Volume エントリーの遮断 / 遮蔽マスク**：Nothing の場合は Feature のマスクが使われます。別のレイヤーを使う場合だけエントリーで選択してください。

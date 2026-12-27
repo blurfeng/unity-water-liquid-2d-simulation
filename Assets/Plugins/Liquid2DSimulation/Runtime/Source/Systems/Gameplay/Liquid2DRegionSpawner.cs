@@ -110,11 +110,6 @@ namespace Fs.Liquid2D
         private float _refillTimer;
         private float _refillInterval;
 
-        // 每帧只剪除一次死亡句柄（避免同一帧多次 while 迭代时重复遍历）。
-        // Prune dead handles at most once per frame to avoid repeated passes inside the while loop.
-        // 同一フレームに複数回のwhileループで重複スキャンしないよう、死亡ハンドル剪定は1フレーム1回まで。
-        private int _pruneFrame = -1;
-
         private static bool _isInitForJit;
 
         #region 公开方法 Public Methods 公開メソッド
@@ -200,7 +195,7 @@ namespace Fs.Liquid2D
             }
         }
 
-        private void Start()
+        internal void Start() // 编辑模式预览也从外面调。 // Also called from outside by the edit-mode preview. // 編集モードのプレビューは外から呼ぶ。
         {
             _refillInterval = refillFlowRate > 0f ? 1f / refillFlowRate : float.MaxValue;
 
@@ -209,13 +204,15 @@ namespace Fs.Liquid2D
                 Spawn();
         }
 
-        private void Update()
+        private void Update() => Refill(Time.deltaTime);
+
+        internal void Refill(float deltaTime)
         {
             if (!refillEnabled || _regionHandles == null) return;
             var sim = Liquid2DSimulation.Instance;
             if (sim == null) return;
 
-            _refillTimer += Time.deltaTime;
+            _refillTimer += deltaTime;
             if (_refillTimer < _refillInterval) return;
 
             int regionCount = Mathf.Min(spawnRegions.Count, _regionHandles.Length);
@@ -223,12 +220,8 @@ namespace Fs.Liquid2D
             // 每帧只剪除一次死亡句柄，避免 while 循环内重复扫描。
             // Prune dead handles once per frame; avoids redundant scans inside the while loop.
             // 毎フレーム1回だけ死亡ハンドルを剪定してwhileループ内の重複スキャンを避ける。
-            if (_pruneFrame != Time.frameCount)
-            {
-                _pruneFrame = Time.frameCount;
-                for (int i = 0; i < regionCount; i++)
-                    PruneDeadHandles(i, sim);
-            }
+            for (int i = 0; i < regionCount; i++)
+                PruneDeadHandles(i, sim);
 
             while (_refillTimer >= _refillInterval)
             {
@@ -420,6 +413,16 @@ namespace Fs.Liquid2D
         #endregion
 
 #if UNITY_EDITOR
+        // 编辑模式预览结束或本组件被删时调用。预览还在时先销毁自己的粒子，撤销删除后重新填充才不会叠在一起；句柄也不能留着，下一次运行会把它们当成自己的粒子。
+        // Called when an edit-mode preview ends or this component is deleted. While the preview goes on, its particles are destroyed, or refilling after undoing the deletion would pile up on them; the handles must go as well, or the next run would take them for its own particles.
+        // 編集モードのプレビュー終了時、または本コンポーネントの削除時に呼ぶ。プレビューが続いている間は自分の粒子を破棄する（削除の取り消し後の再充填で重ならないように）。ハンドルも残さない（次回の実行で自分の粒子と誤認するため）。
+        internal void ResetForPreview()
+        {
+            Clear();
+            _regionHandles = null;
+            _refillTimer = 0f;
+        }
+
         private void OnValidate()
         {
             estimatedParticleCount = 0;

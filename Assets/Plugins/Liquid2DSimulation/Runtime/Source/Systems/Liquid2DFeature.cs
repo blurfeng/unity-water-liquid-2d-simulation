@@ -123,6 +123,9 @@ namespace Fs.Liquid2D
                 renderingData.cameraData.cameraType == CameraType.Reflection)
                 return;
 
+            // 编辑模式里打开场景时，Unity 会把材质和 Pass 的网格当成没用到的资产卸掉，编辑模式预览要画时重建。 // When a scene is opened in edit mode, Unity unloads the materials and the pass's mesh as unused assets; recreate them for the edit-mode preview. // 編集モードでシーンを開くと、マテリアルと Pass のメッシュは未使用アセットとして破棄される。編集モードのプレビュー用に作り直す。
+            if (_liquid2DPass != null && !_materialBlur && Liquid2DSimulation.GetRenderableAliveCount(NameTag) > 0) Create();
+
             // 确认 Pass 和材质是否可用。 // Confirm if Pass and materials are available. // Passとマテリアルが利用可能かを確認。
             if (_liquid2DPass == null || _materialBlur == null || _materialEffect == null)
             {

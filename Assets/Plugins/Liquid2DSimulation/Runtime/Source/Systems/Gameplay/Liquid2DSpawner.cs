@@ -188,6 +188,20 @@ namespace Fs.Liquid2D
             }
         }
         private Transform _transform;
+
+        // 喷口的位置。编辑模式预览时，沿路径移动只记成相对物体的偏移，不动场景里的物体；这时拖动物体，喷口照样跟着走。
+        // Where the nozzle is. In an edit-mode preview, path movement is only kept as an offset from the object, which stays where it is in the scene; dragging the object still moves the nozzle along.
+        // ノズルの位置。編集モードのプレビューでは、パス移動はオブジェクトからのオフセットとしてのみ記録し、シーン内のオブジェクトは動かさない。その間にオブジェクトをドラッグすると、ノズルも一緒に動く。
+        private Vector3 Position
+        {
+#if UNITY_EDITOR
+            get => Application.isPlaying ? TransformGet.position : TransformGet.position + _previewOffset;
+            set { if (Application.isPlaying) TransformGet.position = value; else _previewOffset = value - TransformGet.position; }
+#else
+            get => TransformGet.position;
+            set => TransformGet.position = value;
+#endif
+        }
         
         /// <summary>
         /// 流体粒子父节点。
@@ -462,7 +476,9 @@ namespace Fs.Liquid2D
             }
         }
 
-        protected virtual void Start()
+        protected virtual void Start() => Begin();
+
+        private void Begin()
         {
             // 初始化流量。 // Initialize the flow rate. // 流量を初期化します。
             SetFlowRate(flowRate);
@@ -477,10 +493,10 @@ namespace Fs.Liquid2D
                 StartMove();
         }
         
-        protected virtual void FixedUpdate()
-        {
-            float dt = Time.fixedDeltaTime;
+        protected virtual void FixedUpdate() => Step(Time.fixedDeltaTime);
 
+        internal void Step(float dt)
+        {
             // 路径移动独立于喷射总开关，优先处理。
             // Path movement is independent of the spawning master toggle.
             // パス移動は噴射マスタースイッチから独立し、先に処理します。
@@ -594,7 +610,7 @@ namespace Fs.Liquid2D
             if (count == 1)
             {
                 Vector2 wp = GetWaypointWorldPos(0);
-                TransformGet.position = new Vector3(wp.x, wp.y, TransformGet.position.z);
+                Position = new Vector3(wp.x, wp.y, Position.z);
                 if (moveMode == Liquid2DMoveMode.Once)
                 {
                     _isMoveComplete = true;
@@ -610,10 +626,10 @@ namespace Fs.Liquid2D
                 return;
             }
 
-            Vector2 current = TransformGet.position;
+            Vector2 current = Position;
             Vector2 target  = GetWaypointWorldPos(_waypointCurrentIndex);
             Vector2 next    = Vector2.MoveTowards(current, target, moveSpeed * dt);
-            TransformGet.position = new Vector3(next.x, next.y, TransformGet.position.z);
+            Position = new Vector3(next.x, next.y, Position.z);
 
             // 到达判断。 // Arrival check. // 到着判定。
             if ((next - target).sqrMagnitude < 1e-8f)
@@ -706,7 +722,7 @@ namespace Fs.Liquid2D
             // 随机获取生成位置。 // Randomly get spawn position. // ランダムに生成位置を取得。
             Vector2 normal = new Vector2(-dir.y, dir.x); // 计算法线 // Calculate normal // 法線を計算
             float offset = UnityEngine.Random.Range(-nozzleWidth * 0.5f, nozzleWidth * 0.5f);
-            Vector3 spawnPos3 = TransformGet.position + (Vector3)(normal * offset);
+            Vector3 spawnPos3 = Position + (Vector3)(normal * offset);
             float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
             // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
@@ -728,7 +744,7 @@ namespace Fs.Liquid2D
             // 数量上限检查。 // Max spawn count check. // 生成数上限チェック。
             _spawnedCount++;
 #if UNITY_EDITOR
-            spawnedCount = _spawnedCount;
+            if (Application.isPlaying) spawnedCount = _spawnedCount; // 编辑模式预览时不写，否则会存进场景。 // Not in an edit-mode preview, or it would be saved with the scene. // 編集モードのプレビューでは書かない（シーンに保存されてしまうため）。
 #endif
             if (maxSpawnCount > 0 && _spawnedCount >= maxSpawnCount)
             {
@@ -770,7 +786,7 @@ namespace Fs.Liquid2D
                 float lateralT = (i + UnityEngine.Random.value) / count;
                 float lateralOffset = (lateralT - 0.5f) * nozzleWidth;
 
-                Vector3 spawnPos3 = TransformGet.position + (Vector3)(normal * lateralOffset);
+                Vector3 spawnPos3 = Position + (Vector3)(normal * lateralOffset);
                 float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
                 // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
@@ -790,7 +806,7 @@ namespace Fs.Liquid2D
 
                 _spawnedCount++;
 #if UNITY_EDITOR
-                spawnedCount = _spawnedCount;
+                if (Application.isPlaying) spawnedCount = _spawnedCount;
 #endif
                 if (maxSpawnCount > 0 && _spawnedCount >= maxSpawnCount)
                 {
@@ -801,6 +817,28 @@ namespace Fs.Liquid2D
         }
 
         #if UNITY_EDITOR
+        private Vector3 _previewOffset; // 见 Position。 // See Position. // Position を参照。
+
+        // 编辑模式预览开始时调用，代替 Start。 // Called when an edit-mode preview starts, in place of Start. // 編集モードのプレビュー開始時に、Start の代わりに呼ぶ。
+        internal void StartPreview()
+        {
+            ResetForPreview();
+            Begin();
+        }
+
+        // 编辑模式预览开始和结束时调用：运行中的状态全部回到初始值，不带进 Play 和下一次预览。新增这类字段时这里也要加。
+        // Called when an edit-mode preview starts and ends: all running state goes back to its initial values, so none of it reaches Play mode or the next preview. New fields of that kind must be added here.
+        // 編集モードのプレビュー開始時と終了時に呼ぶ：実行中の状態をすべて初期値に戻し、Play モードや次のプレビューに持ち込まない。この種のフィールドを追加したらここにも追加すること。
+        internal void ResetForPreview()
+        {
+            IsSpawning = _isDelayedStarted = _isMoving = _isMoveComplete = false;
+            _isFirstStart = true;
+            _delayTimer = _flowTimer = _durationTimer = _swingTime = _waitTimer = 0f;
+            _skippedSteps = _spawnedCount = _waypointCurrentIndex = 0;
+            _moveDirection = 1;
+            _previewOffset = Vector3.zero;
+        }
+
         private Color _gizmosBodyColor = Color.yellow;
         
         private void OnValidate()
@@ -876,7 +914,7 @@ namespace Fs.Liquid2D
             // Draw main line and arrowhead (using world unit length).
             // メインラインと矢印を描画します（ワールドユニットの長さを使用）。
             Gizmos.color = Color.cyan;
-            Vector3 start = TransformGet.position;
+            Vector3 start = Position;
             Vector2 dir2D = GetCurrentEjectDirection();
             Vector3 dir = dir2D.normalized;
             Vector3 end = start + dir * lineLengthWorld;
@@ -893,7 +931,7 @@ namespace Fs.Liquid2D
             float cubeSizeWorld = Mathf.Max(cubeSizePixels * worldPerPixel, 0.001f);
             Gizmos.color = _gizmosBodyColor;
             Matrix4x4 oldMatrix = Gizmos.matrix;
-            Gizmos.matrix = Matrix4x4.TRS(TransformGet.position, TransformGet.rotation, Vector3.one);
+            Gizmos.matrix = Matrix4x4.TRS(start, TransformGet.rotation, Vector3.one);
             Gizmos.DrawCube(Vector3.zero, new Vector3(cubeSizeWorld, cubeSizeWorld, Mathf.Max(cubeSizeWorld * 0.1f, 0.01f)));
             Gizmos.matrix = oldMatrix;
             

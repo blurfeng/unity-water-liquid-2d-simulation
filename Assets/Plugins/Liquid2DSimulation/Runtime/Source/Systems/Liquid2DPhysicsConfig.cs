@@ -284,12 +284,7 @@ namespace Fs.Liquid2D
             if (_first == this) _first = null;
         }
 
-        /// <summary>
-        /// 应用当前配置。
-        /// Apply the current configuration.
-        /// 現在の設定を適用します。
-        /// </summary>
-        public void Apply()
+        private void ApplySettings()
         {
             Liquid2DSimulation.Mode = mode;
             Liquid2DSimulation.ColorMixMode = colorMixMode;
@@ -312,6 +307,16 @@ namespace Fs.Liquid2D
                 Substeps = substeps,
                 MaxSpeed = maxSpeed,
             };
+        }
+
+        /// <summary>
+        /// 应用当前配置。
+        /// Apply the current configuration.
+        /// 現在の設定を適用します。
+        /// </summary>
+        public void Apply()
+        {
+            ApplySettings();
 
             if (overrideFixedTimestep && fixedTimestep > 0f)
             {
@@ -329,6 +334,16 @@ namespace Fs.Liquid2D
         }
 
 #if UNITY_EDITOR
+        // 编辑模式预览用：套用设置，返回物理步长（没有覆盖时就是传入的）。不写 Time.fixedDeltaTime：编辑模式里它是工程设置，改了会留下来。
+        // For the edit-mode preview: applies the settings and returns the physics timestep (the one passed in unless overridden). Doesn't write Time.fixedDeltaTime, which in edit mode is a project setting and would stay changed.
+        // 編集モードのプレビュー用：設定を適用し、物理ステップを返す（上書きがなければ渡された値）。編集モードの Time.fixedDeltaTime はプロジェクト設定で、変更が残るため書き込まない。
+        internal float ApplyForPreview(float timestep)
+        {
+            if (!applyOnAwake) return timestep;
+            ApplySettings();
+            return overrideFixedTimestep && fixedTimestep > 0f ? fixedTimestep : timestep;
+        }
+
         // 关闭 Domain Reload 时静态字段会带进下一次 Play。 // Statics survive into the next Play when Domain Reload is off. // Domain Reload 無効時は静的フィールドが次の Play に残ります。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() => _originalFixedDeltaTime = 0f;

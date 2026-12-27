@@ -132,6 +132,19 @@ namespace Fs.Liquid2D
             _hasPrevCenter = false; // 重置速度跟踪，避免重新启用时因位置跳变产生虚假速度。 // Reset velocity tracking so re-enabling doesn't yield a spurious velocity from a position jump. // 再有効化時の偽速度を防ぐ。
         }
 
+#if UNITY_EDITOR
+        // 编辑模式预览开始和结束时调用（编辑模式里 OnEnable、OnDisable 不执行）。没有力的接收者，带刚体的物体就当成不动的；上次的位置也要忘掉，否则两次预览之间移动过的碰撞器会算出很大的假速度，把流体弹飞。
+        // Called when an edit-mode preview starts and ends (OnEnable and OnDisable don't run in edit mode). Without a force receiver, objects with a rigidbody count as fixed; the last position is forgotten, or a collider moved between two previews would get a huge false velocity and fling the liquid away.
+        // 編集モードのプレビュー開始時と終了時に呼ぶ（編集モードでは OnEnable・OnDisable が実行されない）。力のレシーバーがなければ剛体付きのオブジェクトは動かないものとして扱われる。前回の位置も忘れさせないと、プレビューの合間に動かしたコライダーに大きな偽の速度がつき、流体が弾け飛ぶ。
+        internal void ResetForPreview()
+        {
+            EnsureInitialized();
+            _forceReceiver = null;
+            _body = null;
+            _hasPrevCenter = false;
+        }
+#endif
+
         /// <summary>
         /// 计算并更新本碰撞器的线速度（由世界中心的逐帧位移除以固定步长得到），供淹没模式按运动排开流体。
         /// 每帧（构建求解缓冲时）由 <see cref="Liquid2DColliderRegistry"/> 调用一次以推进内部状态。
@@ -145,8 +158,8 @@ namespace Fs.Liquid2D
             EnsureInitialized();
             float2 c = PhysicsPose.Apply(WorldCenter);
             float2 vel = float2.zero;
-            float dt = Time.fixedDeltaTime;
-            float now = Time.fixedTime;
+            float dt = Liquid2DClock.FixedDeltaTime;
+            float now = Liquid2DClock.FixedTime;
             // 仅当与上次采样恰好相隔一个固定步时才算速度。本方法每帧由 BuildBuffer 调用一次，但 Liquid2DSimulation 在池空时
             // 会提前返回、不构建缓冲，于是中间会跳过若干步；此时把多步位移当一步会得到虚高速度（喂给淹没模式的位移耦合/无界飞溅
             // 项 → 误把流体弹飞）。故间隔超过 ~1 步则视为重启（vel=0）。 // Only velocity across exactly one fixed step; skipped steps (empty-pool early-return) would make a multi-step displacement look like one → spurious huge velocity. Treat a gap as a restart. // ステップ飛びは再起動扱い（偽高速度を防ぐ）。

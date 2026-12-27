@@ -422,7 +422,7 @@ namespace Fs.Liquid2D
             }
             // 泡沫累加器每帧衰减 = exp(−fixedDeltaTime/持久度秒)：EnsureMaterials 每 FixedUpdate 调用一次，故用固定步长。
             // Foam-accumulator per-step decay = exp(−fixedDeltaTime/persistenceSec): EnsureMaterials runs once per FixedUpdate, so use the fixed timestep. // 減衰係数は固定ステップで算出。
-            float fixedDt = math.max(1e-4f, Time.fixedDeltaTime);
+            float fixedDt = math.max(1e-4f, Liquid2DClock.FixedDeltaTime);
             float targetDensity = Params.TargetDensity;
             for (int i = 0; i < _descriptors.Count; i++)
             {
@@ -523,7 +523,7 @@ namespace Fs.Liquid2D
             float radius = math.max(0.001f, d.Radius * sizeScale);
             float mass = MassOf(d);
             Color c = d.RenderSettings != null ? d.RenderSettings.Color : Color.white;
-            float now = Time.time;
+            float now = Liquid2DClock.Time;
 
             float life = lifetimeOverride > 0f ? lifetimeOverride : d.DefaultLifetime;
             float lifeEnd = life > 0f ? now + life : -1f;
@@ -691,7 +691,7 @@ namespace Fs.Liquid2D
                 for (int i = g.Head; i < g.Handles.Count; i++)
                     if (_store.IsAlive(g.Handles[i])) ageOfSlot[g.Handles[i].Index] = age++;
 
-            var capture = new Liquid2DSnapshotCapture(onCaptured, _store, _descriptors, ageOfSlot, Time.time);
+            var capture = new Liquid2DSnapshotCapture(onCaptured, _store, _descriptors, ageOfSlot, Liquid2DClock.Time);
             if (_solver is SphGpuSolver gpu && _store.Count > 0)
             {
                 capture.KeepPending(_gpuPendingSpawns, _gpuPendingEdits);
@@ -730,7 +730,7 @@ namespace Fs.Liquid2D
                 groups[t] = GetGroupSlots(groupIds[t]);
             }
 
-            float now = Time.time;
+            float now = Liquid2DClock.Time;
             int full = 0, missing = 0;
             var handles = new Liquid2DParticleHandle[snapshot.Count];
             for (int i = 0; i < handles.Length; i++)
@@ -841,13 +841,13 @@ namespace Fs.Liquid2D
         /// Lets an existing particle live for another <paramref name="seconds"/> seconds from now (game time, stops while paused); 0 or less means it never expires. Works in both CPU and GPU mode. An expired particle is destroyed on the next physics step. Does nothing if the handle is stale.
         /// 既存の粒子の寿命を今から <paramref name="seconds"/> 秒にします（ゲーム時間、一時停止中は進まない）。0 以下なら期限切れになりません。CPU・GPU どちらのモードでも有効です。期限切れの粒子は次の物理ステップで破棄されます。無効なハンドルでは何もしません。
         /// </summary>
-        public void SetLifetime(Liquid2DParticleHandle h, float seconds) => _store?.SetLifetimeEnd(h, seconds > 0f ? Time.time + seconds : -1f);
+        public void SetLifetime(Liquid2DParticleHandle h, float seconds) => _store?.SetLifetimeEnd(h, seconds > 0f ? Liquid2DClock.Time + seconds : -1f);
 
         #endregion
 
         #region Tick 求解驱动 // 解法駆動
 
-        private void Update()
+        internal void Update() // 编辑模式预览也从外面调。 // Also called from outside by the edit-mode preview. // 編集モードのプレビューは外から呼ぶ。
         {
             CollectAsyncReadbacks();
             InterpolateRenderPositions();
@@ -879,7 +879,7 @@ namespace Fs.Liquid2D
             _killedSlots.Clear();
         }
 
-        private void FixedUpdate()
+        internal void FixedUpdate() // 编辑模式预览也从外面调。 // Also called from outside by the edit-mode preview. // 編集モードのプレビューは外から呼ぶ。
         {
             if (_store == null) return;
 
@@ -893,7 +893,7 @@ namespace Fs.Liquid2D
             // 运行时切换 CPU/GPU 模式：目标模式变化时重建求解器。 // Runtime CPU/GPU switch: recreate solver when the desired mode changes. // 実行時の CPU/GPU 切替。
             if (_createdMode != Mode || _solver == null) CreateSolver();
 
-            float now = Time.time;
+            float now = Liquid2DClock.Time;
             long stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
 
             CollectAsyncReadbacks();
@@ -909,65 +909,71 @@ namespace Fs.Liquid2D
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
             if (Params.H <= 0f) Params.H = SolverParams.Default.H;
 
-            var colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, _getGroup);
-            int bodyCount = math.max(1, _dynamicReceivers.Count);
-            var velSum = new NativeArray<float2>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-            var contact = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-            var buoyancy = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
-            var forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
+            Liquid2DColliderBuffer colliders = default;
+            Liquid2DForceFieldBuffer forceFields = default;
+            Liquid2DDeadZoneBuffer deadZones = default;
+            Liquid2DSensorBuffer sensors = default;
+            NativeArray<float2> velSum = default;
+            NativeArray<float4> contact = default, buoyancy = default;
+            NativeArray<byte> killFlags = default;
 
-            // 销毁区域：扁平化为缓冲，并分配按 active 索引的 killFlags（求解器置位，Step 后回收 slot）。
-            // Dead zones: flatten to a buffer and allocate active-indexed killFlags (solver sets them, slots recycled after Step).
-            // 破棄領域：バッファに平坦化し、active 索引の killFlags を確保（ソルバーが設定、Step 後に slot 回収）。
-            var deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
-            int deadZoneCount = deadZones.Count;
-            // 仅有销毁区域时才分配 killFlags（count 大小、每帧 ClearMemory）。无销毁区域时求解器与 ApplyKills 都不会访问它
-            // （均按 deadZoneCount>0 / IsCreated 守卫），传 default 即可；finally 的 IsCreated 守卫照常释放。
-            // Allocate killFlags only when dead zones exist (it's count-sized and ClearMemory'd every frame). With none, neither
-            // the solver nor ApplyKills touches it (both guard on deadZoneCount>0 / IsCreated), so default is fine; the finally's
-            // IsCreated guard handles disposal. // 破棄領域がある時のみ確保（既定で渡し、IsCreated ガードで解放）。
-            var killFlags = deadZoneCount > 0
-                ? new NativeArray<byte>(math.max(1, count), Allocator.TempJob, NativeArrayOptions.ClearMemory)
-                : default;
-
-            // 没有传感器时不建缓冲，求解器也不多做任何事。 // Without sensors no buffers are built and the solver does nothing extra. // センサーがなければバッファを作らず、ソルバーも何もしない。
-            var sensors = Liquid2DSensorRegistry.Count > 0 && DrivesSensors ? Liquid2DSensorRegistry.BuildBuffer(Allocator.TempJob, _getGroup, _materials.Length, _sensorTickets) : default;
-
-            var ctx = new Liquid2DSolveContext
-            {
-                Store = _store,
-                ActiveIndices = _activeIndices,
-                ActiveCount = count,
-                Materials = _materials,
-                MixData = _mixData,
-                Colliders = colliders,
-                ColliderVelSum = velSum,
-                ColliderContact = contact,
-                ColliderBuoyancy = buoyancy,
-                ForceFields = forceFields,
-                DeadZones = deadZones,
-                DeadZoneCount = deadZoneCount,
-                KillFlags = killFlags,
-                Sensors = sensors,
-                SensorTickets = _sensorTickets,
-                Time = now,
-                MixMode = (int)ColorMixMode,
-                RenderGradientK = _renderGradientK, // 按类型的渲染平滑 EMA 系数。 // per-type render-smoothing EMA factors. // 型ごとの平滑係数。
-                RenderDynamicFoamParams = _renderDynamicFoamParams, // 按类型的动态泡沫累加器参数。 // per-type dynamic-foam accumulator params. // 型ごとの動的泡累加器パラメータ。
-                RenderPersistenceLut = _renderPersistenceLut, // 按类型展开的持久度曲线 LUT。 // per-type persistence-curve LUT. // 型ごとの持続度カーブ LUT。
-                DynamicBodyCount = _dynamicReceivers.Count,
-                DynamicReceivers = _dynamicReceivers,
-                GPUPendingSpawns = _gpuPendingSpawns,
-                GPUPendingEdits = _gpuPendingEdits,
-                GPUAsyncReadback = GpuAsyncReadback,
-                RenderInterpolation = RenderInterpolation,
-            };
-
-            // try/finally 确保即使 Step 抛异常也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if Step throws. // 例外時もバッファ解放。
+            // try/finally 确保即使抛异常（Step，或用户自己的碰撞器、力场）也释放 TempJob 缓冲，避免泄漏。 // Ensure TempJob buffers are freed even if something throws (Step, or custom colliders and force fields). // 例外時（Step や自作のコライダー・力場）もバッファ解放。
             try
             {
+                colliders = Liquid2DColliderRegistry.BuildBuffer(Allocator.TempJob, _dynamicReceivers, _getGroup);
+                int bodyCount = math.max(1, _dynamicReceivers.Count);
+                velSum = new NativeArray<float2>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
+                contact = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
+                buoyancy = new NativeArray<float4>(bodyCount, Allocator.TempJob, NativeArrayOptions.ClearMemory);
+                forceFields = Liquid2DForceFieldRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
+
+                // 销毁区域：扁平化为缓冲，并分配按 active 索引的 killFlags（求解器置位，Step 后回收 slot）。
+                // Dead zones: flatten to a buffer and allocate active-indexed killFlags (solver sets them, slots recycled after Step).
+                // 破棄領域：バッファに平坦化し、active 索引の killFlags を確保（ソルバーが設定、Step 後に slot 回収）。
+                deadZones = Liquid2DDeadZoneRegistry.BuildBuffer(Allocator.TempJob, _getGroup);
+                int deadZoneCount = deadZones.Count;
+                // 仅有销毁区域时才分配 killFlags（count 大小、每帧 ClearMemory）。无销毁区域时求解器与 ApplyKills 都不会访问它
+                // （均按 deadZoneCount>0 / IsCreated 守卫），传 default 即可；finally 的 IsCreated 守卫照常释放。
+                // Allocate killFlags only when dead zones exist (it's count-sized and ClearMemory'd every frame). With none, neither
+                // the solver nor ApplyKills touches it (both guard on deadZoneCount>0 / IsCreated), so default is fine; the finally's
+                // IsCreated guard handles disposal. // 破棄領域がある時のみ確保（既定で渡し、IsCreated ガードで解放）。
+                if (deadZoneCount > 0) killFlags = new NativeArray<byte>(math.max(1, count), Allocator.TempJob, NativeArrayOptions.ClearMemory);
+
+                // 没有传感器时不建缓冲，求解器也不多做任何事。 // Without sensors no buffers are built and the solver does nothing extra. // センサーがなければバッファを作らず、ソルバーも何もしない。
+                sensors = Liquid2DSensorRegistry.Count > 0 && DrivesSensors ? Liquid2DSensorRegistry.BuildBuffer(Allocator.TempJob, _getGroup, _materials.Length, _sensorTickets) : default;
+
+                var ctx = new Liquid2DSolveContext
+                {
+                    Store = _store,
+                    ActiveIndices = _activeIndices,
+                    ActiveCount = count,
+                    Materials = _materials,
+                    MixData = _mixData,
+                    Colliders = colliders,
+                    ColliderVelSum = velSum,
+                    ColliderContact = contact,
+                    ColliderBuoyancy = buoyancy,
+                    ForceFields = forceFields,
+                    DeadZones = deadZones,
+                    DeadZoneCount = deadZoneCount,
+                    KillFlags = killFlags,
+                    Sensors = sensors,
+                    SensorTickets = _sensorTickets,
+                    Time = now,
+                    MixMode = (int)ColorMixMode,
+                    RenderGradientK = _renderGradientK, // 按类型的渲染平滑 EMA 系数。 // per-type render-smoothing EMA factors. // 型ごとの平滑係数。
+                    RenderDynamicFoamParams = _renderDynamicFoamParams, // 按类型的动态泡沫累加器参数。 // per-type dynamic-foam accumulator params. // 型ごとの動的泡累加器パラメータ。
+                    RenderPersistenceLut = _renderPersistenceLut, // 按类型展开的持久度曲线 LUT。 // per-type persistence-curve LUT. // 型ごとの持続度カーブ LUT。
+                    DynamicBodyCount = _dynamicReceivers.Count,
+                    DynamicReceivers = _dynamicReceivers,
+                    GPUPendingSpawns = _gpuPendingSpawns,
+                    GPUPendingEdits = _gpuPendingEdits,
+                    GPUAsyncReadback = GpuAsyncReadback,
+                    RenderInterpolation = RenderInterpolation,
+                };
+
                 if (_solver == null) return;
-                _solver.Step(ctx, Params, Time.fixedDeltaTime);
+                _solver.Step(ctx, Params, Liquid2DClock.FixedDeltaTime);
                 _solvedTime = Time.fixedTimeAsDouble;
                 _solvedDt = Time.fixedDeltaTime;
 
@@ -990,7 +996,7 @@ namespace Fs.Liquid2D
                 // 回收落入销毁区域的粒子（killFlags 由 CPU/GPU 求解器置位）。要在派发受力之前：接收者是用户的代码，可能把流体整个换掉。 // Recycle particles inside dead zones (killFlags set by CPU/GPU solver). Before dispatching the forces: receivers are user code and may replace the whole liquid. // 破棄領域内の粒子を回収。レシーバーはユーザーのコードで流体を丸ごと入れ替え得るため、力の派遣より先に行う。
                 if (deadZoneCount > 0) ApplyKills(killFlags, count);
 
-                DispatchBodyForces(velSum, contact, buoyancy, Time.fixedDeltaTime);
+                DispatchBodyForces(velSum, contact, buoyancy, Liquid2DClock.FixedDeltaTime);
 
                 // 传感器的结果当步就有时（CPU 模式），在这里交出去；GPU 模式的由 Update 交。放最后：会触发用户的事件。
                 // Deliver sensor results that are ready in this step (CPU mode); Update delivers those of GPU mode. Last: it raises user events.
@@ -999,11 +1005,11 @@ namespace Fs.Liquid2D
             }
             finally
             {
-                colliders.Colliders.Dispose();
-                colliders.Points.Dispose();
-                velSum.Dispose();
-                contact.Dispose();
-                buoyancy.Dispose();
+                if (colliders.Colliders.IsCreated) colliders.Colliders.Dispose();
+                if (colliders.Points.IsCreated) colliders.Points.Dispose();
+                if (velSum.IsCreated) velSum.Dispose();
+                if (contact.IsCreated) contact.Dispose();
+                if (buoyancy.IsCreated) buoyancy.Dispose();
                 if (forceFields.Fields.IsCreated) forceFields.Fields.Dispose();
                 if (deadZones.Zones.IsCreated) deadZones.Zones.Dispose();
                 if (deadZones.Points.IsCreated) deadZones.Points.Dispose();
@@ -1261,8 +1267,9 @@ namespace Fs.Liquid2D
         // Domain Reload 無効時は静的フィールドが前回 Play の値を保持するため、最も早い SubsystemRegistration で初期値へ戻します。
         // その後 BeforeSceneLoad で設定された静的設定には影響しません。静的状態を追加したらここにも追加してください。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetStatics()
+        internal static void ResetStatics()
         {
+            if (Liquid2DClock.PreviewStep > 0f) Liquid2DEditorPreview.Stop(); // 平时进 Play 之前已经停了；别的插件在同一个事件里抛异常时轮不到它。 // Normally stopped before Play mode already, unless another plugin threw in the same event. // 通常は Play 開始前に停止済み。同じイベントで他のプラグインが例外を投げた場合の保険。
             EditorDestroyInstance();
             _instance = null;
             _isQuitting = false;

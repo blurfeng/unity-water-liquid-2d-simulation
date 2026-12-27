@@ -26,6 +26,7 @@ This guide covers the Pro tools only. For the plugin itself (Renderer Feature, p
   - [Write-Back tab: keep what you changed in Play mode](#write-back-tab-keep-what-you-changed-in-play-mode)
 - [🧱 Collider Batch](#-collider-batch)
 - [🎨 Paint Liquid](#-paint-liquid)
+- [👀 Preview Liquid](#-preview-liquid)
 - [❓ FAQ](#-faq)
 - [📄 Support and license](#-support-and-license)
 
@@ -47,6 +48,7 @@ The Pro windows are under the `Tools/Liquid 2D Simulation/` menu:
 | `Preset Library` | Liquid Preset Library: generate the descriptors and Feature a liquid needs in one click, or apply it straight to the open scene |
 | `Debugger` | Debug window: live stats and live tuning in Play mode, and writing Play-mode changes back to the scene and assets |
 | `Collider Batch` | Makes the Unity colliders, Tilemaps and sprites already in the scene block the liquid, all at once |
+| `Preview Liquid` | See the liquid flow in the Scene and Game views without entering Play mode |
 
 [Paint Liquid](#-paint-liquid) is not in the menu: it appears in the Scene view's toolbar while an object with `Liquid 2D Initial Particles` is selected.
 
@@ -214,6 +216,27 @@ To have a container filled from the start instead of waiting for it to fill up, 
 > - Only this object's particles are taken into account: liquid painted in the same place with two objects overlaps and bursts apart at the start.
 
 Painting is disabled in Play mode.
+
+## 👀 Preview Liquid
+
+Let the liquid flow in edit mode, without entering Play mode. Place containers, set flow rates and tune how a liquid feels while watching it, instead of going in and out of Play mode.
+
+1. Open the menu `Tools/Liquid 2D Simulation/Preview Liquid`. The **Preview Liquid** panel appears in the Scene view. It is also in the Scene view's Overlays menu, and can be docked or collapsed.
+2. Click **Preview**: the enabled spawners, region spawners and initial particles in the open scenes start producing liquid. **Pause** holds the liquid still, **Restart** begins again, and **Stop** removes the liquid.
+3. Drag colliders, force fields and spawners, or change spawners, particle descriptors and the `Liquid2DPhysicsConfig` in the Inspector. The liquid follows right away.
+
+- **It is the same simulation as in Play mode**: the compute mode, solver parameters and fixed timestep come from the `Liquid2DPhysicsConfig` in the scene, or the defaults without one. The Scene view shows the individual particles, as it does in Play mode; the full look, with blending and edges, is in the Game view.
+- **The scene is not changed**: for a spawner that moves along a path, the liquid comes out along the path while the object stays where it is. Stopping puts everything back, and previewing never marks the scene as modified.
+- **It stops by itself** when you enter Play mode, save, open or close a scene, recompile scripts, enter Prefab Mode, close the panel, or start a stroke with [Paint Liquid](#-paint-liquid).
+- **When the computer can't keep up, the liquid runs in slow motion** instead of bogging down the editor.
+
+> [!NOTE]
+> What differs from Play mode:
+> - Rigidbodies stay put; the liquid neither pushes them nor makes them float.
+> - Sensors, the mouse interactor, Timeline and your own scripts don't run, so a spawner that a script switches on stays off in the preview.
+> - After changing the Mesh of a `Liquid2DMeshCollider`, the regions of a region spawner or the initial particles, click **Restart** to see the difference.
+
+There is no preview in Play mode and Prefab Mode.
 
 ## ❓ FAQ
 

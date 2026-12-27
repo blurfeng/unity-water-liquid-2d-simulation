@@ -108,9 +108,9 @@ namespace Fs.Liquid2D.Editor
                 return;
             }
 
-            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工具：液体预设库、调试与调参窗口、批量加碰撞器、在 Scene 视图里画液体。",
-                "Liquid 2D Simulation Pro adds editor tools: a liquid preset library, a debugging and tuning window, batch-adding colliders, and painting liquid in the Scene view.",
-                "Liquid 2D Simulation Pro はエディタツールを追加します：液体プリセットライブラリ、デバッグ・調整ウィンドウ、コライダーの一括追加、Scene ビューでの液体の描画。"), MessageType.None);
+            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工具：液体预设库、调试与调参窗口、批量加碰撞器、在 Scene 视图里画液体、不进 Play 预览液体。",
+                "Liquid 2D Simulation Pro adds editor tools: a liquid preset library, a debugging and tuning window, batch-adding colliders, painting liquid in the Scene view, and previewing it without Play mode.",
+                "Liquid 2D Simulation Pro はエディタツールを追加します：液体プリセットライブラリ、デバッグ・調整ウィンドウ、コライダーの一括追加、Scene ビューでの液体の描画、Play なしの液体プレビュー。"), MessageType.None);
             if (GUILayout.Button(L("获取 Pro", "Get Pro", "Pro を入手")))
                 Application.OpenURL(_proStoreUrl);
         }
