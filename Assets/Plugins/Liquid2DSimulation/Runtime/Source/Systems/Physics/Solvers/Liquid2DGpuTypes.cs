@@ -131,6 +131,20 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// 脚本对一个已有粒子的改动（与 Liquid2DSph.compute 的 ParticleEdit 对齐）。stride = 40 bytes。
+    /// A script's edit to one existing particle (matches ParticleEdit in Liquid2DSph.compute). stride = 40 bytes.
+    /// スクリプトによる既存粒子 1 個の変更（ParticleEdit と整合）。stride = 40 bytes。
+    /// </summary>
+    internal struct Liquid2DGpuEdit
+    {
+        public float4 Color;
+        public float2 Position;
+        public float2 Velocity; // Changes 里没有 Velocity 时是要加上去的增量。 // The increment to add unless Changes has Velocity. // Changes に Velocity がなければ加算する増分。
+        public int Slot;
+        public int Changes;     // Liquid2DPendingEdits.Position / Velocity / Color
+    }
+
+    /// <summary>
     /// 混色参数的 GPU 上传结构（与 Liquid2DSph.compute 的 MixData 对齐）。byte → int。stride = 20 bytes。
     /// GPU-upload form of mix params (matches MixData in Liquid2DSph.compute). byte → int. stride = 20 bytes.
     /// 混色パラメータの GPU アップロード構造（MixData と整合）。stride = 20 bytes。

@@ -10,7 +10,7 @@
 // 2D SPH デュアル密度ソルバー Compute Shader（GPU 常駐）。CPU の SphJobs を逐語ミラー。
 
 #pragma kernel ScatterSpawn
-#pragma kernel ScatterColor
+#pragma kernel ApplyEdits
 #pragma kernel ExternalForces
 #pragma kernel ClearGrid
 #pragma kernel CountBuckets
@@ -145,11 +145,18 @@ RWStructuredBuffer<float2> SortedPositions;
 RWStructuredBuffer<float4> SortedDensities;  // x=密度，y=近密度，z=压力，w=近压力。 // x=density, y=near density, z=pressure, w=near pressure. // 密度、近密度、圧力、近圧力。
 RWStructuredBuffer<float2> SortedVelocities; // Pressure 之后的速度，供 Viscosity 读。 // Velocities after Pressure, read by Viscosity. // Pressure 後の速度。
 
-// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）；ScatterColor 只用 UploadSlots、UploadColor。 // Spawn upload sources (ScatterSpawn, dynamic state); ScatterColor uses UploadSlots and UploadColor only. ----
+// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）。 // Spawn upload sources (ScatterSpawn, dynamic state). ----
 StructuredBuffer<int>    UploadSlots;
 StructuredBuffer<float2> UploadPos;
 StructuredBuffer<float2> UploadVel;
 StructuredBuffer<float4> UploadColor;
+
+// ---- 脚本对已有粒子的改动（与 Liquid2DGpuEdit 对齐）。changes 的位见 EDIT_*。 // Script edits to existing particles (matches Liquid2DGpuEdit). Bits of changes: see EDIT_*. // スクリプトによる既存粒子の変更（Liquid2DGpuEdit と整合）。 ----
+#define EDIT_POSITION 1
+#define EDIT_VELOCITY 2
+#define EDIT_COLOR 4
+struct ParticleEdit { float4 color; float2 position; float2 velocity; int slot; int changes; };
+StructuredBuffer<ParticleEdit> Edits;
 
 // ---- 拷贝源/目标（CopyGrow*；InterpolatePositions 用 2 号）。 // Copy source/destination (CopyGrow*; InterpolatePositions uses number 2). // コピー元/先（CopyGrow*。InterpolatePositions は 2 番を使用）。 ----
 StructuredBuffer<float>    CopySrc1; RWStructuredBuffer<float>  CopyDst1;
@@ -429,14 +436,19 @@ void ScatterSpawn(uint3 id : SV_DispatchThreadID)
     if (initRenderScalars != 0) RenderScalars[slot] = float3(-1, -1, 0); // x=y=-1 哨兵（首帧快照密度/速度）；z=0 泡沫累加器起点。 // sentinel x=y=-1; z=0 foam start. // 哨兵。
 }
 
-// 把 SetColor 改过的颜色写到对应 slot。 // Write colors changed by SetColor to their slots. // SetColor で変更された色を slot に書込み。
+// 把脚本改过的位置、速度、颜色写到对应 slot（一个 slot 只有一条）。Predicted 不用写：ExternalForces 会重算。
+// Write positions, velocities and colors changed by scripts to their slots (one entry per slot). Predicted needs no write: ExternalForces recomputes it.
+// スクリプトが変更した位置・速度・色を slot に書込み（slot ごとに 1 件）。Predicted は ExternalForces が再計算するため不要。
 [numthreads(NumThreads,1,1)]
-void ScatterColor(uint3 id : SV_DispatchThreadID)
+void ApplyEdits(uint3 id : SV_DispatchThreadID)
 {
     int m = (int)id.x; if (m >= numUploads) return;
-    int slot = UploadSlots[m];
-    Colors[slot] = UploadColor[m];
-    ColorsNext[slot] = UploadColor[m];
+    ParticleEdit e = Edits[m];
+    if ((e.changes & EDIT_POSITION) != 0) Positions[e.slot] = e.position;
+    float2 v = Velocities[e.slot];
+    if ((e.changes & EDIT_VELOCITY) != 0) v = float2(0, 0);
+    Velocities[e.slot] = v + e.velocity; // 没设过速度时，e.velocity 是要加上去的增量（可以是 0）。 // Unless the velocity was set, e.velocity is the increment to add (may be 0). // 速度が設定されていなければ加算する増分（0 もある）。
+    if ((e.changes & EDIT_COLOR) != 0) { Colors[e.slot] = e.color; ColorsNext[e.slot] = e.color; }
 }
 
 // 计数排序第一步：记下粒子的桶号和它在桶里是第几个。 // Counting sort, step 1: record the particle's bucket and its rank inside it. // 計数ソートの第 1 段。

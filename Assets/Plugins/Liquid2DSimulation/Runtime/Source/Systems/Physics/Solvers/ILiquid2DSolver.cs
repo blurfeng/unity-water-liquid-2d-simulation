@@ -41,6 +41,75 @@ namespace Fs.Liquid2D
     }
 
     /// <summary>
+    /// GPU 模式：脚本改过、还没上传的已有粒子。新的位置、速度、颜色在 store 里，上传时才读；速度的增量另存，因为 store 里的速度是旧的。
+    /// 每个 slot 只记一次：暂停时没有 Step，每帧都改也不会越积越多。用按 slot 的数组而不是字典，一次改上万个才够快。
+    /// GPU mode: existing particles edited by scripts and not uploaded yet. New positions, velocities and colors are in the store and read only on upload; velocity increments
+    /// are kept here, since the store's velocities are stale. Each slot is listed once, so editing every frame while paused (no Step) doesn't pile up. Per-slot arrays rather than a dictionary, to stay fast with tens of thousands of edits at once.
+    /// GPU モード：スクリプトが変更し、まだアップロードしていない既存粒子。値は store にあり、アップロード時に読む。store の速度は古いため速度の増分はここに保持する。slot ごとに 1 回だけ記録する。
+    /// </summary>
+    internal sealed class Liquid2DPendingEdits
+    {
+        // 与 compute 的 EDIT_* 一致。 // Must match EDIT_* in the compute. // compute の EDIT_* と一致させる。
+        public const byte Position = 1, Velocity = 2, Color = 4;
+        private const byte _listed = 128; // 已经在 Slots 里。 // Already in Slots. // Slots に登録済み。
+
+        public readonly System.Collections.Generic.List<int> Slots = new System.Collections.Generic.List<int>();
+        private byte[] _changes = Array.Empty<byte>();
+        private float2[] _velocityDeltas = Array.Empty<float2>();
+
+        public bool Has(int slot, byte change) => (_changes[slot] & change) != 0;
+
+        /// <summary>记下改了哪一样；值由调用方写进 store。 // Record what changed; the caller writes the value into the store. // 変更した項目を記録（値は呼び出し側が store に書く）。</summary>
+        public void Mark(int slot, byte change)
+        {
+            if (slot >= _changes.Length)
+            {
+                int n = math.max(slot + 1, _changes.Length * 2);
+                Array.Resize(ref _changes, n);
+                Array.Resize(ref _velocityDeltas, n);
+            }
+            if (_changes[slot] == 0) Slots.Add(slot);
+            _changes[slot] |= (byte)(change | _listed);
+            if (change == Velocity) _velocityDeltas[slot] = float2.zero; // 设速度会盖掉之前加的。 // Setting the velocity overrides earlier increments. // 速度の設定は以前の増分を上書きする。
+        }
+
+        public void AddVelocity(int slot, float2 delta)
+        {
+            Mark(slot, 0);
+            _velocityDeltas[slot] += delta;
+        }
+
+        /// <summary>slot 给了新粒子：对上一个粒子的改动作废。 // The slot went to a new particle: edits to the previous one are void. // slot が新粒子に渡ったため以前の変更を破棄。</summary>
+        public void Forget(int slot)
+        {
+            if (slot >= _changes.Length) return;
+            _changes[slot] &= _listed;
+            _velocityDeltas[slot] = float2.zero;
+        }
+
+        public void Clear()
+        {
+            foreach (int slot in Slots) { _changes[slot] = 0; _velocityDeltas[slot] = float2.zero; }
+            Slots.Clear();
+        }
+
+        public Liquid2DGpuEdit ToGpu(int slot, Liquid2DParticleStore store) => new Liquid2DGpuEdit
+        {
+            Color = store.colors[slot],
+            Position = store.positions[slot],
+            Velocity = _velocityDeltas[slot] + (Has(slot, Velocity) ? store.velocities[slot] : float2.zero),
+            Slot = slot,
+            Changes = _changes[slot],
+        };
+
+        /// <summary>切到 CPU 时用：store 里已是现在的速度，把增量加上。 // For switching to CPU: the store now holds the current velocities, so add the increments. // CPU への切替用。store の現在の速度に増分を加える。</summary>
+        public void AddVelocityDeltasTo(Liquid2DParticleStore store)
+        {
+            foreach (int slot in Slots) store.velocities[slot] += _velocityDeltas[slot];
+        }
+    }
+
+    /// <summary>
     /// 一次求解所需的上下文。store 为托管侧 SoA 容器；其余为 Job 可用的 NativeArray 视图。
     /// Context for a single solve. store is the managed-side SoA container; the rest are Job-usable NativeArray views.
     /// 1回の解法に必要なコンテキスト。store はマネージド側 SoA コンテナ、他は Job が使える NativeArray ビュー。
@@ -163,11 +232,11 @@ namespace Fs.Liquid2D
         public System.Collections.Generic.List<int> GPUPendingSpawns;
 
         /// <summary>
-        /// GPU 模式：自上次 Step 以来被 <see cref="Liquid2DSimulation.SetColor"/> 改过颜色的 slot（颜色在 store 里）。CPU 模式忽略。
-        /// GPU mode: slots recolored by <see cref="Liquid2DSimulation.SetColor"/> since the last Step (the colors are in the store). Ignored on CPU.
-        /// GPU モード：前回 Step 以降に <see cref="Liquid2DSimulation.SetColor"/> で色が変わった slot（色は store にある）。CPU では無視。
+        /// GPU 模式：自上次 Step 以来脚本对已有粒子的改动。CPU 模式忽略。
+        /// GPU mode: script edits to existing particles since the last Step. Ignored on CPU.
+        /// GPU モード：前回 Step 以降のスクリプトによる既存粒子の変更。CPU では無視。
         /// </summary>
-        public System.Collections.Generic.HashSet<int> GPUPendingRecolors;
+        internal Liquid2DPendingEdits GPUPendingEdits;
 
         /// <summary>
         /// GPU 模式：异步回读销毁标记与刚体受力，见 <see cref="Liquid2DSimulation.GpuAsyncReadback"/>；此时不填 <see cref="KillFlags"/>，要回收的粒子晚几帧由求解器另行给出。CPU 模式忽略。

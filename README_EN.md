@@ -596,9 +596,9 @@ The component's `Mode` field decides the solve platform. **GPU mode is recommend
 
 > [!WARNING]
 > In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**. For the API on `Liquid2DSimulation.Instance` this means:  
-> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, alive-count statistics, and `SetColor` (from the next physics step on).  
+> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now).  
 > - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`, debug Gizmos.  
-> - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use `Liquid2DSimulation.SetColor` for colors; to move particles use force fields, or despawn and respawn them.  
+> - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use the methods of the same names on `Liquid2DSimulation.Instance`, which work in both modes. To push all the particles in an area, a force field component is easier.  
 >
 > If you really need to read this data in GPU mode, you can enable `GpuReadbackToStore`, but this incurs a **synchronous GPU→CPU stall** with significant overhead, so **keep it off in production**.  
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.

@@ -596,9 +596,9 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 
 > [!WARNING]
 > GPU 模式下，粒子数据常驻 GPU，**CPU 端的数据默认是陈旧的**。`Liquid2DSimulation.Instance` 上的接口：  
-> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、存活粒子数统计、`SetColor`（下一个物理步起生效）。  
+> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒）。  
 > - 读到的是旧值：`GetPosition`、`GetVelocity`、`Store.GetColor`、调试 Gizmos。  
-> - 写了不起作用：`Store` 上的 `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。改颜色请用 `Liquid2DSimulation.SetColor`；移动粒子请用力场，或销毁后重新生成。  
+> - 写了不起作用：`Store` 上的 `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。请用 `Liquid2DSimulation.Instance` 上的同名方法，两种模式都有效。要推动一片区域里的粒子，用[力场](#-力场)组件更省事。  
 >
 > 如确需在 GPU 模式下读取这些数据，可开启 `GpuReadbackToStore`，但这会带来**同步的 GPU→CPU 停顿**，开销较大，**生产环境请保持关闭**。  
 > 渲染（Renderer Feature）直接读取 GPU 缓冲，不受此影响。

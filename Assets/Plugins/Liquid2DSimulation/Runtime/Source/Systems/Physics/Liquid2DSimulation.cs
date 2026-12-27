@@ -187,10 +187,8 @@ namespace Fs.Liquid2D
 
         // GPU 模式：自上次 Step 以来新生成的粒子 slot（供 GPU 增量上传到常驻缓冲）。 // GPU mode: slots spawned since last Step. // GPU 増分アップロード用。
         private readonly List<int> _gpuPendingSpawns = new List<int>();
-        // GPU 模式：自上次 Step 以来 SetColor 改过的 slot。用集合去重：暂停时没有 Step，每帧改色也不会越积越多。
-        // GPU mode: slots recolored by SetColor since the last Step. A set, so recoloring every frame while paused (no Step) doesn't pile up.
-        // GPU モード：前回 Step 以降に SetColor された slot。集合なので一時停止中に毎フレーム変更しても増え続けない。
-        private readonly HashSet<int> _gpuPendingRecolors = new HashSet<int>();
+        // GPU 模式：自上次 Step 以来脚本对已有粒子的改动。 // GPU mode: script edits to existing particles since the last Step. // GPU モード：前回 Step 以降のスクリプトによる既存粒子の変更。
+        private readonly Liquid2DPendingEdits _gpuPendingEdits = new Liquid2DPendingEdits();
         // GPU 模式异步回读得到的、要回收的 slot（复用的暂存）。 // Slots to recycle from async GPU readbacks (reused scratch). // 非同期回読で回収する slot（再利用）。
         private readonly List<int> _killedSlots = new List<int>();
         // GetGroup 的委托，缓存起来免得每步分配。 // Cached GetGroup delegate, so steps don't allocate. // GetGroup のデリゲート（毎ステップの確保を避ける）。
@@ -340,8 +338,10 @@ namespace Fs.Liquid2D
             // ソルバー切替前に、旧が GPU 常駐なら状態を store へ回読（切替時の粒子瞬間移動と状態喪失を防ぐ）。
             if (_solver is SphGpuSolver oldGpu && _store != null)
             {
-                // 还没上传的新粒子和改色只在 store 里，回读时跳过。 // Spawns and recolors not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成と色変更は store にしかないため回読で上書きしない。
-                oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingRecolors);
+                // 还没上传的新粒子和脚本改动只在 store 里，回读时跳过。 // Spawns and script edits not uploaded yet exist only in the store; the readback skips them. // 未アップロードの生成とスクリプトの変更は store にしかないため回読で上書きしない。
+                oldGpu.ReadbackToStore(_store, _gpuPendingSpawns, _gpuPendingEdits);
+                _gpuPendingEdits.AddVelocityDeltasTo(_store);
+                _gpuPendingEdits.Clear();
                 oldGpu.ReadbackRenderScalars(_store, _gpuPendingSpawns);
                 _activeDirty = true;
             }
@@ -554,6 +554,7 @@ namespace Fs.Liquid2D
             // GPU resident mode: record new slot for incremental upload. Checks the actual solver, not Mode: right after Mode is set to Cpu the GPU solver is still in place until the next step.
             // GPU 常駐：新 slot を記録。Mode ではなく実際のソルバーで判定（切替は次のステップで行われるため）。
             if (_solver is SphGpuSolver) _gpuPendingSpawns.Add(handle.Index);
+            _gpuPendingEdits.Forget(handle.Index);
             return handle;
         }
 
@@ -583,7 +584,7 @@ namespace Fs.Liquid2D
                 g.AliveCount = 0;
             }
             _gpuPendingSpawns.Clear();
-            _gpuPendingRecolors.Clear();
+            _gpuPendingEdits.Clear();
             _activeCount = 0;
             _activeDirty = true;
             // GPU 求解器：渲染计数归零，立即停止残影渲染（CPU 求解器为空操作，与排空早退路径一致）。
@@ -672,8 +673,54 @@ namespace Fs.Liquid2D
         {
             if (!IsAlive(h)) return;
             _store.SetColor(h, c);
-            if (_solver is SphGpuSolver) _gpuPendingRecolors.Add(h.Index);
+            if (_solver is SphGpuSolver) _gpuPendingEdits.Mark(h.Index, Liquid2DPendingEdits.Color);
         }
+
+        /// <summary>
+        /// 把一个已有粒子直接放到 <paramref name="position"/>（世界坐标），CPU 与 GPU 模式都有效。速度、颜色和已有的泡沫不变，画面不会从原处拖过来。CPU 模式立即生效；GPU 模式从下一个物理步起生效。句柄已失效时不做任何事。
+        /// 不检查新位置有没有碰撞器或别的粒子；放得太挤会被压力弹开，移进密集的液体里还会像受到冲击一样产生泡沫（渐变来源是 Impact、DensityWithImpact 时）。要推动一片粒子请用力场组件。
+        /// Places an existing particle at <paramref name="position"/> (world space), in both CPU and GPU mode. Its velocity, color and existing foam stay as they are, and it isn't drawn sliding over from where it was. Takes effect at once in CPU mode and from the next physics step on in GPU mode. Does nothing if the handle is stale.
+        /// Colliders and other particles at the new position are not checked; particles placed too close together are pushed apart by pressure, and one moved into dense liquid foams as if hit (gradient sources Impact and DensityWithImpact). To push a whole area of particles, use a force field component.
+        /// 既存の粒子を <paramref name="position"/>（ワールド座標）へ直接移動します。CPU・GPU どちらのモードでも有効です。速度・色・既存の泡は変わらず、元の場所から滑って見えることもありません。CPU モードでは即時、GPU モードでは次の物理ステップから有効です。無効なハンドルでは何もしません。
+        /// 移動先のコライダーや他の粒子は確認しません。詰めすぎると圧力で弾かれ、密な液体の中へ移すと衝撃を受けたように泡が出ます（グラデーションのソースが Impact・DensityWithImpact の場合）。範囲内の粒子をまとめて押すには力場コンポーネントを使ってください。
+        /// </summary>
+        public void SetPosition(Liquid2DParticleHandle h, float2 position)
+        {
+            if (!IsAlive(h)) return;
+            _store.SetPosition(h, position);
+            if (_solver is SphGpuSolver) _gpuPendingEdits.Mark(h.Index, Liquid2DPendingEdits.Position);
+        }
+
+        /// <summary>
+        /// 设置一个已有粒子的速度（世界单位／秒），CPU 与 GPU 模式都有效，从下一个物理步起起作用。速度仍受 <see cref="SolverParams.MaxSpeed"/> 限制。句柄已失效时不做任何事。
+        /// Sets the velocity of an existing particle (world units per second), in both CPU and GPU mode, acting from the next physics step on. <see cref="SolverParams.MaxSpeed"/> still applies. Does nothing if the handle is stale.
+        /// 既存の粒子の速度（ワールド単位／秒）を設定します。CPU・GPU どちらのモードでも有効で、次の物理ステップから作用します。<see cref="SolverParams.MaxSpeed"/> の制限は受けます。無効なハンドルでは何もしません。
+        /// </summary>
+        public void SetVelocity(Liquid2DParticleHandle h, float2 velocity)
+        {
+            if (!IsAlive(h)) return;
+            _store.SetVelocity(h, velocity);
+            if (_solver is SphGpuSolver) _gpuPendingEdits.Mark(h.Index, Liquid2DPendingEdits.Velocity);
+        }
+
+        /// <summary>
+        /// 给一个已有粒子现在的速度加上 <paramref name="delta"/>（世界单位／秒），CPU 与 GPU 模式都有效，从下一个物理步起起作用。同一步里可以加多次；在 <see cref="SetVelocity"/> 之后调用时，加在刚设的速度上。句柄已失效时不做任何事。
+        /// Adds <paramref name="delta"/> (world units per second) to an existing particle's current velocity, in both CPU and GPU mode, acting from the next physics step on. Several calls in one step add up; after <see cref="SetVelocity"/> it adds to the velocity just set. Does nothing if the handle is stale.
+        /// 既存の粒子の現在の速度に <paramref name="delta"/>（ワールド単位／秒）を加えます。CPU・GPU どちらのモードでも有効で、次の物理ステップから作用します。同じステップ内の複数回の呼び出しは合算され、<see cref="SetVelocity"/> の後なら設定した速度に加わります。無効なハンドルでは何もしません。
+        /// </summary>
+        public void AddVelocity(Liquid2DParticleHandle h, float2 delta)
+        {
+            if (!IsAlive(h)) return;
+            if (_solver is SphGpuSolver) _gpuPendingEdits.AddVelocity(h.Index, delta);
+            else _store.AddVelocity(h, delta);
+        }
+
+        /// <summary>
+        /// 让一个已有粒子从现在起再活 <paramref name="seconds"/> 秒（按游戏时间，暂停时不计）；0 或负数表示不会到期。CPU 与 GPU 模式都有效。到期后在下一个物理步销毁。句柄已失效时不做任何事。
+        /// Lets an existing particle live for another <paramref name="seconds"/> seconds from now (game time, stops while paused); 0 or less means it never expires. Works in both CPU and GPU mode. An expired particle is destroyed on the next physics step. Does nothing if the handle is stale.
+        /// 既存の粒子の寿命を今から <paramref name="seconds"/> 秒にします（ゲーム時間、一時停止中は進まない）。0 以下なら期限切れになりません。CPU・GPU どちらのモードでも有効です。期限切れの粒子は次の物理ステップで破棄されます。無効なハンドルでは何もしません。
+        /// </summary>
+        public void SetLifetime(Liquid2DParticleHandle h, float seconds) => _store?.SetLifetimeEnd(h, seconds > 0f ? Time.time + seconds : -1f);
 
         #endregion
 
@@ -730,7 +777,7 @@ namespace Fs.Liquid2D
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingRecolors.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingEdits.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
@@ -780,7 +827,7 @@ namespace Fs.Liquid2D
                 DynamicBodyCount = _dynamicReceivers.Count,
                 DynamicReceivers = _dynamicReceivers,
                 GPUPendingSpawns = _gpuPendingSpawns,
-                GPUPendingRecolors = _gpuPendingRecolors,
+                GPUPendingEdits = _gpuPendingEdits,
                 GPUAsyncReadback = GpuAsyncReadback,
                 RenderInterpolation = RenderInterpolation,
             };
@@ -795,7 +842,6 @@ namespace Fs.Liquid2D
 
                 // 增量上传列表本帧已消费，清空。 // Pending spawn list consumed this frame; clear. // 消費したのでクリア。
                 _gpuPendingSpawns.Clear();
-                _gpuPendingRecolors.Clear();
 
                 // 可选：GPU 模式每帧回读到 CPU store（仅为兼容 Gizmos / 查询，开启会严重降速）。
                 // Optional: per-frame GPU→CPU readback in GPU mode (compat for Gizmos/queries only; severe perf hit when on).
