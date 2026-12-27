@@ -1,0 +1,25 @@
+{
+    "name": "Liquid2DSimulation.Timeline",
+    "rootNamespace": "Fs.Liquid2D",
+    "references": [
+        "Liquid2DSimulation",
+        "Unity.Timeline"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "L2D_TIMELINE"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.timeline",
+            "expression": "0.0.0",
+            "define": "L2D_TIMELINE"
+        }
+    ],
+    "noEngineReferences": false
+}

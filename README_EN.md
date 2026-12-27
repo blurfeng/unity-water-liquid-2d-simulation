@@ -99,6 +99,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 | Rich fluid materials              | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
 | Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors (fill ratio, surface height, full and empty events). |
 | Initial fluid and snapshots       | Fluid of any shape that is there from the start; capture all the fluid, restore it and write it into save files, for level resets and save games. |
+| Timeline control                  | Control when spawners spray from Timeline, with keyframes for flow and force (needs the Timeline package).    |
 | Multi color-space mixing          | Fluids of different colors mix when they meet, with three mixing algorithms: Oklab / RYB / LinearRgb.         |
 | Color mode (fixed / gradient)     | Each particle category can use a fixed color or sample an HDR gradient by speed / density / impact, expressing dynamic colors such as flow, foam, and translucent wave crests. |
 | URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer, greatly improving performance. Unity 6 uses the new Render Graph framework; Unity 2022.3 does not use Render Graph and instead uses the classic imperative URP pipeline, with the same result.           |
@@ -608,6 +609,21 @@ Then enable the `Distort` effect. This way you'll see the near-transparent parts
 To simulate a moving water pipe / fountain, the spawner supports nozzle swing and movement along a path:
 - `swingAngleRange` / `swingSpeed`: The swing angle range and speed of the ejection direction.
 - `moveEnabled` / `moveMode` (`Once` / `Loop` / `PingPong`) / `moveSpeed` / `waypoints`: Make the spawner move along a set of waypoints.
+
+### Controlling the Spawner from Timeline
+Available when the project has the Timeline package (`com.unity.timeline`); everything else works without it.
+1. In the Timeline window click `+`, choose `Liquid 2D/Liquid 2D Spawner Track`, and drag the spawner onto the track. Turning off the spawner's `Start On Awake` is recommended.
+2. Right-click the track and add a `Liquid 2D Spawner Clip`. The spawner sprays during the clip and stops outside it, without waiting for the start delay.
+
+- `Factors` on the clip holds `Flow Rate Factor` and `Eject Force Factor`. During the clip they replace the spawner's own factors of the same name, and they can be keyframed. Overlapping clips blend smoothly without restarting the spray; with ease in and out on a clip, the flow rises from 0 and falls back to 0.
+- When the Timeline stops, pauses or ends (also with `Wrap Mode` set to `Hold`), spraying stops and both factors return to their values from before the clip.
+- The spawner's `Duration` and `Max Spawn Count` still apply: once it has stopped by itself it stays off for the rest of the clip and starts again with the next clip, the next `Loop`, or when the Timeline resumes from a pause. The count is a running total; call `ResetSpawnCount()` to start it over.
+- Starts and stops are off by one physics step at most, or by up to one frame when the frame rate is below the physics rate.
+- If several tracks or Directors are bound to one spawner, the one whose clip started first controls it until that clip ends.
+- It sprays in Play mode only. Previewing or scrubbing in edit mode neither sprays nor changes the scene.
+- To pause, use `director.Pause()`. With the speed set to 0 (`GetRootPlayable(0).SetSpeed(0)`) the Timeline still counts as playing, so the spray goes on. The same happens when a parent Timeline is held at its end by `Hold` while the Timeline nested in it isn't finished, and when `Update Method` is `Manual` and `Evaluate()` is no longer called. In `Manual`, call `Play()` once first, or nothing sprays.
+
+Without Timeline, a script can call `StartSpawnImmediately()` to skip the start delay. It takes no parameters, so it can also be picked directly in the events of buttons and other components.
 
 ## 💾 Initial Fluid and Snapshots
 

@@ -99,6 +99,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 丰富的流体材质                    | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
 | 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器（装满比例、液面高度、装满与流空事件）。       |
 | 初始流体与快照                    | 一进场景就有任意形状的流体；整片流体可以拍快照、还原、写进存档，用于重置关卡和存读档。                                                          |
+| Timeline 控制                     | 在 Timeline 里控制生成器何时喷射，流量和喷射力可以打关键帧（需要 Timeline 包）。                                  |
 | 多色彩空间混色                    | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
 | 颜色模式（固定 / 梯度）           | 每类粒子可选固定色或按速度 / 密度 / 冲击采样 HDR 渐变，表现流动感、泡沫、浪尖半透等动态色彩。          |
 | URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer，性能大幅提升。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 不使用 Render Graph，改用旧的命令式 URP 管线实现，效果一致。                                    |
@@ -608,6 +609,21 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 为了模拟移动的水管 / 喷泉，生成器支持喷口摆动和沿路径移动：
 - `swingAngleRange` / `swingSpeed`：喷射方向的摆动角度范围与速度。
 - `moveEnabled` / `moveMode`（`Once` / `Loop` / `PingPong`）/ `moveSpeed` / `waypoints`：让生成器沿一组路径点移动。
+
+### 用 Timeline 控制喷射
+工程里装了 Timeline 包（`com.unity.timeline`）就能用，没装也不影响其他功能。
+1. 在 Timeline 窗口点 `+`，选 `Liquid 2D/Liquid 2D Spawner Track`，把生成器拖到轨道上。建议关掉生成器的 `Start On Awake`。
+2. 在轨道上右键，加 `Liquid 2D Spawner Clip`。片段期间喷射，片段之外停，不等启动延迟。
+
+- 片段的 `Factors` 里有 `Flow Rate Factor` 和 `Eject Force Factor`，片段期间代替生成器自己的同名系数，可以打关键帧。两个片段重叠时平滑过渡，不会重新开始喷；给片段加淡入淡出时，流量从 0 升起、降到 0。
+- Timeline 停止、暂停或播完时（`Wrap Mode` 为 `Hold` 也一样）喷射停下，两个系数回到进入片段前的值。
+- 生成器的 `Duration`、`Max Spawn Count` 照常起作用：自己停下后，这个片段内不再喷，进入下一个片段、`Loop` 的下一圈或暂停后继续时再开始。数量上限是累计的，要重新数请调 `ResetSpawnCount()`。
+- 起止时刻的误差不超过一个物理步；帧率低于物理步频时，误差会到一帧。
+- 几条轨道或几个 Director 绑定同一个生成器时，先进入片段的说了算，直到它的片段结束。
+- 只在 Play 里喷，编辑模式下预览、拖时间轴不会喷，也不改场景。
+- 要暂停请用 `director.Pause()`。把速度设成 0（`GetRootPlayable(0).SetSpeed(0)`）时 Timeline 仍算在播，会接着喷。上层 Timeline 以 `Hold` 停在末尾、而它播放的子 Timeline 还没播完时也一样；`Update Method` 为 `Manual` 时，不再调 `Evaluate()` 也一样。`Manual` 下要先调一次 `Play()` 才会喷。
+
+不用 Timeline 时，脚本可以调 `StartSpawnImmediately()` 跳过启动延迟马上开始；它没有参数，也能在按钮等组件的事件里直接选。
 
 ## 💾 初始流体与快照
 

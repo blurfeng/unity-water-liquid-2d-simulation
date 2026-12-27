@@ -126,6 +126,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `Liquid Particles`：多个描述符按权重随机生成，可覆盖生命周期。例如用红、橙、黄混合粒子做岩浆（`Cutoff` 设 0.14 并开启 `Distort`，可得到热气扭曲感）。
 - 摆动与移动：`swingAngleRange` / `swingSpeed`；`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 需要在一块区域内批量生成时可用 `Liquid2DRegionSpawner`。
+- **Timeline**（需要 `com.unity.timeline` 包）：加 `Liquid 2D/Liquid 2D Spawner Track`，绑定生成器，片段期间喷射、片段之外停；片段 `Factors` 里的流量和喷射力系数可以打关键帧，重叠时平滑过渡。停止、暂停或播完时停止喷射，系数还原。建议关掉生成器的 `Start On Awake`；暂停请用 `director.Pause()`，把速度设成 0 时会接着喷。
+- `StartSpawnImmediately()`：跳过启动延迟马上开始喷射。
 
 ### 初始流体与快照
 - **一进场景就有的流体** `Liquid2DInitialParticles`：在 `Start` 里生成一份预先摆好的 `Liquid2DParticleAsset`，任意形状，按生成那一刻物体的位置、旋转、翻转摆放。做资产：进 Play，等流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`，退出 Play 后拖到 `Particles` 上。脚本可用 `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles`，相邻粒子隔 `Material.GetRestSpacing(目标密度)`。
@@ -260,6 +262,8 @@ A descriptor defines one type of particle:
 - `Liquid Particles`: several descriptors are picked at random by weight, with optional lifetime overrides — e.g. mix red, orange and yellow particles for lava (`Cutoff` 0.14 plus `Distort` gives a heat-haze look).
 - Swing and movement: `swingAngleRange` / `swingSpeed`; `moveEnabled`, `moveMode` (`Once` / `Loop` / `PingPong`), `moveSpeed`, `waypoints`.
 - Use `Liquid2DRegionSpawner` to fill an area in bulk.
+- **Timeline** (needs the `com.unity.timeline` package): add a `Liquid 2D/Liquid 2D Spawner Track` and bind the spawner; it sprays during the clips and stops outside them. The flow and force factors under `Factors` on the clip can be keyframed and blend between overlapping clips. When the Timeline stops, pauses or ends, spraying stops and the factors are restored. Turning off the spawner's `Start On Awake` is recommended; pause with `director.Pause()`, since a speed of 0 keeps it spraying.
+- `StartSpawnImmediately()`: start spraying right away, skipping the start delay.
 
 ### Initial fluid and snapshots
 - **Fluid that is there from the start** `Liquid2DInitialParticles`: in `Start`, spawns a `Liquid2DParticleAsset` laid out in advance, in any shape, placed by the object's position, rotation and mirroring at that moment. To make an asset, enter Play mode, let the fluid settle the way you want it, click `Save Current Liquid as Asset…` in the component's Inspector, and drag it onto `Particles` after leaving Play mode. From scripts, use `Spawn()`, `Clear()` and `Liquid2DParticleAsset.SetParticles`, with neighbors `Material.GetRestSpacing(targetDensity)` apart.
@@ -394,6 +398,8 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `Liquid Particles`：複数のディスクリプタを重みでランダムに選び、寿命も上書きできます。例えば赤・橙・黄のパーティクルを混ぜてマグマを作れます（`Cutoff` を 0.14 にして `Distort` を有効にすると陽炎のような表現に）。
 - スイングと移動：`swingAngleRange` / `swingSpeed`、`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 範囲内にまとめて生成するには `Liquid2DRegionSpawner` を使います。
+- **Timeline**（`com.unity.timeline` パッケージが必要）：`Liquid 2D/Liquid 2D Spawner Track` を追加してスポナーをバインドすると、クリップの間だけ噴射します。クリップの `Factors` にある流量と噴射力の係数はキーフレームを打て、重なったクリップの間では滑らかに変わります。停止、一時停止、終了すると噴射が止まり、係数も元に戻ります。スポナーの `Start On Awake` はオフがおすすめです。一時停止には `director.Pause()` を使ってください（速度を 0 にすると噴射が続きます）。
+- `StartSpawnImmediately()`：開始遅延を飛ばしてすぐに噴射を始めます。
 
 ### 初期流体とスナップショット
 - **シーン開始時からある流体** `Liquid2DInitialParticles`：あらかじめ配置した任意の形の `Liquid2DParticleAsset` を `Start` で生成し、その時点のオブジェクトの位置・回転・反転に従って配置します。アセットの作り方：Play に入り、流体が望みの状態になったらコンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックし、Play 終了後に `Particles` へドラッグします。スクリプトからは `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles` が使えます（隣り合うパーティクルは `Material.GetRestSpacing(目標密度)` だけ離す）。

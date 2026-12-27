@@ -230,6 +230,8 @@ namespace Fs.Liquid2D
         private bool  _isMoving;              // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         private bool  _isMoveComplete;        // Once 模式完成标志。 // Once-mode completion flag. // Once モード完了フラグ。
 
+        public float FlowRateFactor => flowRateFactor;     // 流量调整系数，用 SetFlowRateFactor 修改。 // Flow rate adjustment factor, changed with SetFlowRateFactor. // 流量調整係数。変更は SetFlowRateFactor で。
+        public float EjectForceFactor => ejectForceFactor; // 喷射力调整系数，用 SetEjectForceFactor 修改。 // Ejection force adjustment factor, changed with SetEjectForceFactor. // 噴射力調整係数。変更は SetEjectForceFactor で。
         public bool IsSpawning { get; private set; }       // 是否正在喷射中。 // Whether it is currently spawning. // 現在噴射中かどうか。
         public bool IsMoving => _isMoving;                 // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         public int  CurrentWaypointIndex => _waypointCurrentIndex; // 当前目标路径点索引。 // Current target waypoint index. // 現在の目標ウェイポイントインデックス。
@@ -287,6 +289,20 @@ namespace Fs.Liquid2D
         }
         
         /// <summary>
+        /// 马上开始喷射，跳过启动延迟，从下一个物理步起按流量出粒子。正在等启动延迟时也立刻开始；已经在喷时什么都不做。
+        /// Start spawning right away, skipping the start delay: the flow begins with the next physics step. Also cuts short a start delay that is still running; does nothing when already spawning.
+        /// 開始遅延を飛ばしてすぐに噴射を開始します。次の物理ステップから流量どおりに粒子が出ます。開始遅延の待機中でもすぐに始まり、すでに噴射中なら何もしません。
+        /// </summary>
+        public void StartSpawnImmediately()
+        {
+            if (IsSpawning && _isDelayedStarted) return;
+            StartSpawn();
+            _isDelayedStarted = true;
+            _isFirstStart = false;
+            _delayTimer = 0f;
+        }
+
+        /// <summary>
         /// 停止喷射流体粒子。
         /// Stop spawning fluid particles.
         /// 流体粒子の噴射を停止。
@@ -314,7 +330,7 @@ namespace Fs.Liquid2D
 
             flowRate = aFlowRate;
             _flowRateUse = flowRate * flowRateFactor;
-            _flowRateInterval = 1f / _flowRateUse;
+            UpdateFlowInterval();
         }
         
         /// <summary>
@@ -334,9 +350,25 @@ namespace Fs.Liquid2D
             
             flowRateFactor = aFlowRateFactor;
             _flowRateUse = flowRate * this.flowRateFactor;
-            _flowRateInterval = 1f / _flowRateUse;
+            UpdateFlowInterval();
         }
         
+        // 流量变了，已经攒的时间按新旧间隔的比例折算。否则从很小的流量突然变大时，攒的时间一步全兑现，喷口挤出一大团。
+        // Rescale the accumulated time to the new interval. Otherwise a jump from a very low flow cashes it all in at once and a clump bursts out of the nozzle.
+        // 流量が変わったら、溜まった時間を新しい間隔に合わせて換算します。そうしないと、ごく小さい流量から急に増えたときに一度に噴き出し、噴射口に粒子の塊ができます。
+        private void UpdateFlowInterval()
+        {
+            float interval = 1f / _flowRateUse;
+            // 0、NaN 和小到间隔溢出的流量都当作不喷，否则攒的时间会算成 NaN，流量恢复后也不再出粒子。 // Treat 0, NaN and flows so small that the interval overflows as no flow; otherwise the accumulated time becomes NaN and spawning never recovers. // 0、NaN、間隔がオーバーフローするほど小さい流量は噴射なしとして扱います。溜まった時間が NaN になり、流量が戻っても粒子が出なくなるのを防ぎます。
+            if (!(interval >= 0f && interval < float.PositiveInfinity))
+            {
+                _flowRateUse = 0f;
+                return;
+            }
+            if (_flowRateInterval > 0f) _flowTimer *= interval / _flowRateInterval;
+            _flowRateInterval = interval;
+        }
+
         /// <summary>
         /// 设置喷射力。
         /// Set ejection force.
