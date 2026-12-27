@@ -58,6 +58,8 @@ namespace Fs.Liquid2D
         private float2[] _velocityDeltas = Array.Empty<float2>();
 
         public bool Has(int slot, byte change) => (_changes[slot] & change) != 0;
+        public byte Changes(int slot) => (byte)(_changes[slot] & ~_listed);
+        public float2 VelocityDelta(int slot) => _velocityDeltas[slot];
 
         /// <summary>记下改了哪一样；值由调用方写进 store。 // Record what changed; the caller writes the value into the store. // 変更した項目を記録（値は呼び出し側が store に書く）。</summary>
         public void Mark(int slot, byte change)

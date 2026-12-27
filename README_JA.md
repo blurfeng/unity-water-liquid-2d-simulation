@@ -74,6 +74,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - [⛲ パーティクルスポナー設定ガイド](#-パーティクルスポナー設定ガイド)
   - [噴射の制御](#噴射の制御)
   - [揺れとパス移動](#揺れとパス移動)
+- [💾 初期流体とスナップショット](#-初期流体とスナップショット)
 - [🚀 パフォーマンス最適化ガイド（物理）](#-パフォーマンス最適化ガイド物理)
   - [Liquid2DPhysicsConfig コンポーネント](#liquid2dphysicsconfig-コンポーネント)
   - [CPU / GPU ソルブモードの選択](#cpu--gpu-ソルブモードの選択)
@@ -97,6 +98,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | CPU / GPU 両モード                | CPU は Job System + Burst ベース。GPU は Compute Shader でデータを常駐させ、より大規模に対応。プラットフォーム非対応時は自動で CPU にフォールバック。 |
 | 豊富な流体マテリアル              | 粘性・表面張力・摩擦・反発・重力スケール・浮力密度などを設定可能。水 / マグマ / 泡 / 砂のプリセットを内蔵。 |
 | シーンインタラクション            | 自社製コライダーによる流体ブロック、双方向の剛体カップリング（押し流し / 浮力による浮遊）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収、流体センサー（充填率、液面の高さ、満杯・空のイベント）。 |
+| 初期流体とスナップショット        | シーン開始時から任意の形の流体を配置。流体全体を取得・復元し、セーブデータに書き込めるため、レベルのリセットやセーブ／ロードに使えます。 |
 | 複数色空間での混色                | 異なる色の流体が出会うと混色。Oklab / RYB / LinearRgb の 3 種類の混色アルゴリズムに対応。       |
 | カラーモード（固定 / グラデーション） | パーティクルの種類ごとに固定色、または速度 / 密度 / 衝撃に応じて HDR グラデーションをサンプリングして着色でき、流動感・泡・波頭の半透明などの動的な色を表現。 |
 | URP 2D / Universal / Render Graph | URP 2D Renderer と Universal Renderer に対応し、性能が大幅に向上。Unity 6 は新しい Render Graph フレームワークを使用し、Unity 2022.3 は Render Graph を使わず従来の命令型 URP パイプラインで実装しますが、表現は同じです。                |
@@ -607,6 +609,41 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("満杯"));
 - `swingAngleRange` / `swingSpeed`：噴射方向の揺れの角度範囲と速度。
 - `moveEnabled` / `moveMode`（`Once` / `Loop` / `PingPong`）/ `moveSpeed` / `waypoints`：スポナーを一連のウェイポイントに沿って移動させます。
 
+## 💾 初期流体とスナップショット
+
+### シーン開始時からある流体
+`Liquid 2D/Gameplay/Liquid 2D Initial Particles` コンポーネント（`Liquid2DInitialParticles`）は、あらかじめ配置したパーティクルアセット（`Liquid2DParticleAsset`）を生成します。形は自由です。生成時点のオブジェクトの位置・回転・反転に従って配置されます。  
+アセットを作る一番簡単な方法：Play に入り、流体が望みの状態になったら、コンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックします。Play 終了後、そのアセットを `Particles` にドラッグしてください。スクリプトから `Liquid2DParticleAsset.SetParticles` で書き込むこともできます。隣り合うパーティクルを `descriptor.Material.GetRestSpacing(目標密度)` だけ離せば、開始直後に弾けません。
+
+- コンポーネントは `Start` で、通常のスクリプトの `Start` より先に生成します。ロード用のスクリプトは自分の `Start` でスナップショットを復元すればよく、流体が二重になることはありません。自分で制御したい場合はコンポーネントを無効にして `Spawn()` を呼んでください。再度呼ぶと、前回生成した分を先に取り除きます。`Clear()` は自身が生成した分だけを取り除きます。
+- オブジェクトのスケールはパーティクルの間隔だけを変え、大きさは変えないため、通常は 1 のままにしてください。
+
+### スナップショット：セーブとレベルのリセット
+`CaptureSnapshot` でこの瞬間の全流体を取得し、`RestoreSnapshot` でいつでも、何度でも復元できます。位置・速度・色・大きさ・残り寿命・泡は取得時と同じで、描画は同じフレームで切り替わり、ちらつきません。
+
+```csharp
+using Fs.Liquid2D;
+using UnityEngine;
+
+public class Checkpoint : MonoBehaviour
+{
+    [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // ゲームで使うすべてのディスクリプタ
+    private Liquid2DParticleSnapshot _snapshot;
+
+    public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
+    public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
+
+    public byte[] ToSaveFile() => _snapshot.ToBytes();
+    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+}
+```
+
+- GPU モードでは数フレーム（通常 1～3）遅れてコールバックされますが、内容は呼び出した瞬間のもので、メインスレッドは GPU を待ちません。読み取りに失敗すると `null` が渡されます。
+- `OnApplicationPause` や `OnApplicationQuit` でセーブする場合は次のフレームが来ないことがあるため、`waitForGpu: true` を渡してください。メインスレッドが GPU を待ち、その場でコールバックします（WebGPU は待てません）。
+- スナップショットに含まれるのは**流体だけ**です。剛体・スポナー・乱数・ソルバーのパラメータは自分で保存してください。自動補充がオンの `Liquid2DRegionSpawner` は、復元後に自分の領域が空になったとみなして補充し直すため、スナップショットを復元するシーンでは自動補充をオフにしておいてください。`Start` で復元する場合は `Spawn On Start` もオフにしてください（どちらが先に実行されるか決まっておらず、流体が二重になることがあります）。
+- 復元されるのは新しいパーティクルで、以前のハンドルはすべて無効になります。
+- バイト列にはディスクリプタのアセット名だけが記録されます。流体の名前は重複させず、セーブ後は改名しないでください。読み込み時に見つからないディスクリプタの流体は警告を出してスキップされます。破損したデータや、より新しい版のプラグインで保存されたデータでは `System.IO.InvalidDataException` が発生します。1 粒子 60 バイトで、1 万個で約 600 KB です。必要なら自分で圧縮してください。
+
 
 ## 🚀 パフォーマンス最適化ガイド（物理）
 以下の対策は、さまざまな規模で最適な性能を得るのに役立ちます。
@@ -625,7 +662,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("満杯"));
 
 > [!WARNING]
 > GPU モードではパーティクルデータが GPU に常駐し、**CPU 側のデータはデフォルトで古い**状態です。`Liquid2DSimulation.Instance` の API は次のようになります。  
-> - 通常どおり使える：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、生存数の統計。既存のパーティクルの変更：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（次の物理ステップから反映）、`SetLifetime`（今から何秒で消えるか）。  
+> - 通常どおり使える：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、生存数の統計。既存のパーティクルの変更：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（次の物理ステップから反映）、`SetLifetime`（今から何秒で消えるか）。  
 > - 古い値が返る：`GetPosition`、`GetVelocity`、`Store.GetColor`、デバッグ Gizmos。  
 > - 書き込んでも効果がない：`Store` の `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。`Liquid2DSimulation.Instance` にある同名のメソッドを使ってください（両モードで有効）。範囲内のパーティクルをまとめて押すには、力場コンポーネントが手軽です。  
 > - 領域内の流体の量や液面の高さを知るのに、パーティクルを読む必要はありません。[流体センサー](#-流体センサー)コンポーネントを使ってください（GPU モードでも使えます）。  

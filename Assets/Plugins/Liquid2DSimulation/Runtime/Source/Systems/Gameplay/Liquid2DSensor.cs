@@ -69,7 +69,7 @@ namespace Fs.Liquid2D
         private int _surfaceRow; // 液面在第几行格子的顶，0 = 没有液面。 // The surface is the top of this row (counted from 1), 0 = no surface. // 液面が何行目の上端か（0 = 液面なし）。
         private int _groupMask;
         private bool _matchAll;
-        private int _disabled; // 禁用过几次。 // Times disabled. // 無効化された回数。
+        private int _disabled, _restored; // 禁用过几次，还原过几次快照。 // Times disabled, and times a snapshot was restored. // 無効化された回数と、スナップショットが復元された回数。
 
         /// <summary>只数这些 nameTag 的流体（空 = 全部）。运行时可以增删，从下一个物理步起生效。 // Count only liquids with one of these nameTags (empty = all). May be changed at runtime; takes effect from the next physics step. // これらの nameTag の流体だけを数える（空 = 全部）。実行時に変更可能で、次の物理ステップから有効。</summary>
         public List<string> NameTags => _nameTags;
@@ -187,6 +187,9 @@ namespace Fs.Liquid2D
             else Publish(0, 0f, 0); // 只有外面的粒子蹭到边上时，也算空的。 // Particles outside that merely brush the edge don't count. // 外側の粒子が縁に触れているだけなら空とみなす。
         }
 
+        /// <summary>流体整个换掉了：还在路上的结果作废，读数留着，等下一份结果。 // The liquid was replaced as a whole: void the results still in flight, keep the readings until the next result. // 流体が丸ごと入れ替わった：未着の結果を無効にし、次の結果まで現在の値を保つ。</summary>
+        internal void Invalidate() { Version++; _restored++; }
+
         /// <summary>流体全部没了：归零，还在路上的结果作废。 // All liquid is gone: zero everything and void the results still in flight. // 流体がなくなった：0 に戻し、未着の結果を無効にする。</summary>
         internal void Drain()
         {
@@ -196,14 +199,15 @@ namespace Fs.Liquid2D
             Publish(0, 0f, 0);
         }
 
-        // 记下结果，再触发事件。事件里若禁用了组件或清空了流体（版本变了），这份结果就过期了，后面的事件不再触发。结果本来就是空的时，再清空一次也还是空的，只有禁用才算过期。
-        // Stores the result, then raises the events. If a handler disables the component or clears the liquid (the version changes), this result is out of date and the remaining events are skipped. A result that is empty anyway stays valid when the liquid is cleared again; only disabling voids it.
-        // 結果を保存してからイベントを発生させる。ハンドラー内で無効化やクリアが行われたら（版が変わる）、残りのイベントは発生させない。もともと空の結果はクリアされても空のままなので、無効化のときだけ無効とする。
+        // 记下结果，再触发事件。事件里若禁用了组件或清空了流体（版本变了），这份结果就过期了，后面的事件不再触发。结果本来就是空的时，再清空一次也还是空的，只有禁用或还原了快照才算过期。
+        // Stores the result, then raises the events. If a handler disables the component or clears the liquid (the version changes), this result is out of date and the remaining events are skipped. A result that is empty anyway stays valid when the liquid is cleared again; only disabling the component or restoring a snapshot voids it.
+        // 結果を保存してからイベントを発生させる。ハンドラー内で無効化やクリアが行われたら（版が変わる）、残りのイベントは発生させない。もともと空の結果はクリアされても空のままなので、無効化かスナップショットの復元のときだけ無効とする。
         private void Publish(int particles, float fillRatio, int surfaceRow)
         {
-            int version = Version, disabled = _disabled;
+            int version = Version, disabled = _disabled, restored = _restored;
+            var before = (ParticleCount, FillRatio, _surfaceRow);
             bool had = ParticleCount > 0, has = particles > 0;
-            bool Expired() => has ? version != Version : disabled != _disabled;
+            bool Expired() => has ? version != Version : disabled != _disabled || restored != _restored;
             ParticleCount = particles;
             FillRatio = fillRatio;
             _surfaceRow = surfaceRow;
@@ -215,7 +219,12 @@ namespace Fs.Liquid2D
             {
                 IsThresholdReached = reached;
                 Raise(reached ? _onThresholdReached : _onThresholdLost);
-                if (Expired()) return;
+                if (Expired())
+                {
+                    // 在“低于设定比例”里还原了快照：流空没流空由下一份结果决定，所以粒子数放回去，不然真流空了也不再触发。 // A snapshot was restored in "threshold lost": the next result decides whether the area is empty, so put the count back, or "emptied" would never be raised. // 「下回った」の中で復元された：空かどうかは次の結果で決まるため粒子数を戻す（戻さないと本当に空でもイベントが発生しない）。
+                    if (!has && disabled == _disabled) (ParticleCount, FillRatio, _surfaceRow) = before;
+                    return;
+                }
             }
             if (had && !has) Raise(_onLiquidEmptied);
         }

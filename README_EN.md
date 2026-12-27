@@ -74,6 +74,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
 - [⛲ Particle Spawner Setup Guide](#-particle-spawner-setup-guide)
   - [Controlling Ejection](#controlling-ejection)
   - [Swing and Path Movement](#swing-and-path-movement)
+- [💾 Initial Fluid and Snapshots](#-initial-fluid-and-snapshots)
 - [🚀 Performance Optimization Guide (Physics)](#-performance-optimization-guide-physics)
   - [Liquid2DPhysicsConfig Component](#liquid2dphysicsconfig-component)
   - [Choosing CPU / GPU Solve Mode](#choosing-cpu--gpu-solve-mode)
@@ -97,6 +98,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 | CPU / GPU dual mode               | CPU is based on the Job System + Burst; GPU uses Compute Shaders with resident data for larger scale. Automatically falls back to CPU when the platform doesn't support it. |
 | Rich fluid materials              | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
 | Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors (fill ratio, surface height, full and empty events). |
+| Initial fluid and snapshots       | Fluid of any shape that is there from the start; capture all the fluid, restore it and write it into save files, for level resets and save games. |
 | Multi color-space mixing          | Fluids of different colors mix when they meet, with three mixing algorithms: Oklab / RYB / LinearRgb.         |
 | Color mode (fixed / gradient)     | Each particle category can use a fixed color or sample an HDR gradient by speed / density / impact, expressing dynamic colors such as flow, foam, and translucent wave crests. |
 | URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer, greatly improving performance. Unity 6 uses the new Render Graph framework; Unity 2022.3 does not use Render Graph and instead uses the classic imperative URP pipeline, with the same result.           |
@@ -607,6 +609,41 @@ To simulate a moving water pipe / fountain, the spawner supports nozzle swing an
 - `swingAngleRange` / `swingSpeed`: The swing angle range and speed of the ejection direction.
 - `moveEnabled` / `moveMode` (`Once` / `Loop` / `PingPong`) / `moveSpeed` / `waypoints`: Make the spawner move along a set of waypoints.
 
+## 💾 Initial Fluid and Snapshots
+
+### Fluid That Is There from the Start
+The `Liquid 2D/Gameplay/Liquid 2D Initial Particles` component (`Liquid2DInitialParticles`) spawns a particle asset (`Liquid2DParticleAsset`) laid out in advance, in any shape. The particles are placed by the object's position, rotation and mirroring at the moment of spawning.  
+The easiest way to make an asset: enter Play mode, let the fluid settle the way you want it and click `Save Current Liquid as Asset…` in the component's Inspector; after leaving Play mode, drag the asset onto `Particles`. You can also fill it from a script with `Liquid2DParticleAsset.SetParticles`; place neighbors `descriptor.Material.GetRestSpacing(targetDensity)` apart and the fluid won't burst apart at the start.
+
+- The component spawns in `Start`, before the `Start` of ordinary scripts, so a loading script can restore a snapshot in its own `Start` without doubling the fluid. To control it yourself, disable the component and call `Spawn()`; calling it again first removes what the previous call spawned. `Clear()` removes only what the component spawned.
+- Scaling the object only spreads the particles apart and doesn't change their size, so it is usually best left at 1.
+
+### Snapshots: Save Games and Level Resets
+`CaptureSnapshot` captures all the fluid as it is now, and `RestoreSnapshot` brings it back at any time, as often as you like. Positions, velocities, colors, sizes, remaining lifetimes and foam are the same as when it was captured, and the picture changes in the same frame without flickering.
+
+```csharp
+using Fs.Liquid2D;
+using UnityEngine;
+
+public class Checkpoint : MonoBehaviour
+{
+    [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // every descriptor used in the game
+    private Liquid2DParticleSnapshot _snapshot;
+
+    public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
+    public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
+
+    public byte[] ToSaveFile() => _snapshot.ToBytes();
+    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+}
+```
+
+- In GPU mode the callback comes a few frames later (usually 1 to 3), but the contents are those of the moment of the call, and the main thread doesn't wait for the GPU. The callback gets `null` if the data couldn't be read.
+- When saving in `OnApplicationPause` or `OnApplicationQuit` there may be no next frame: pass `waitForGpu: true`, and the main thread waits for the GPU and calls back right away (WebGPU can't wait).
+- A snapshot holds **the fluid only**. Save rigidbodies, spawners, random numbers and solver parameters yourself. After a restore, a `Liquid2DRegionSpawner` with auto-refill on takes its regions for empty and fills them again, so leave auto-refill off in scenes that restore snapshots. If you restore in `Start`, leave its `Spawn On Start` off too: either may run first, and the fluid may end up doubled.
+- The restored particles are new ones; all earlier handles become stale.
+- The bytes store descriptors by asset name only: give your fluids different names, and don't rename them once saves exist. If a descriptor is missing when loading, that fluid is skipped with a warning; damaged data, or data saved by a newer version of the plugin, throws `System.IO.InvalidDataException`. A particle takes 60 bytes, so 10,000 take about 600 KB; compress them yourself if needed.
+
 
 ## 🚀 Performance Optimization Guide (Physics)
 The following measures help you get the best performance at different scales.
@@ -625,7 +662,7 @@ The component's `Mode` field decides the solve platform. **GPU mode is recommend
 
 > [!WARNING]
 > In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**. For the API on `Liquid2DSimulation.Instance` this means:  
-> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now).  
+> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, `CaptureSnapshot`, `RestoreSnapshot`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now).  
 > - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`, debug Gizmos.  
 > - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use the methods of the same names on `Liquid2DSimulation.Instance`, which work in both modes. To push all the particles in an area, a force field component is easier.  
 > - To know how much fluid is in an area or how high its surface is, there is no need to read particles: use the [fluid sensor](#-fluid-sensors) component, which also works in GPU mode.  

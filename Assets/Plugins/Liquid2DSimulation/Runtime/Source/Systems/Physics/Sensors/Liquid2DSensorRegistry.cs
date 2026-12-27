@@ -124,6 +124,12 @@ namespace Fs.Liquid2D
                 if (tickets[i].Sensor.Version == tickets[i].Version) tickets[i].Sensor.Apply(_resultScratch, i * stride, stride - 2 * Cells, tickets[i]);
         }
 
+        /// <summary>液体整个换掉了（还原快照）：还在路上的结果作废，不触发事件。 // The liquid was replaced as a whole (a snapshot was restored): void the results still in flight without raising events. // 流体が丸ごと入れ替わった（スナップショットの復元）：未着の結果を無効にし、イベントは発生させない。</summary>
+        internal static void Invalidate()
+        {
+            foreach (var s in _active) s.Invalidate();
+        }
+
         /// <summary>液体全部没了：所有传感器归零，还在路上的结果作废。 // All liquid is gone: zero every sensor and void the results still in flight. // 流体がなくなった：全センサーを 0 にし、未着の結果を無効にする。</summary>
         internal static void Drain()
         {

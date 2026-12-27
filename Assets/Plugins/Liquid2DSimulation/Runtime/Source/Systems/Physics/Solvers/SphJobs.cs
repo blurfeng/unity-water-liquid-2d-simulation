@@ -855,7 +855,7 @@ namespace Fs.Liquid2D
                 // 一个粒子盖住离它多远的格：自己的半径，或粒子间距的 0.75 倍（半径很小时，粒子之间的缝也算液体）。这样静止的液体正好连成一片，又不比画面大多少。间距按静止密度算，但不超过 H：隔得更远的粒子不再互相推。
                 // How far a particle covers cells: its radius, or 0.75 of the particle spacing (with tiny radii the gaps between particles are liquid too). Resting liquid then forms one piece without growing much beyond what is drawn. The spacing follows from the rest density, but never exceeds H: beyond it particles stop pushing each other.
                 // 粒子が覆う距離：自身の半径、または粒子間隔の 0.75 倍（半径が小さくても粒子間の隙間を流体とみなす）。静止した流体がちょうど 1 つにつながる。間隔は静止密度から求めるが H を超えない（それより離れた粒子は押し合わない）。
-                float reach = max(Radii[i], 0.75f * min(H, 1f / sqrt(max(1e-4f, TargetDensity * Materials[type].TargetDensityScale))));
+                float reach = max(Radii[i], 0.75f * min(H, Materials[type].RestSpacing(TargetDensity)));
                 float2 c = (p - s.Lower) / s.CellSize, r = reach / s.CellSize; // 以格为单位。 // In cells. // セル単位。
                 if (!all(c + r >= 0f) || !all(c - r <= cells)) continue;
                 if (Inside(s, p)) Results[counts + type]++;

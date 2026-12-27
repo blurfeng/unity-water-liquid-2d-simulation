@@ -74,6 +74,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - [⛲ 粒子生成器设置指南](#-粒子生成器设置指南)
   - [控制喷射](#控制喷射)
   - [摆动与路径移动](#摆动与路径移动)
+- [💾 初始流体与快照](#-初始流体与快照)
 - [🚀 性能优化指南（物理）](#-性能优化指南物理)
   - [Liquid2DPhysicsConfig 组件](#liquid2dphysicsconfig-组件)
   - [选择 CPU / GPU 求解模式](#选择-cpu--gpu-求解模式)
@@ -97,6 +98,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | CPU / GPU 双模式                  | CPU 基于 Job System + Burst；GPU 使用 Compute Shader 数据常驻，规模更大。平台不支持时自动回退 CPU。 |
 | 丰富的流体材质                    | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
 | 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器（装满比例、液面高度、装满与流空事件）。       |
+| 初始流体与快照                    | 一进场景就有任意形状的流体；整片流体可以拍快照、还原、写进存档，用于重置关卡和存读档。                                                          |
 | 多色彩空间混色                    | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
 | 颜色模式（固定 / 梯度）           | 每类粒子可选固定色或按速度 / 密度 / 冲击采样 HDR 渐变，表现流动感、泡沫、浪尖半透等动态色彩。          |
 | URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer，性能大幅提升。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 不使用 Render Graph，改用旧的命令式 URP 管线实现，效果一致。                                    |
@@ -607,6 +609,41 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 - `swingAngleRange` / `swingSpeed`：喷射方向的摆动角度范围与速度。
 - `moveEnabled` / `moveMode`（`Once` / `Loop` / `PingPong`）/ `moveSpeed` / `waypoints`：让生成器沿一组路径点移动。
 
+## 💾 初始流体与快照
+
+### 一进场景就有的流体
+用 `Liquid 2D/Gameplay/Liquid 2D Initial Particles` 组件（`Liquid2DInitialParticles`）生成一份预先摆好的粒子资产（`Liquid2DParticleAsset`），任意形状都行。按生成那一刻物体的位置、旋转、翻转摆放。  
+做资产最省事的办法：进 Play，让流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`；退出 Play 后把资产拖到 `Particles` 上。也可以用脚本调 `Liquid2DParticleAsset.SetParticles` 写入，相邻粒子隔 `descriptor.Material.GetRestSpacing(目标密度)` 那么远，一开场就不会炸开。
+
+- 组件在 `Start` 里生成，早于一般脚本的 `Start`；读档脚本在自己的 `Start` 里还原快照就行，不会叠成两份。想自己控制时先禁用组件，再调 `Spawn()`；重复调用会先清掉上一次生成的。`Clear()` 只清掉它自己生成的。
+- 物体的缩放只拉开粒子间距，不改变粒子大小，一般保持 1。
+
+### 快照：存档与重置关卡
+`CaptureSnapshot` 拍下此刻的全部流体，`RestoreSnapshot` 随时还原，可以还原多次。位置、速度、颜色、大小、剩余寿命、泡沫都和拍的时候一样，画面当帧就换，不会闪。
+
+```csharp
+using Fs.Liquid2D;
+using UnityEngine;
+
+public class Checkpoint : MonoBehaviour
+{
+    [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // 游戏里用到的全部描述符
+    private Liquid2DParticleSnapshot _snapshot;
+
+    public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
+    public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
+
+    public byte[] ToSaveFile() => _snapshot.ToBytes();
+    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+}
+```
+
+- GPU 模式下快照晚几帧（一般 1～3 帧）才回调，内容仍是调用那一刻的，主线程不等 GPU。回调参数在读取失败时是 `null`。
+- 在 `OnApplicationPause`、`OnApplicationQuit` 里存档时等不到下一帧，请传 `waitForGpu: true`，主线程会等 GPU 并当场回调（WebGPU 不能等）。
+- 快照**只管流体**。刚体、喷射器、随机数和求解参数请自己存。开着自动补充的 `Liquid2DRegionSpawner` 在还原后会当自己的区域空了，重新补满，所以要还原快照的场景里不要开自动补充；在 `Start` 里还原时，也不要开它的 `Spawn On Start`，两者谁先跑不一定，可能叠成两份。
+- 还原出来的是新粒子，以前的句柄全部失效。
+- 字节里只记描述符资产的名字：各种流体不要重名，存过档以后也不要改名。读档时缺了某种描述符，那种流体会跳过并打警告；数据损坏，或者是更新版本的插件存的，会抛出 `System.IO.InvalidDataException`。每个粒子占 60 字节，1 万个约 600 KB，需要的话自己再压缩。
+
 
 ## 🚀 性能优化指南（物理）
 以下措施可帮助你在不同规模下获得最佳性能。
@@ -625,7 +662,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 
 > [!WARNING]
 > GPU 模式下，粒子数据常驻 GPU，**CPU 端的数据默认是陈旧的**。`Liquid2DSimulation.Instance` 上的接口：  
-> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒）。  
+> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒）。  
 > - 读到的是旧值：`GetPosition`、`GetVelocity`、`Store.GetColor`、调试 Gizmos。  
 > - 写了不起作用：`Store` 上的 `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。请用 `Liquid2DSimulation.Instance` 上的同名方法，两种模式都有效。要推动一片区域里的粒子，用[力场](#-力场)组件更省事。  
 > - 想知道一块区域里有多少流体、水面多高，不用读粒子：用[流体传感器](#-流体传感器)组件，GPU 模式也能用。  

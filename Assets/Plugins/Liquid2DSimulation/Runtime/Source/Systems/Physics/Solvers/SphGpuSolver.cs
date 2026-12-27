@@ -312,7 +312,7 @@ namespace Fs.Liquid2D
             if (store == null) return;
 
             _grewThisStep = false;
-            HandleCapacity(ctx, store);
+            HandleCapacity(store);
             _stepId++;
             bool async = _noSyncReadback || (ctx.GPUAsyncReadback && SystemInfo.supportsAsyncGPUReadback);
             if (async != _asyncReadback) { _asyncReadback = async; ClearReadbacks(); }
@@ -482,7 +482,7 @@ namespace Fs.Liquid2D
         // 容量级缓冲：扩容时在 GPU 上把旧缓冲拷进新缓冲（保状态，不经 CPU）；首次建缓冲时标记全量上传。
         // Capacity buffers: on grow, copy old→new on the GPU (state preserved, no CPU round trip); on first creation mark a full upload.
         // 容量バッファ：扩容時は GPU 上で旧→新コピー（状態保持、CPU を経由しない）。初回作成時は全量アップロード。
-        private void HandleCapacity(in Liquid2DSolveContext ctx, Liquid2DParticleStore store)
+        private void HandleCapacity(Liquid2DParticleStore store)
         {
             int cap = store.Capacity;
             if (cap == _capacity && _positions != null) return;
@@ -518,11 +518,10 @@ namespace Fs.Liquid2D
             // On grow fill with the sentinel first; [0,oldCap) is then overwritten by the GPU copy with existing particles' smoothed values (continuous across the grow);
             // this frame's pending get the sentinel again from the incremental ScatterSpawn.
             // 初回作成時は store の値を使い、CPU モードからの切替で描画を連続させる。扩容時は哨兵で埋めた後 GPU コピーで連続保持。
+            if (oldCap == 0) { UploadRenderScalars(store, cap); _needFullReupload = true; return; }
             EnsureArray(ref _rsA, cap);
-            for (int s = 0; s < cap; s++) _rsA[s] = oldCap == 0 ? new float3(store.densities[s], store.renderSpeeds[s], store.renderFoam[s]) : _newRenderScalars;
+            for (int s = 0; s < cap; s++) _rsA[s] = _newRenderScalars;
             _renderScalars.SetData(_rsA, 0, 0, cap);
-
-            if (oldCap == 0) { _needFullReupload = true; return; }
 
             // 本帧 pending（刚生成、尚未上传）的 slot 也会被拷上旧值，但紧接着的增量 ScatterSpawn 会用 store 的真实状态覆盖它们，
             // 所以不必像旧的回读方案那样跳过 pending（那条路径正是「凭空黑/透明粒子」的根因）。
@@ -628,6 +627,58 @@ namespace Fs.Liquid2D
             _cs.SetInt(_initRenderScalarsId, full ? 0 : 1);
             _cs.SetFloat(_time, ctx.Time);
             _cs.Dispatch(_kSpawn, Groups(n), 1, 1);
+        }
+
+        private void UploadRenderScalars(Liquid2DParticleStore store, int n)
+        {
+            EnsureArray(ref _rsA, n);
+            for (int s = 0; s < n; s++) _rsA[s] = new float3(store.densities[s], store.renderSpeeds[s], store.renderFoam[s]);
+            _renderScalars.SetData(_rsA, 0, 0, n);
+        }
+
+        /// <summary>
+        /// 还原快照时用：store 里的粒子已经整个换掉，马上整块传上去，连同画面要用的活动表，下一个物理步之前（包括暂停时）画面就是对的。
+        /// For restoring a snapshot: the particles in the store were replaced as a whole, so upload everything right away, including the active list rendering needs; the picture is then right before the next physics step, also while paused.
+        /// スナップショット復元用：store の粒子が丸ごと入れ替わったため、描画用の活動表も含めて即座に全体をアップロードする。次の物理ステップの前（一時停止中も）から正しく描画される。
+        /// </summary>
+        internal void LoadFromStore(Liquid2DParticleStore store, Unity.Collections.NativeArray<int> activeIndices, int count)
+        {
+            HandleCapacity(store);
+            int n = store.HighWater;
+            _positions.SetData(store.positions, 0, 0, n); _predicted.SetData(store.positions, 0, 0, n); _velocities.SetData(store.velocities, 0, 0, n);
+            _colors.SetData(store.colors, 0, 0, n); _colorsNext.SetData(store.colors, 0, 0, n); _lastMix.SetData(store.lastMixTime, 0, 0, n);
+            UploadRenderScalars(store, n);
+            UploadStaticAttributes(store, 0, n);
+            for (int s = 0; s < n; s++) _maxRadius = Mathf.Max(_maxRadius, store.radii[s]);
+            Ensure(ref _active, count, 4);
+            _active.SetData(activeIndices, 0, 0, count);
+            _needFullReupload = false;
+            _lastCount = count;
+            _previousCount = 0; // 上一步的位置是换掉之前的，这一帧不插值。 // The previous step's positions are from before the swap: no interpolation until the next step. // 前ステップの位置は入れ替え前のものなので補間しない。
+            _interpolated = false;
+            _killReqs.Clear(); // 路上的销毁标记说的是换掉之前的粒子。 // Kill flags in flight are about the particles from before the swap. // 未着の破棄フラグは入れ替え前の粒子のもの。
+        }
+
+        /// <summary>粒子数据已经在 GPU 上。为 false 时 store 里的就是最新的。 // The particle data is on the GPU. When false, the store holds the latest. // 粒子データが GPU 上にある。false なら store が最新。</summary>
+        internal bool HasState => _positions != null && !_needFullReupload;
+
+        /// <summary>
+        /// 为快照读出粒子现在的状态。默认发异步请求，主线程不等，几帧后由 <see cref="Liquid2DSnapshotCapture.TryComplete"/> 收；<paramref name="wait"/> 或设备不支持异步回读时当场读完。WebGPU 不能等，总是异步。
+        /// Reads the particles' current state for a snapshot. By default it issues async requests the main thread doesn't wait for, collected a few frames later by <see cref="Liquid2DSnapshotCapture.TryComplete"/>; with <paramref name="wait"/>, or on devices without async readback, it reads everything right here. WebGPU can't wait and is always asynchronous.
+        /// スナップショット用に粒子の現在の状態を読み出す。既定では非同期で要求し、数フレーム後に <see cref="Liquid2DSnapshotCapture.TryComplete"/> が受け取る。<paramref name="wait"/> または非対応の端末ではその場で読む。WebGPU は常に非同期。
+        /// </summary>
+        internal void ReadState(Liquid2DSnapshotCapture capture, int highWater, bool wait)
+        {
+            int n = Mathf.Min(highWater, _capacity); // 超出的 slot 都是还没上传的新粒子。 // Slots beyond are all new particles not uploaded yet. // 超えた slot はすべて未アップロードの新粒子。
+            if (_noSyncReadback || !wait && SystemInfo.supportsAsyncGPUReadback)
+            {
+                capture.WaitFor(AsyncGPUReadback.Request(_positions, n * 8, 0), AsyncGPUReadback.Request(_velocities, n * 8, 0),
+                    AsyncGPUReadback.Request(_colors, n * 16, 0), AsyncGPUReadback.Request(_renderScalars, n * 12, 0));
+                return;
+            }
+            EnsureArray(ref _pos, n); EnsureArray(ref _vel, n); EnsureArray(ref _col, n); EnsureArray(ref _rsA, n);
+            _positions.GetData(_pos, 0, 0, n); _velocities.GetData(_vel, 0, 0, n); _colors.GetData(_col, 0, 0, n); _renderScalars.GetData(_rsA, 0, 0, n);
+            capture.SetPositions(_pos); capture.SetVelocities(_vel); capture.SetColors(_col); capture.SetRenderScalars(_rsA);
         }
 
         // 上传 slot [lo,hi) 的静态属性。 // Upload static attributes of slots [lo,hi). // slot [lo,hi) の静的属性をアップロード。
@@ -1015,7 +1066,7 @@ namespace Fs.Liquid2D
         // 请求完成了没有。先调 Update()：不调的话，GPU 算完后还要再过一帧才看得到。满 3 帧还没完成（帧率极高，或 GPU 落后太多）才等它，保证结果最多晚 3 帧；WebGPU 不能等。
         // Whether a request is finished. Update() first: without it a finished request shows up one frame later. If it isn't done after 3 frames (extreme frame rates or a badly backed-up GPU), wait for it, so results are never more than 3 frames late; WebGPU cannot wait.
         // 要求が完了したか。先に Update() を呼ばないと GPU 完了後さらに 1 フレーム遅れて見える。3 フレーム経っても未完了なら待ち、遅れを最大 3 フレームに抑える（WebGPU は待てない）。
-        private static bool IsReady(AsyncGPUReadbackRequest request, int issuedFrame)
+        internal static bool IsReady(AsyncGPUReadbackRequest request, int issuedFrame)
         {
             if (!request.done && !_noSyncReadback)
             {

@@ -40,6 +40,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | CPU / GPU 双模式    | CPU 基于 Job System + Burst；GPU 使用 Compute Shader 数据常驻，规模更大。平台不支持时自动回退 CPU。 |
 | 丰富的流体材质      | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
 | 场景交互            | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器。 |
+| 初始流体与快照      | 一进场景就有任意形状的流体；整片流体可以拍快照、还原、写进存档。                                  |
 | 多色彩空间混色      | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
 | URP 2D / Universal / Render Graph | 支持 URP 2D Renderer 与 Universal Renderer。Unity 6 使用新的 Render Graph 框架；Unity 2022.3 改用旧的命令式 URP 管线，效果一致。 |
 | GPU Instance        | 使用 GPU Instance 方式渲染粒子，可一次渲染大量粒子。                                            |
@@ -126,13 +127,19 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - 摆动与移动：`swingAngleRange` / `swingSpeed`；`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 需要在一块区域内批量生成时可用 `Liquid2DRegionSpawner`。
 
+### 初始流体与快照
+- **一进场景就有的流体** `Liquid2DInitialParticles`：在 `Start` 里生成一份预先摆好的 `Liquid2DParticleAsset`，任意形状，按生成那一刻物体的位置、旋转、翻转摆放。做资产：进 Play，等流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`，退出 Play 后拖到 `Particles` 上。脚本可用 `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles`，相邻粒子隔 `Material.GetRestSpacing(目标密度)`。
+- **快照**：`Liquid2DSimulation.Instance.CaptureSnapshot(回调)` 拍下此刻的全部流体，`RestoreSnapshot(快照)` 还原，画面不闪。GPU 模式一般 1～3 帧后回调，主线程不等；在 `OnApplicationPause`、`OnApplicationQuit` 里存档请传 `waitForGpu: true`。读取失败时回调参数是 `null`。
+- **存档**：`snapshot.ToBytes()` 与 `Liquid2DParticleSnapshot.FromBytes(字节, 全部描述符)`。描述符按资产名字对应，不要重名、改名；数据损坏或来自更新版本时抛出 `System.IO.InvalidDataException`。
+- 快照只管流体，不管刚体、喷射器、随机数和求解参数。还原后以前的句柄全部失效；开着自动补充的 `Liquid2DRegionSpawner` 会重新补满，这种场景里请不要开自动补充；在 `Start` 里还原时，也不要开它的 `Spawn On Start`。
+
 ### 性能
 在场景中常驻对象上挂 `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`），它在 `Awake` 时应用全局求解参数：
 这些设置是**全局**的，会沿用到没有该组件的场景；一个场景只放一个自动应用的。
 - `Mode`：**建议使用 GPU（默认）**，粒子数据常驻 GPU，可达数万粒子；CPU 模式用于不支持 Compute Shader 的平台（会自动回退）或需要读取 CPU 端数据的调试。**低端手机、两三千个粒子以内先试 CPU 模式**，往往更快（Galaxy A05s，2,000 粒子：CPU 模式约 35 fps，GPU 模式约 29 fps）；粒子再多时要看机型（Galaxy A32，5,000 粒子：CPU 模式约 10.5 fps，GPU 模式约 28 fps）。
 - `GpuAsyncReadback`（默认关闭）：GPU 模式下，场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完；打开后不用等，代价是粒子进入销毁区域后、刚体受力都最多晚 3 帧。浮力会按刚体这期间的移动修正，浮体照样停得住。
 - 参考数据（测于 1.6.0 之前，1.7.0 没有重测；Win64 Player，i7-10700K + RTX 3080，1920×1080，静止粒子，3 轮中位数）：GPU 模式 2 万粒子约 1089 fps、16 万约 870 fps；CPU 模式 1 万约 337 fps、2 万约 129 fps，4 万约 15 fps（已触发 `MaxStepsPerFrame`，流体变慢动作）。实际帧率请以目标设备实测为准。WebGPU（实验性，Chrome）下 GPU 模式 16 万粒子仍保持 60 fps（浏览器上限）；Web 上 CPU 模式只能单线程，5,000 粒子约 7 fps。
-- ⚠ GPU 模式下 CPU 端数据是陈旧的：`GetPosition` / `GetVelocity` / `Store.GetColor` / 调试 Gizmos 读到旧值，`Store` 上的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` 写了不起作用。`Liquid2DSimulation` 上的 `Spawn` / `Despawn` / `ClearAll` / `IsAlive` 和改已有粒子的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` 照常可用。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。想知道一块区域里有多少流体，用 `Liquid2DSensor`，不用回读。
+- ⚠ GPU 模式下 CPU 端数据是陈旧的：`GetPosition` / `GetVelocity` / `Store.GetColor` / 调试 Gizmos 读到旧值，`Store` 上的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` 写了不起作用。`Liquid2DSimulation` 上的 `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` 和改已有粒子的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` 照常可用。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。想知道一块区域里有多少流体，用 `Liquid2DSensor`，不用回读。
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
 - `ClearOnSceneLoad`（默认开启）：以 Single 模式加载场景时清空上一个场景的粒子，Additive 加载不清空。在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
 - `MaxStepsPerFrame`（默认 3）：每个渲染帧最多求解几个物理步，超出的跳过，过载时流体变慢动作而不是卡死；0 不限。
@@ -167,6 +174,7 @@ With its rich set of configuration parameters, you can freely create water, lava
 | CPU / GPU dual mode   | CPU is based on the Job System + Burst; GPU uses Compute Shaders with resident data for larger scale. Automatically falls back to CPU when unsupported. |
 | Rich fluid materials  | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
 | Scene interaction     | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors. |
+| Initial fluid and snapshots | Fluid of any shape that is there from the start; capture all the fluid, restore it and write it into save files. |
 | Multi color-space mixing | Fluids of different colors mix when they meet, with three algorithms: Oklab / RYB / LinearRgb.          |
 | URP 2D / Universal / Render Graph | Works with the URP 2D Renderer and the Universal Renderer. Unity 6 uses the new Render Graph framework; Unity 2022.3 uses the classic imperative URP pipeline, with the same result. |
 | GPU Instancing        | Particles are rendered with GPU Instancing, drawing large numbers of particles in one pass.                    |
@@ -253,13 +261,19 @@ A descriptor defines one type of particle:
 - Swing and movement: `swingAngleRange` / `swingSpeed`; `moveEnabled`, `moveMode` (`Once` / `Loop` / `PingPong`), `moveSpeed`, `waypoints`.
 - Use `Liquid2DRegionSpawner` to fill an area in bulk.
 
+### Initial fluid and snapshots
+- **Fluid that is there from the start** `Liquid2DInitialParticles`: in `Start`, spawns a `Liquid2DParticleAsset` laid out in advance, in any shape, placed by the object's position, rotation and mirroring at that moment. To make an asset, enter Play mode, let the fluid settle the way you want it, click `Save Current Liquid as Asset…` in the component's Inspector, and drag it onto `Particles` after leaving Play mode. From scripts, use `Spawn()`, `Clear()` and `Liquid2DParticleAsset.SetParticles`, with neighbors `Material.GetRestSpacing(targetDensity)` apart.
+- **Snapshots**: `Liquid2DSimulation.Instance.CaptureSnapshot(callback)` captures all the fluid as it is now and `RestoreSnapshot(snapshot)` brings it back without flickering. In GPU mode the callback usually comes 1 to 3 frames later without the main thread waiting; pass `waitForGpu: true` when saving in `OnApplicationPause` or `OnApplicationQuit`. The callback gets `null` if the data couldn't be read.
+- **Save games**: `snapshot.ToBytes()` and `Liquid2DParticleSnapshot.FromBytes(bytes, allDescriptors)`. Descriptors are matched by asset name, so don't reuse or change names; damaged data or data from a newer version throws `System.IO.InvalidDataException`.
+- A snapshot holds the fluid only, not rigidbodies, spawners, random numbers or solver parameters. After a restore all earlier handles are stale, and a `Liquid2DRegionSpawner` with auto-refill on fills up again, so leave auto-refill off in such scenes, and `Spawn On Start` too if you restore in `Start`.
+
 ### Performance
 Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a persistent scene object; it applies the global solver settings on `Awake`:
 These settings are **global** and carry over to scenes without the component; keep one auto-applying one per scene.
 - `Mode`: **GPU (default) is recommended** — particle data stays on the GPU and scales to tens of thousands of particles. Use CPU on platforms without Compute Shaders (automatic fallback) or when debugging CPU-side data. **On entry-level phones with up to two or three thousand particles, try CPU mode first**; it is often faster (Galaxy A05s, 2,000 particles: about 35 fps in CPU mode, 29 fps in GPU mode). Beyond that it depends on the phone (Galaxy A32, 5,000 particles: about 10.5 fps in CPU mode, 28 fps in GPU mode).
 - `GpuAsyncReadback` (off by default): in GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. When on, it doesn't wait; in return, particles vanish up to 3 frames after entering a dead zone and rigidbody forces are up to 3 frames old. Buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest.
 - Reference numbers (measured before 1.6.0, not repeated on 1.7.0; Win64 Player, i7-10700K + RTX 3080, 1920×1080, resting particles, median of 3 runs): GPU mode about 1089 fps at 20k particles and 870 fps at 160k; CPU mode about 337 fps at 10k, 129 fps at 20k, and 15 fps at 40k (`MaxStepsPerFrame` kicks in and the fluid moves in slow motion). Measure on your target device. On WebGPU (experimental, Chrome) GPU mode holds the browser's 60 fps cap at 160k particles; CPU mode is single-threaded on the web and drops to about 7 fps at 5,000 particles.
-- ⚠ In GPU mode the CPU-side data is stale: `GetPosition` / `GetVelocity` / `Store.GetColor` / debug gizmos return old values, and `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` on `Store` have no effect. On `Liquid2DSimulation`, `Spawn` / `Despawn` / `ClearAll` / `IsAlive` and, to change existing particles, `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` work as usual. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected. To know how much fluid is in an area, use `Liquid2DSensor`; it needs no readback.
+- ⚠ In GPU mode the CPU-side data is stale: `GetPosition` / `GetVelocity` / `Store.GetColor` / debug gizmos return old values, and `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` on `Store` have no effect. On `Liquid2DSimulation`, `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` and, to change existing particles, `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` work as usual. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected. To know how much fluid is in an area, use `Liquid2DSensor`; it needs no readback.
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
 - `ClearOnSceneLoad` (on by default): loading a scene in Single mode clears the previous scene's particles; Additive loads keep them. Particles spawned in the new scene's `Awake` / `OnEnable` are cleared too, so spawn them in `Start`.
 - `MaxStepsPerFrame` (default 3): max physics steps solved per rendered frame; extra steps are skipped so an overloaded fluid slows down instead of freezing. 0 = unlimited.
@@ -294,6 +308,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | CPU / GPU 両モード    | CPU は Job System + Burst ベース。GPU は Compute Shader でデータを常駐させ、より大規模に対応。非対応時は自動で CPU にフォールバック。 |
 | 豊富な流体マテリアル  | 粘性・表面張力・摩擦・反発・重力スケール・浮力密度などを設定可能。水 / マグマ / 泡 / 砂のプリセットを内蔵。 |
 | シーンインタラクション | 自社製コライダーによる流体ブロック、双方向の剛体カップリング（押し流し / 浮力）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収、流体センサー。 |
+| 初期流体とスナップショット | シーン開始時から任意の形の流体を配置。流体全体を取得・復元し、セーブデータに書き込めます。 |
 | 複数色空間での混色    | 異なる色の流体が出会うと混色。Oklab / RYB / LinearRgb の 3 種類に対応。                          |
 | URP 2D / Universal / Render Graph | URP 2D Renderer と Universal Renderer に対応。Unity 6 は新しい Render Graph、Unity 2022.3 は従来の命令型 URP パイプラインで実装しますが、表現は同じです。 |
 | GPU Instance          | GPU Instance 方式でパーティクルを描画し、一度に大量のパーティクルを描画。                        |
@@ -380,13 +395,19 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - スイングと移動：`swingAngleRange` / `swingSpeed`、`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 範囲内にまとめて生成するには `Liquid2DRegionSpawner` を使います。
 
+### 初期流体とスナップショット
+- **シーン開始時からある流体** `Liquid2DInitialParticles`：あらかじめ配置した任意の形の `Liquid2DParticleAsset` を `Start` で生成し、その時点のオブジェクトの位置・回転・反転に従って配置します。アセットの作り方：Play に入り、流体が望みの状態になったらコンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックし、Play 終了後に `Particles` へドラッグします。スクリプトからは `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles` が使えます（隣り合うパーティクルは `Material.GetRestSpacing(目標密度)` だけ離す）。
+- **スナップショット**：`Liquid2DSimulation.Instance.CaptureSnapshot(コールバック)` でこの瞬間の全流体を取得し、`RestoreSnapshot(スナップショット)` でちらつきなく復元します。GPU モードでは通常 1～3 フレーム後にコールバックされ、メインスレッドは待ちません。`OnApplicationPause` や `OnApplicationQuit` でのセーブでは `waitForGpu: true` を渡してください。読み取りに失敗すると `null` が渡されます。
+- **セーブデータ**：`snapshot.ToBytes()` と `Liquid2DParticleSnapshot.FromBytes(バイト列, 全ディスクリプタ)`。ディスクリプタはアセット名で対応付けるため、名前の重複や改名は避けてください。破損したデータや、より新しい版のデータでは `System.IO.InvalidDataException` が発生します。
+- スナップショットに含まれるのは流体だけで、剛体・スポナー・乱数・ソルバーのパラメータは含まれません。復元後、以前のハンドルはすべて無効です。自動補充がオンの `Liquid2DRegionSpawner` は補充し直すため、そのようなシーンでは自動補充を、`Start` で復元する場合は `Spawn On Start` もオフにしておいてください。
+
 ### パフォーマンス
 シーンの常駐オブジェクトに `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`）を付けると、`Awake` で全体のソルバー設定を適用します。
 これらの設定は**グローバル**で、このコンポーネントのないシーンにも引き継がれます。自動適用するものはシーンに 1 つにしてください。
 - `Mode`：**GPU（既定）を推奨**。パーティクルデータを GPU に常駐させ、数万規模まで扱えます。CPU は Compute Shader 非対応のプラットフォーム（自動フォールバック）や CPU 側データのデバッグ用です。**エントリークラスのスマートフォンで 2,000～3,000 パーティクルまでなら、まず CPU モードを試してください**。そのほうが速いことがよくあります（Galaxy A05s、2,000 パーティクル：CPU モード約 35 fps、GPU モード約 29 fps）。それ以上は機種によります（Galaxy A32、5,000 パーティクル：CPU モード約 10.5 fps、GPU モード約 28 fps）。
 - `GpuAsyncReadback`（既定オフ）：GPU モードでは、シーンにデッドゾーンや動的リジッドボディがあると、メインスレッドが物理ステップごとに GPU の完了を待ちます。オンにすると待たなくなりますが、パーティクルがデッドゾーンに入ってから消えるまでと、リジッドボディが受ける力が、最大 3 フレーム遅れます。浮力はその間のリジッドボディの移動量で補正されるため、浮体はきちんと静止します。
 - 参考値（1.6.0 より前の計測で、1.7.0 では再計測していません。Win64 Player、i7-10700K + RTX 3080、1920×1080、静止パーティクル、3 回の中央値）：GPU モードは 2 万で約 1089 fps、16 万で約 870 fps。CPU モードは 1 万で約 337 fps、2 万で約 129 fps、4 万で約 15 fps（`MaxStepsPerFrame` が働き、流体はスローモーションになります）。実際のフレームレートはターゲット機種で計測してください。WebGPU（実験的、Chrome）では GPU モードが 16 万パーティクルでもブラウザ上限の 60 fps を保ちます。Web の CPU モードはシングルスレッドのため、5,000 パーティクルで約 7 fps です。
-- ⚠ GPU モードでは CPU 側データが古く、`GetPosition` / `GetVelocity` / `Store.GetColor` / デバッグギズモは古い値になり、`Store` の `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` は効果がありません。`Liquid2DSimulation` の `Spawn` / `Despawn` / `ClearAll` / `IsAlive` と、既存の粒子を変更する `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` は通常どおり使えます。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。領域内の流体の量を知るには `Liquid2DSensor` を使ってください（リードバックは不要）。
+- ⚠ GPU モードでは CPU 側データが古く、`GetPosition` / `GetVelocity` / `Store.GetColor` / デバッグギズモは古い値になり、`Store` の `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` は効果がありません。`Liquid2DSimulation` の `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` と、既存の粒子を変更する `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` は通常どおり使えます。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。領域内の流体の量を知るには `Liquid2DSensor` を使ってください（リードバックは不要）。
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
 - `ClearOnSceneLoad`（既定オン）：Single モードでシーンをロードすると前のシーンのパーティクルをクリアし、Additive ロードでは保持します。新シーンの `Awake` / `OnEnable` で生成したパーティクルも消えるため、`Start` で生成してください。
 - `MaxStepsPerFrame`（既定 3）：1 描画フレームあたりに解く物理ステップの上限。超過分はスキップし、過負荷時は止まらずスローモーションになります。0 で無制限。
