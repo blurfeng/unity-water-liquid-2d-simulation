@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace Fs.Liquid2D
 {
@@ -22,6 +24,8 @@ namespace Fs.Liquid2D
         EdgeChain = 4,
         /// <summary>内边界盒（粒子不能逃出，推粒子到内侧）。 // Bounds box (particles cannot escape; pushes particles inward). // 境界ボックス（粒子が脱出不可、内側へ押し戻す）。</summary>
         BoundsBox = 5,
+        /// <summary>实心区域，可以凹、带洞、分成几块（粒子推到外侧）。只由 <see cref="Liquid2DUnityCollider"/> 生成，顶点的排列见 <see cref="Liquid2DColliderMath"/>.AddSolid。 // Solid region that may be concave, have holes or consist of several parts (pushes particles outward). Made only by <see cref="Liquid2DUnityCollider"/>; for the layout of its vertices see <see cref="Liquid2DColliderMath"/>.AddSolid. // 中実領域。凹・穴あり・複数部分も可（粒子を外へ押す）。<see cref="Liquid2DUnityCollider"/> だけが生成し、頂点の並びは <see cref="Liquid2DColliderMath"/>.AddSolid を参照。</summary>
+        Solid = 6,
     }
 
     /// <summary>
@@ -43,7 +47,7 @@ namespace Fs.Liquid2D
         /// <summary>旋转（弧度）。 // Rotation (radians). // 回転（ラジアン）。</summary>
         public float Rotation;
 
-        /// <summary>圆/胶囊半径。 // Circle/capsule radius. // 円/カプセル半径。</summary>
+        /// <summary>圆/胶囊半径；多边形/边链的外扩半径（0 = 不外扩）。 // Circle/capsule radius; expansion radius of a polygon/edge chain (0 = none). // 円/カプセル半径。多角形/エッジでは拡張半径（0 = なし）。</summary>
         public float Radius;
 
         /// <summary>多边形/边链顶点在共享数组的起始索引。 // Start index of polygon/edge vertices in the shared array. // 多角形/エッジ頂点の共有配列内開始インデックス。</summary>
@@ -121,6 +125,53 @@ namespace Fs.Liquid2D
         /// コライダー線速度（ワールド空間）。<see cref="Liquid2DCollider.ComputeVelocity"/> が毎フレーム計算。水没モードで流体排除の判定に使用。
         /// </summary>
         public float2 Velocity;
+
+        /// <summary>
+        /// 世界包围盒（已留余量），求解器先比它再细算。由 <see cref="Liquid2DColliderRegistry"/> 每步填写，写在这里的值会被覆盖。
+        /// World bounding box (with a small margin) that the solvers test first. Written every step by <see cref="Liquid2DColliderRegistry"/>; values set elsewhere are overwritten.
+        /// ワールド境界ボックス（余白込み）。ソルバーが最初に判定する。<see cref="Liquid2DColliderRegistry"/> が毎ステップ書き込む。
+        /// </summary>
+        public float2 BoundsLower;
+        /// <inheritdoc cref="BoundsLower"/>
+        public float2 BoundsUpper;
+
+        /// <summary>
+        /// 边链超过 16 段时，每 16 段有一个小包围盒。这里是它们在共享顶点数组里的起始下标（下界、上界各占一个 float2），0 = 没有。由 <see cref="Liquid2DColliderRegistry"/> 填写。
+        /// An edge chain of more than 16 segments has a small bounding box per 16 of them. This is where they start in the shared points array (lower and upper corner), 0 = none. Written by <see cref="Liquid2DColliderRegistry"/>.
+        /// 16 本を超えるエッジチェーンは 16 本ごとに小境界ボックスを持つ。共有頂点配列内の開始インデックス（下限と上限）。0 = なし。<see cref="Liquid2DColliderRegistry"/> が書き込む。
+        /// </summary>
+        public int EdgeBlockStart;
+
+        /// <summary>Unity 物理形状对应的形状类型。 // The shape type matching a Unity physics shape. // Unity の物理形状に対応する形状タイプ。</summary>
+        internal static Liquid2DColliderShape ShapeOf(PhysicsShapeType2D type) => type switch
+        {
+            PhysicsShapeType2D.Circle => Liquid2DColliderShape.Circle,
+            PhysicsShapeType2D.Capsule => Liquid2DColliderShape.Capsule,
+            PhysicsShapeType2D.Polygon => Liquid2DColliderShape.Polygon,
+            _ => Liquid2DColliderShape.EdgeChain,
+        };
+
+        /// <summary>
+        /// 由世界坐标的顶点写成碰撞体描述。顶点先加在 <paramref name="points"/> 末尾（从 <paramref name="start"/> 起）；圆（1 个顶点）和胶囊（2 个）换算成中心、半长和角度，它们的顶点随后移除。
+        /// Describes a shape by its world-space vertices, which must already be at the end of <paramref name="points"/> (from <paramref name="start"/>). Circles (1 vertex) and capsules (2) are turned into center, half-length and angle, and their vertices removed again.
+        /// ワールド座標の頂点からコライダー記述を作る。頂点は <paramref name="points"/> の末尾（<paramref name="start"/> 以降）に追加しておく。円（1 頂点）とカプセル（2 頂点）は中心・半長・角度に換算し、頂点は取り除く。
+        /// </summary>
+        internal static Liquid2DColliderData FromVertices(Liquid2DColliderShape shape, float radius, List<float2> points, int start)
+        {
+            var data = new Liquid2DColliderData { Shape = shape, Radius = radius };
+            if (shape == Liquid2DColliderShape.Circle || shape == Liquid2DColliderShape.Capsule)
+            {
+                float2 a = points[start], b = points[points.Count - 1], dir = b - a;
+                data.Center = (a + b) * 0.5f;
+                data.Size = new float2(math.length(dir) * 0.5f, 0f);
+                data.Rotation = math.atan2(dir.y, dir.x);
+                points.RemoveRange(start, points.Count - start);
+                return data;
+            }
+            data.PointStart = start;
+            data.PointCount = points.Count - start;
+            return data;
+        }
     }
 
     /// <summary>

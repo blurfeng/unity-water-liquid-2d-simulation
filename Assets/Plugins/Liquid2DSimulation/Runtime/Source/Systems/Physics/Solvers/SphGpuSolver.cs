@@ -224,7 +224,7 @@ namespace Fs.Liquid2D
         private float2[] _pos, _vel; private float4[] _col; private float[] _lastMixA;
         private float3[] _rsA; // 渲染平滑标量的上传与回读暂存 float3 (x=密度, y=速度, z=泡沫F)。 // Scratch for uploading and reading back the RenderScalars (float3). // アップロード・回読用。
         private static readonly float3 _newRenderScalars = new float3(-1f, -1f, 0f); // 新粒子的渲染平滑标量（哨兵）。 // Render scalars of a new particle (sentinel). // 新粒子の値（哨兵）。
-        private Liquid2DGpuCollider[] _colA; private Liquid2DGpuMixData[] _mixA; private float2[] _pointsA;
+        private Liquid2DGpuCollider[] _colA; private Liquid2DGpuMixData[] _mixA;
         private Liquid2DGpuForceField[] _ffA;
         private Liquid2DGpuDeadZone[] _dzA; private float2[] _dzPointsA; private int[] _killA;
         private int[] _accumA;
@@ -683,7 +683,7 @@ namespace Fs.Liquid2D
             Ensure(ref _renderGradientKBuf, numTypes, 4);
             Ensure(ref _renderDynamicFoamParamsBuf, numTypes, 40); // DynamicFoamParams：8 float + 2 int = 40 bytes（与 Liquid2DDynamicFoamParams / compute struct 对齐）。 // 10×4 = 40 bytes. // 40 バイト。
             Ensure(ref _renderPersistenceLutBuf, numTypes * Liquid2DParticleRenderSettings.PersistenceCurveLutSize, 4); // 持久度曲线 LUT：numTypes×LutSize 个 float。 // per-type persistence-curve LUT floats. // 持続度カーブ LUT。
-            Ensure(ref _colliders, Mathf.Max(1, numColliders), 88); Ensure(ref _points, Mathf.Max(1, numPoints), 8);
+            Ensure(ref _colliders, Mathf.Max(1, numColliders), 108); Ensure(ref _points, Mathf.Max(1, numPoints), 8);
             Ensure(ref _bodyAccum, numBodies * _accumStride, 4);
             Ensure(ref _forceFields, Mathf.Max(1, numForceFields), 44);
         }
@@ -724,12 +724,8 @@ namespace Fs.Liquid2D
                 EnsureArray(ref _colA, numColliders);
                 for (int i = 0; i < numColliders; i++) _colA[i] = Liquid2DGpuCollider.From(ctx.Colliders.Colliders[i]);
                 _colliders.SetData(_colA, 0, 0, numColliders);
+                _points.SetData(ctx.Colliders.Points, 0, 0, numPoints); // 直接从 NativeArray 上传，免逐个拷贝。 // Upload straight from the NativeArray, no element-wise copy. // NativeArray から直接。
             }
-
-            EnsureArray(ref _pointsA, numPoints);
-            int pN = ctx.Colliders.IsCreated ? ctx.Colliders.Points.Length : 0;
-            for (int i = 0; i < numPoints; i++) _pointsA[i] = i < pN ? ctx.Colliders.Points[i] : float2.zero;
-            _points.SetData(_pointsA, 0, 0, numPoints);
 
             if (numForceFields > 0)
             {

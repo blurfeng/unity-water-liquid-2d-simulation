@@ -64,6 +64,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
   - [Mix Colors 混合颜色](#mix-colors-混合颜色)
 - [🧱 场景碰撞与阻挡](#-场景碰撞与阻挡)
   - [Liquid2DCollider 碰撞器](#liquid2dcollider-碰撞器)
+  - [直接使用 Unity 的碰撞器](#直接使用-unity-的碰撞器)
   - [碰撞器交互模式（Push 推离 / Submerge 淹没）](#碰撞器交互模式push-推离--submerge-淹没)
 - [🤝 两路耦合（流体 ↔ 刚体）](#-两路耦合流体--刚体)
   - [Liquid2DRigidbodyBridge 桥接组件](#liquid2drigidbodybridge-桥接组件)
@@ -452,7 +453,7 @@ Gradient 模式下，`Gradient Source` 决定用哪个物理标量 `t`（0→1�
 > - `LinearRgb`：线性 RGB 算术平均（蓝 + 黄 = 灰）。
 
 ## 🧱 场景碰撞与阻挡
-新系统使用**自研的碰撞器**让场景物体阻挡流体流动，取代了原来的 Unity `Collider2D`。
+新系统使用**自研的碰撞器**让场景物体阻挡流体流动，取代了原来的 Unity `Collider2D`。物体上已经有 `Collider2D` 的，加一个组件就能直接拿来用，见 [直接使用 Unity 的碰撞器](#直接使用-unity-的碰撞器)。
 
 ### Liquid2DCollider 碰撞器
 在挡板、管道、容器、地形等需要阻挡流体的物体上，添加对应的碰撞器组件即可（菜单 `Liquid 2D/Colliders/...`）：
@@ -469,6 +470,22 @@ Gradient 模式下，`Gradient Source` 决定用哪个物理标量 `t`（0→1�
 > 每个碰撞器都有一个可选的 `nameTag` 列表：留空时作用于**全部**粒子；填写后**只阻挡命中列表中任一标签的粒子组**（可配置多个标签，命中其一即生效）。  
 > 这让你可以做出「某些流体能穿过某些物体」之类的效果。  
 > 注：受 `int` 位掩码所限，全局不同 `nameTag` 数量上限为 32，超出的标签会被忽略并打印一次警告。
+
+### 直接使用 Unity 的碰撞器
+物体上已经有 Unity 的 `Collider2D` 时，不用再配一遍形状：在**同一个物体**上添加 `Liquid2DUnityCollider`（菜单 `Liquid 2D/Colliders/Liquid 2D Unity Collider`），流体就会贴着 Unity 的轮廓流动。
+- Box、Circle、Capsule、Polygon、Edge、Composite、Tilemap、Custom 八种都支持。物体上有几个就用几个，`Offset`、缩放和 `Edge Radius` 都算在内。
+- 运行时改了形状（改尺寸、`Tilemap.SetTile`、换图片）会自动跟上，不用手动刷新。
+- 触发器、禁用的碰撞器、`Rigidbody2D` 没有勾选 `Simulated` 的碰撞器不挡流体；不读子物体。
+- 不看 Unity 的 Layer 碰撞矩阵和 Effector（如单向平台）。要让某种流体穿过去，用碰撞器的 `nameTag` 列表。
+- 物体上没有 `Collider2D` 时，改用 `SpriteRenderer` 图片的物理形状（Sprite Editor 里的 `Custom Physics Shape`），支持 `Flip`、`Sliced` 和 `Tiled`。图片隐藏时也照样挡，不想挡就关掉本组件。
+
+> [!TIP]
+> Tilemap 请配合 `CompositeCollider2D` 使用：
+> 1. 加上 `CompositeCollider2D`，把 `Geometry Type` 改成 `Polygons`；一起自动加上的 `Rigidbody2D` 改成 `Static`，否则地形会掉下去。
+> 2. 让 `TilemapCollider2D` 并进去：Unity 6 把 `Composite Operation` 设为 `Merge`，2022.3 勾选 `Used By Composite`。
+> 3. 把 `Liquid2DUnityCollider` 加在 `CompositeCollider2D` 所在的物体上。
+>
+> 默认的 `Outlines` 只有一圈没有厚度的边，里面是空的，很快的流体可能穿过去。不加 `CompositeCollider2D` 也能用，但格子多时每改一格都会卡顿，瓦片的形状互相重叠时流体可能陷在里面。
 
 ### 碰撞器交互模式（Push 推离 / Submerge 淹没）
 每个碰撞器都可以通过 `Collider Mode` 字段在两种交互模式之间切换，决定流体粒子与它相遇时的行为：

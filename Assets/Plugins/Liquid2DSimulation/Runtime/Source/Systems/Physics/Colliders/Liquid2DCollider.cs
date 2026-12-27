@@ -245,6 +245,12 @@ namespace Fs.Liquid2D
 
         internal PoseFix PhysicsPose => ReadsDrawnPose ? new PoseFix(_body) : default;
 
+        // 填形状前要先 Physics2D.SyncTransforms()：要读物理位置的都要。 // Needs Physics2D.SyncTransforms() before filling: true for whatever reads physics poses. // 形状を書き込む前に Physics2D.SyncTransforms() が必要か（物理姿勢を読むもの）。
+        internal virtual bool NeedsTransformSync => ReadsDrawnPose;
+
+        // FillAll 写的已经是物理位置（直接取自 Unity 的物理形状），不用再从画面位置换算。 // FillAll already writes physics poses (taken straight from Unity's physics shapes), so no correction from the drawn pose. // FillAll が既に物理姿勢を書き込む（描画姿勢からの変換は不要）。
+        internal virtual bool FillsPhysicsPose => false;
+
         protected float2 WorldCenter => new float2(CachedTransform.position.x, CachedTransform.position.y);
     }
 }

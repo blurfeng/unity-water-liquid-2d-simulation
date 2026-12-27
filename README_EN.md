@@ -64,6 +64,7 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
   - [Mix Colors](#mix-colors)
 - [🧱 Scene Collision and Blocking](#-scene-collision-and-blocking)
   - [Liquid2DCollider](#liquid2dcollider)
+  - [Using Unity's Colliders Directly](#using-unitys-colliders-directly)
   - [Collider Interaction Mode (Push / Submerge)](#collider-interaction-mode-push--submerge)
 - [🤝 Two-Way Coupling (Fluid ↔ Rigidbody)](#-two-way-coupling-fluid--rigidbody)
   - [Liquid2DRigidbodyBridge Component](#liquid2drigidbodybridge-component)
@@ -452,7 +453,7 @@ Depending on the configuration, you can control the mixing speed and other behav
 > - `LinearRgb`: Linear RGB arithmetic mean (blue + yellow = gray).
 
 ## 🧱 Scene Collision and Blocking
-The new system uses **custom colliders** to let scene objects block the fluid's flow, replacing the original Unity `Collider2D`.
+The new system uses **custom colliders** to let scene objects block the fluid's flow, replacing the original Unity `Collider2D`. Objects that already have a `Collider2D` need just one extra component; see [Using Unity's Colliders Directly](#using-unitys-colliders-directly).
 
 ### Liquid2DCollider
 On objects that need to block fluid, such as baffles, pipes, containers, and terrain, simply add the corresponding collider component (menu `Liquid 2D/Colliders/...`):
@@ -469,6 +470,22 @@ Additionally, `Liquid2DEdgeCollider` / `Liquid2DCustomCollider` / `Liquid2DMeshC
 > Each collider has an optional list of `nameTag`s: when left empty it applies to **all** particles; when filled in it **only blocks particle groups matching ANY tag in the list** (multiple tags allowed; matching any one applies).  
 > This lets you create effects like "certain fluids can pass through certain objects."  
 > Note: limited by the `int` bitmask, the number of distinct `nameTag`s globally is capped at 32; tags beyond that are ignored and log a one-time warning.
+
+### Using Unity's Colliders Directly
+If an object already has a Unity `Collider2D`, there is no need to set up its shape again: add `Liquid2DUnityCollider` (menu `Liquid 2D/Colliders/Liquid 2D Unity Collider`) to **the same object**, and the fluid follows Unity's outline.
+- All eight types work: Box, Circle, Capsule, Polygon, Edge, Composite, Tilemap and Custom. Every collider on the object counts, with its `Offset`, scale and `Edge Radius`.
+- Shapes changed at runtime (sizes, `Tilemap.SetTile`, another sprite) are picked up automatically; there is nothing to refresh by hand.
+- Triggers, disabled colliders and colliders on a `Rigidbody2D` with `Simulated` off do not block the fluid. Child objects are not read.
+- Unity's layer collision matrix and Effectors (such as one-way platforms) are ignored. To let a certain fluid pass through, use the collider's `nameTag` list.
+- On an object without a `Collider2D`, the physics shape of the `SpriteRenderer`'s sprite is used (`Custom Physics Shape` in the Sprite Editor), including `Flip`, `Sliced` and `Tiled`. It blocks the fluid even while the sprite is hidden; disable this component if it should not.
+
+> [!TIP]
+> Use a Tilemap together with a `CompositeCollider2D`:
+> 1. Add a `CompositeCollider2D` and set its `Geometry Type` to `Polygons`. Set the `Rigidbody2D` that is added along with it to `Static`, or the terrain falls.
+> 2. Merge the `TilemapCollider2D` into it: in Unity 6 set `Composite Operation` to `Merge`, in 2022.3 tick `Used By Composite`.
+> 3. Put `Liquid2DUnityCollider` on the object that has the `CompositeCollider2D`.
+>
+> The default, `Outlines`, is only an edge with no thickness around empty space, so very fast fluid can get through it. A Tilemap without a `CompositeCollider2D` works too, but with many tiles every change to a tile causes a hitch, and fluid can get stuck inside where the shapes of tiles overlap.
 
 ### Collider Interaction Mode (Push / Submerge)
 Every collider can switch between two interaction modes via the `Collider Mode` field, which decides how fluid particles behave when they meet it:

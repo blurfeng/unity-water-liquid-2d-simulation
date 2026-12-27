@@ -629,6 +629,8 @@ namespace Fs.Liquid2D
                     // Submerge は探知半径を pr+band（band=1.5×粒子半径）に膨張し、外側の殻層と内部被覆を区別。Push は実半径。
                     float band = pr * 1.5f;
                     float queryR = col.ColliderMode == 0 ? pr : pr + band;
+                    // 先比包围盒，碰不到的不用细算。 // Bounding box first: skip whatever is out of reach. // 先に境界ボックスで判定し、届かないものは飛ばす。
+                    if (any(p < col.BoundsLower - queryR) || any(p > col.BoundsUpper + queryR)) continue;
                     if (!Liquid2DColliderMath.Project(col, Points, p, queryR, out float2 corr, out float2 n)) continue;
 
                     // 密度门控因子：仅 Submerge。只对属于真正水体的粒子（高 SPH 密度）施力 + 计入刚体力——孤立低密度水滴 → df≈0 →

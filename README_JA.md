@@ -64,6 +64,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
   - [Mix Colors 色の混合](#mix-colors-色の混合)
 - [🧱 シーンの衝突とブロック](#-シーンの衝突とブロック)
   - [Liquid2DCollider コライダー](#liquid2dcollider-コライダー)
+  - [Unity のコライダーをそのまま使う](#unity-のコライダーをそのまま使う)
   - [コライダーの相互作用モード（Push / Submerge）](#コライダーの相互作用モードpush--submerge)
 - [🤝 双方向カップリング（流体 ↔ 剛体）](#-双方向カップリング流体--剛体)
   - [Liquid2DRigidbodyBridge ブリッジコンポーネント](#liquid2drigidbodybridge-ブリッジコンポーネント)
@@ -452,7 +453,7 @@ Gradient モードでは、`Gradient Source` がどの物理スカラー `t`（0
 > - `LinearRgb`：線形 RGB の算術平均（青 + 黄 = 灰）。
 
 ## 🧱 シーンの衝突とブロック
-新システムは**自社開発のコライダー**を使い、シーンのオブジェクトが流体の流れをブロックできるようにし、従来の Unity `Collider2D` を置き換えます。
+新システムは**自社開発のコライダー**を使い、シーンのオブジェクトが流体の流れをブロックできるようにし、従来の Unity `Collider2D` を置き換えます。すでに `Collider2D` があるオブジェクトは、コンポーネントを 1 つ追加するだけでそのまま使えます（[Unity のコライダーをそのまま使う](#unity-のコライダーをそのまま使う)）。
 
 ### Liquid2DCollider コライダー
 隔壁・パイプ・容器・地形など、流体をブロックする必要があるオブジェクトには、対応するコライダーコンポーネントを追加するだけです（メニュー `Liquid 2D/Colliders/...`）。
@@ -469,6 +470,22 @@ Gradient モードでは、`Gradient Source` がどの物理スカラー `t`（0
 > 各コライダーには任意の `nameTag` リストがあります。空欄のときは**すべて**のパーティクルに作用し、入力すると**リスト内のいずれかのタグに一致するパーティクルグループのみ**をブロックします（複数タグ可、いずれか一致で作用）。  
 > これにより「特定の流体は特定のオブジェクトを通り抜けられる」といった効果を作れます。  
 > 注：`int` ビットマスクの制約により、グローバルで異なる `nameTag` の数は最大 32 個です。超過したタグは無視され、一度だけ警告が出力されます。
+
+### Unity のコライダーをそのまま使う
+オブジェクトに Unity の `Collider2D` がすでにある場合、形状を設定し直す必要はありません。**同じオブジェクト**に `Liquid2DUnityCollider`（メニュー `Liquid 2D/Colliders/Liquid 2D Unity Collider`）を追加すると、流体は Unity の輪郭に沿って流れます。
+- Box、Circle、Capsule、Polygon、Edge、Composite、Tilemap、Custom の 8 種類すべてに対応しています。オブジェクト上のコライダーはすべて有効で、`Offset`、スケール、`Edge Radius` も反映されます。
+- 実行時の形状変更（サイズ、`Tilemap.SetTile`、スプライトの差し替え）には自動で追従します。手動の更新は不要です。
+- トリガー、無効なコライダー、`Simulated` がオフの `Rigidbody2D` に属するコライダーは流体を止めません。子オブジェクトは対象外です。
+- Unity のレイヤー衝突マトリックスと Effector（一方通行の足場など）は無視されます。特定の流体だけを通したい場合は、コライダーの `nameTag` リストを使ってください。
+- `Collider2D` がないオブジェクトでは、`SpriteRenderer` のスプライトの物理形状（Sprite Editor の `Custom Physics Shape`）を使います。`Flip`、`Sliced`、`Tiled` にも対応しています。スプライトが非表示でも流体を止めるため、止めたくない場合は本コンポーネントを無効にしてください。
+
+> [!TIP]
+> Tilemap は `CompositeCollider2D` と組み合わせてください。
+> 1. `CompositeCollider2D` を追加し、`Geometry Type` を `Polygons` に変更します。同時に追加される `Rigidbody2D` は `Static` にしてください（そのままだと地形が落下します）。
+> 2. `TilemapCollider2D` を統合します。Unity 6 では `Composite Operation` を `Merge` に、2022.3 では `Used By Composite` をオンにします。
+> 3. `Liquid2DUnityCollider` を `CompositeCollider2D` のあるオブジェクトに追加します。
+>
+> 既定の `Outlines` は厚みのない縁だけで中は空洞のため、非常に速い流体はすり抜けることがあります。`CompositeCollider2D` がなくても動作しますが、タイルが多いと 1 つ変えるたびにカクつき、タイルの形状同士が重なっていると流体が中に閉じ込められることがあります。
 
 ### コライダーの相互作用モード（Push / Submerge）
 各コライダーは `Collider Mode` フィールドで 2 つの相互作用モードを切り替えられ、流体パーティクルが接したときの挙動を決定します。

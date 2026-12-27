@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
 
 namespace Fs.Liquid2D
@@ -21,6 +23,8 @@ namespace Fs.Liquid2D
         // 重用的托管暂存，避免每帧 GC。 // Reused managed scratch to avoid per-frame GC. // 毎フレーム GC を避ける再利用バッファ。
         private static readonly List<Liquid2DColliderData> _dataScratch = new List<Liquid2DColliderData>(32);
         private static readonly List<float2> _pointScratch = new List<float2>(128);
+        private static Liquid2DColliderData[] _dataArray = Array.Empty<Liquid2DColliderData>();
+        private static float2[] _pointArray = Array.Empty<float2>();
         // 力接收者 → bodyIndex 去重：同一刚体（含多个子碰撞体）只占一个 bodyIndex，冲量汇总到同一条。
         // Force receiver → bodyIndex dedup: one rigidbody (with multiple child colliders) takes a single bodyIndex.
         // 力レシーバー → bodyIndex 去重：同一剛体は 1 つの bodyIndex を共有。
@@ -72,6 +76,11 @@ namespace Fs.Liquid2D
                 var c = _active[i];
                 if (!c || !c.isActiveAndEnabled) continue;
 
+                // 先同步一次：用户直接改过 transform 的刚体（刚生成就摆位置、瞬移、拖动），物理位置要跟上，否则会被拉回旧位置。物理模拟开始时本来也会做。
+                // Sync once first: bodies whose transform was set directly (placed right after spawning, teleported, dragged) must have an up-to-date physics pose, or they would be pulled back to the old one. The physics step does this anyway.
+                // transform を直接変更した剛体（生成直後の配置・瞬間移動・ドラッグ）が古い位置に戻されないよう、先に 1 回同期する。
+                if (!synced && c.NeedsTransformSync) { UnityEngine.Physics2D.SyncTransforms(); synced = true; }
+
                 // FillAll 支持多形状碰撞体（如 Liquid2DCustomCollider）；单形状碰撞体走默认实现调用 Fill()。
                 // FillAll supports multi-shape colliders (e.g. Liquid2DCustomCollider); single-shape colliders use
                 // the default implementation which calls Fill().
@@ -82,11 +91,7 @@ namespace Fs.Liquid2D
                 if (addedCount == 0) continue;
 
                 // 刚体开了 Interpolate 时，上面读到的是画面位置，换成物理位置。 // With Interpolate on, the pose read above is the drawn one; map it to the physics pose. // Interpolate がオンの剛体は描画姿勢を読んでいるため物理姿勢に変換。
-                // 先同步一次：用户直接改过 transform 的刚体（刚生成就摆位置、瞬移、拖动），物理位置要跟上，否则会被拉回旧位置。物理模拟开始时本来也会做。
-                // Sync once first: bodies whose transform was set directly (placed right after spawning, teleported, dragged) must have an up-to-date physics pose, or they would be pulled back to the old one. The physics step does this anyway.
-                // transform を直接変更した剛体（生成直後の配置・瞬間移動・ドラッグ）が古い位置に戻されないよう、先に 1 回同期する。
-                if (!synced && c.ReadsDrawnPose) { UnityEngine.Physics2D.SyncTransforms(); synced = true; }
-                var pose = c.PhysicsPose;
+                var pose = c.FillsPhysicsPose ? default : c.PhysicsPose;
                 if (pose.Active)
                     for (int p = startPoint; p < _pointScratch.Count; p++) _pointScratch[p] = pose.Apply(_pointScratch[p]);
 
@@ -171,20 +176,69 @@ namespace Fs.Liquid2D
                     d.SubmergeFluidDensityThreshold = subDensityThr;
                     d.SubmergeCoverage = subCoverage;
                     d.Velocity = colVel;
+                    // 长的边链每一小段有一个包围盒，跟在顶点后面，内容由 ColliderBoundsJob 填。 // Long edge chains have a bounding box per block of segments, stored after the vertices; ColliderBoundsJob fills them. // 長いエッジチェーンは区間ごとの境界ボックスを頂点の後ろに持つ（中身は ColliderBoundsJob が書く）。
+                    int blocks = d.Shape == Liquid2DColliderShape.EdgeChain ? (d.PointCount - 2) / Liquid2DColliderMath.EdgeBlock + 1 : 0;
+                    d.EdgeBlockStart = blocks > 1 ? _pointScratch.Count : 0;
+                    if (blocks > 1) for (int b = 0; b < blocks * 2; b++) _pointScratch.Add(default);
                     _dataScratch[j] = d;
                 }
             }
 
             var buffer = new Liquid2DColliderBuffer();
             int n = _dataScratch.Count;
-            buffer.Colliders = new NativeArray<Liquid2DColliderData>(n, allocator, NativeArrayOptions.UninitializedMemory);
-            for (int i = 0; i < n; i++) buffer.Colliders[i] = _dataScratch[i];
+            buffer.Colliders = Copy(_dataScratch, ref _dataArray, n, allocator);
+            buffer.Points = Copy(_pointScratch, ref _pointArray, math.max(1, _pointScratch.Count), allocator); // 至少 1 长度避免零长 NativeArray 边角。 // at least length 1. // 最低長さ 1。
 
-            int pcount = math.max(1, _pointScratch.Count); // 至少 1 长度避免零长 NativeArray 边角。 // at least length 1. // 最低長さ 1。
-            buffer.Points = new NativeArray<float2>(pcount, allocator, NativeArrayOptions.UninitializedMemory);
-            for (int i = 0; i < _pointScratch.Count; i++) buffer.Points[i] = _pointScratch[i];
-
+            var bounds = new ColliderBoundsJob { Colliders = buffer.Colliders, Points = buffer.Points };
+            if (allocator == Allocator.Temp) bounds.Execute(); else bounds.Run(); // Temp 的数组不能交给 Job。 // Temp arrays can't be handed to a job. // Temp の配列は Job に渡せない。
             return buffer;
+        }
+
+        // 整块拷贝：地形有几千个顶点时，逐个写 NativeArray 会占掉大半时间。 // Bulk copy: with the thousands of vertices of a terrain, writing a NativeArray element by element would take most of the time. // 一括コピー（地形の数千頂点を 1 個ずつ書くと時間の大半を占める）。
+        private static NativeArray<T> Copy<T>(List<T> source, ref T[] scratch, int length, Allocator allocator) where T : struct
+        {
+            if (scratch.Length < source.Count) scratch = new T[source.Count * 3 / 2];
+            source.CopyTo(scratch);
+            var result = new NativeArray<T>(length, allocator, NativeArrayOptions.UninitializedMemory);
+            NativeArray<T>.Copy(scratch, result, source.Count);
+            return result;
+        }
+
+        // 算每个形状的包围盒，和长的边链每一小段的包围盒。要在顶点都换到物理位置之后。 // Bounding box of every shape, and of every block of segments of long edge chains. Runs once all vertices are at their physics poses. // 各形状と、長いエッジチェーンの各区間の境界ボックスを計算（頂点が物理姿勢になった後）。
+        [BurstCompile]
+        private struct ColliderBoundsJob : IJob
+        {
+            public NativeArray<Liquid2DColliderData> Colliders;
+            public NativeArray<float2> Points;
+
+            public void Execute()
+            {
+                for (int i = 0; i < Colliders.Length; i++)
+                {
+                    var c = Colliders[i];
+                    if (c.Shape == Liquid2DColliderShape.BoundsBox)
+                    {
+                        // 它要把盒外的粒子推回来，不能按包围盒排除。 // It pushes particles back from outside, so nothing may be rejected. // 外側の粒子を押し戻すため除外しない。
+                        c.BoundsLower = float.MinValue; c.BoundsUpper = float.MaxValue;
+                    }
+                    else
+                    {
+                        Liquid2DColliderMath.ComputeBounds(c, Points, out c.BoundsLower, out c.BoundsUpper);
+                        Liquid2DColliderMath.Pad(ref c.BoundsLower, ref c.BoundsUpper);
+                    }
+                    Colliders[i] = c;
+
+                    if (c.EdgeBlockStart == 0) continue;
+                    int last = c.PointStart + c.PointCount - 1;
+                    for (int start = c.PointStart, box = c.EdgeBlockStart; start < last; start += Liquid2DColliderMath.EdgeBlock, box += 2)
+                    {
+                        float2 lower = float.MaxValue, upper = float.MinValue;
+                        for (int k = start; k <= math.min(start + Liquid2DColliderMath.EdgeBlock, last); k++) { lower = math.min(lower, Points[k]); upper = math.max(upper, Points[k]); }
+                        Liquid2DColliderMath.Pad(ref lower, ref upper);
+                        Points[box] = lower; Points[box + 1] = upper;
+                    }
+                }
+            }
         }
     }
 }

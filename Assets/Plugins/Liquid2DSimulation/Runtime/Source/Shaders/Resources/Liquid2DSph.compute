@@ -46,6 +46,9 @@ static const int MaxScan = 128;
 #define CELL_REACH 2
 // 混色看的格数：接触距离（两个粒子半径之和）可以比 h 大，多看一格，到 1.5h 都不会漏。 // Cells for color mixing: the contact distance (sum of two radii) can exceed h; one more cell covers up to 1.5h. // 混色で見るセル数。接触距離は h を超えることがあるため 1 セル多く見る（1.5h まで）。
 #define MIX_REACH 3
+// 长的边链每多少段带一个小包围盒，须与 Liquid2DColliderMath.EdgeBlock 一致。 // Segments per small bounding box of a long edge chain; must match Liquid2DColliderMath.EdgeBlock. // 長いエッジチェーンの小境界ボックス 1 個あたりの線分数。Liquid2DColliderMath.EdgeBlock と一致させる。
+#define EDGE_BLOCK 16
+#define SOLID_HEADER 5 // 实心区域开头几个参数，须与 Liquid2DColliderMath._solidHeader 一致。 // Parameters at the start of a solid region; must match Liquid2DColliderMath._solidHeader. // 中実領域の先頭のパラメータ数。Liquid2DColliderMath._solidHeader と一致させる。
 
 // ---- 并行前缀和参数。 // Parallel prefix-sum parameters. // 並列前缀和パラメータ。 ----
 #define SCAN_THREADS 128 // 每组线程数。128 是 Vulkan 与 OpenGL ES 3.1 保证的下限，再多的话 Mali-G52（上限 384）一类 GPU 跑不了。 // Threads per group. 128 is the minimum Vulkan and OpenGL ES 3.1 guarantee; larger groups fail on GPUs like Mali-G52 (limit 384). // グループ当たりスレッド数。Vulkan と OpenGL ES 3.1 が保証する下限。
@@ -91,8 +94,8 @@ StructuredBuffer<MaterialData> Materials;
 struct MixData { int enabled; float speed; int withMovement; float maxSpeed; float interval; };
 StructuredBuffer<MixData> MixDatas;
 
-// ---- 碰撞体（与 Liquid2DGpuCollider 对齐）。末尾 groupMask/matchAll 用于组过滤（groupMask 为组位掩码，第 g 位=作用于组 g）；colliderMode: 0=Push, 1=Submerge；velocity 为碰撞器线速度（淹没模式排开流体用）。 ----
-struct GpuCollider { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int dynamic; int bodyIndex; int groupMask; int matchAll; int colliderMode; float submergeCoupling; float submergeSplashStrength; float submergeSplashThreshold; float submergeSplashRange; float submergeFluidDensityThreshold; float submergeCoverage; float2 velocity; };
+// ---- 碰撞体（与 Liquid2DGpuCollider 对齐）。末尾 groupMask/matchAll 用于组过滤（groupMask 为组位掩码，第 g 位=作用于组 g）；colliderMode: 0=Push, 1=Submerge；velocity 为碰撞器线速度（淹没模式排开流体用）；boundsLower/boundsUpper 为世界包围盒；edgeBlockStart 为长边链的小包围盒在 ColliderPoints 里的起始下标，0 = 没有。 ----
+struct GpuCollider { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int dynamic; int bodyIndex; int groupMask; int matchAll; int colliderMode; float submergeCoupling; float submergeSplashStrength; float submergeSplashThreshold; float submergeSplashRange; float submergeFluidDensityThreshold; float submergeCoverage; float2 velocity; float2 boundsLower; float2 boundsUpper; int edgeBlockStart; };
 StructuredBuffer<GpuCollider> Colliders;
 StructuredBuffer<float2> ColliderPoints;
 
@@ -302,6 +305,7 @@ bool PointInPoly(int start, int count, float2 p)
 bool ProjPolygon(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
 {
     int nn = c.pointCount; if (nn < 3) { corr = 0; n = 0; return false; }
+    pr += c.radius; // 多边形的外扩半径，一般是 0。 // The polygon's expansion radius, usually 0. // 多角形の拡張半径（通常 0）。
     int s = c.pointStart; float minDistSq = 1e30f; float2 best = p;
     for (int i = 0; i < nn; i++)
     {
@@ -318,21 +322,59 @@ bool ProjPolygon(GpuCollider c, float2 p, float pr, out float2 corr, out float2 
     else { n = dist > 1e-6f ? (best - p) / dist : float2(0, 1); corr = n * (dist + pr); }
     return true;
 }
-bool ProjEdge(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
+bool ProjEdgeChain(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
 {
-    int nn = c.pointCount; if (nn < 2) { corr = 0; n = 0; return false; }
-    int s = c.pointStart; float minDistSq = 1e30f; float2 best = p;
-    for (int i = 0; i < nn - 1; i++)
-    {
-        float2 a = ColliderPoints[s + i]; float2 b = ColliderPoints[s + i + 1];
-        float2 cp = ClosestOnSeg(a, b, p); float dsq = dot(p - cp, p - cp);
-        if (dsq < minDistSq) { minDistSq = dsq; best = cp; }
-    }
     // c.radius = 边线扩展半径（EdgeCollider2D.edgeRadius），0 表示无扩展。 // edge expansion radius; 0 = none.
-    float minD = c.radius + pr;
-    if (minDistSq >= minD * minD) { corr = 0; n = 0; return false; }
-    float dist = sqrt(minDistSq);
-    n = dist > 1e-6f ? (p - best) / dist : float2(0, 1); corr = n * (minD - dist);
+    float minD = c.radius + pr, minDistSq = minD * minD; float2 best = p; bool found = false;
+    int last = c.pointStart + c.pointCount - 1, box = c.edgeBlockStart;
+    for (int start = c.pointStart; start < last; start += EDGE_BLOCK, box += 2)
+    {
+        // 这一段的包围盒不比现在找到的近，整段跳过。 // Skip the block when its bounding box is no closer than what was found so far. // 境界ボックスが現在の最短より近くなければ区間ごと飛ばす。
+        if (c.edgeBlockStart > 0)
+        {
+            float2 gap = max(max(ColliderPoints[box] - p, p - ColliderPoints[box + 1]), 0);
+            if (dot(gap, gap) >= minDistSq) continue;
+        }
+        int end = min(start + EDGE_BLOCK, last);
+        for (int i = start; i < end; i++)
+        {
+            float2 cp = ClosestOnSeg(ColliderPoints[i], ColliderPoints[i + 1], p); float dsq = dot(p - cp, p - cp);
+            if (dsq < minDistSq) { minDistSq = dsq; best = cp; found = true; }
+        }
+    }
+    if (!found) { corr = 0; n = 0; return false; }
+    float dist = sqrt(minDistSq); n = dist > 1e-6f ? (p - best) / dist : float2(0, 1); corr = n * (minD - dist);
+    return true;
+}
+// 实心区域（shape 6）。顶点的排列见 Liquid2DColliderMath.AddSolid，做法见 ProjectSolid。 // Solid region (shape 6). For the layout of its vertices see Liquid2DColliderMath.AddSolid, for the method ProjectSolid. // 中実領域（shape 6）。頂点の並びは Liquid2DColliderMath.AddSolid、方法は ProjectSolid を参照。
+bool ProjSolid(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
+{
+    corr = 0; n = 0;
+    int s = c.pointStart, table = s + SOLID_HEADER;
+    float2 head = ColliderPoints[s], bands = ColliderPoints[s + 1];
+    if (head.y != 0) p = p.yx;
+    float lastBand = head.x - 1, reach = pr, minDistSq = 1e30f; float2 best = p;
+    int2 own = (int2)ColliderPoints[table + (int)clamp((p.x - bands.x) * bands.y, 0, lastBand)];
+    int winding = 0; // 绕数，不为 0 就在里面。 // Winding number; inside when not 0. // 巻き数（0 以外なら内側）。
+    [loop] for (int search = 0; search < 2; search++)
+    {
+        int first = (int)ColliderPoints[table + (int)clamp((p.x - reach - bands.x) * bands.y, 0, lastBand)].x;
+        int end = (int)ColliderPoints[table + (int)clamp((p.x + reach - bands.x) * bands.y, 0, lastBand)].y;
+        for (int i = first; i < end; i += 2)
+        {
+            float2 a = ColliderPoints[s + i], b = ColliderPoints[s + i + 1];
+            if (search == 0 && i >= own.x && i < own.y && ((a.x > p.x) != (b.x > p.x)) && p.y < (b.y - a.y) * (p.x - a.x) / (b.x - a.x) + a.y) winding += a.x > p.x ? 1 : -1;
+            float2 cp = ClosestOnSeg(a, b, p); float dsq = dot(p - cp, p - cp);
+            if (dsq < minDistSq) { minDistSq = dsq; best = cp; }
+        }
+        if (winding == 0 || minDistSq <= reach * reach) break;
+        reach = sqrt(minDistSq); // 陷得比 reach 深：按现在找到的距离再看一遍。 // Deeper inside than reach: look again as far as the distance found. // reach より深い：見つかった距離まで広げて探し直す。
+    }
+    bool inside = winding != 0; float dist = sqrt(minDistSq);
+    if (!inside && dist >= pr) return false;
+    n = dist > 1e-6f ? (inside ? best - p : p - best) / dist : head.y != 0 ? float2(1, 0) : float2(0, 1);
+    if (head.y != 0) n = n.yx;
+    corr = n * (inside ? dist + pr : pr - dist);
     return true;
 }
 bool ProjBoundsBox(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
@@ -356,8 +398,9 @@ bool ProjectCollider(GpuCollider c, float2 p, float pr, out float2 corr, out flo
     if (c.shape == 1) return ProjBox(c, p, pr, corr, n);
     if (c.shape == 2) return ProjCapsule(c, p, pr, corr, n);
     if (c.shape == 3) return ProjPolygon(c, p, pr, corr, n);
-    if (c.shape == 4) return ProjEdge(c, p, pr, corr, n);
+    if (c.shape == 4) return ProjEdgeChain(c, p, pr, corr, n);
     if (c.shape == 5) return ProjBoundsBox(c, p, pr, corr, n);
+    if (c.shape == 6) return ProjSolid(c, p, pr, corr, n);
     corr = 0; n = 0; return false;
 }
 
@@ -731,14 +774,16 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
     float hitPushY = 0, hitDensityFactor = 0;
     float2 hitPos = 0;
 
+    float band = pr * 1.5;
     for (int ci = 0; ci < numColliders; ci++)
     {
+        // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
+        float queryR = Colliders[ci].colliderMode == 0 ? pr : pr + band;
+        // 先比包围盒，碰不到的不用细算，也不用把整个结构读出来。 // Bounding box first: whatever is out of reach is skipped without reading the whole struct. // 先に境界ボックスで判定し、届かないものは構造体全体を読まずに飛ばす。
+        if (any(p < Colliders[ci].boundsLower - queryR) || any(p > Colliders[ci].boundsUpper + queryR)) continue;
         GpuCollider col = Colliders[ci];
         // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。掩码只有 32 位，更后面的组不命中。 // Group filter (bitmask; groups past the 32nd never match). // グループ絞り込み（ビットマスク、33 番目以降は不一致）。
         if (col.matchAll == 0 && (gi >= 32 || (col.groupMask & (1 << gi)) == 0)) continue;
-        // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
-        float band = pr * 1.5;
-        float queryR = col.colliderMode == 0 ? pr : pr + band;
         float2 corr, n;
         if (!ProjectCollider(col, p, queryR, corr, n)) continue;
         bool submergeShell = false; // 仅 Submerge：穿透量小=表面外壳层。 // Submerge only: small penetration = outer shell. // Submerge のみ。
