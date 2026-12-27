@@ -63,7 +63,7 @@ namespace Fs.Liquid2D
 
     /// <summary>
     /// 力场的 GPU 上传结构（与 Liquid2DSph.compute 的 ForceField 对齐）。enum → int。
-    /// stride = 36 bytes（center8 + radius4 + strength4 + damping4 + swirl4 + gravityAttenuation4 + falloff4 + mode4）。
+    /// stride = 44 bytes（center8 + radius4 + strength4 + damping4 + swirl4 + gravityAttenuation4 + falloff4 + mode4 + groupId4 + matchAll4）。
     /// GPU-upload form of a force field (matches ForceField in Liquid2DSph.compute). enum → int. stride = 44 bytes.
     /// 力場の GPU アップロード構造（Liquid2DSph.compute の ForceField と整合）。enum → int。stride = 44 bytes。
     /// </summary>

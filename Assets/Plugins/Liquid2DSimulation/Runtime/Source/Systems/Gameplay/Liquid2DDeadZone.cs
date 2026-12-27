@@ -1,3 +1,4 @@
+using System;
 using Fs.Liquid2D.Localization;
 using UnityEngine;
 
@@ -23,6 +24,10 @@ namespace Fs.Liquid2D
     [AddComponentMenu("Liquid 2D/Gameplay/Liquid 2D Dead Zone")]
     public class Liquid2DDeadZone : Liquid2DZone
     {
+        /// <summary>1.7.0 及以前的名字，改用 <see cref="Liquid2DZone.ZoneShape"/>。 // The name up to 1.7.0; use <see cref="Liquid2DZone.ZoneShape"/>. // 1.7.0 までの名前。<see cref="Liquid2DZone.ZoneShape"/> を使うこと。</summary>
+        [Obsolete("Use Liquid2DZone.ZoneShape.")]
+        public enum DeadZoneShape { Box = 0, Circle = 1, Capsule = 2, Polygon = 3 }
+
         [SerializeField, LocalizationTooltip(
              "Bounds 模式：开启后销毁形状【外】的粒子（区域作为容器边界，逃逸的粒子被回收）；关闭则销毁形状【内】的粒子。",
              "Bounds mode: when on, destroys particles OUTSIDE the shape (the region acts as a containment boundary; escaping particles are recycled); when off, destroys particles INSIDE the shape.",

@@ -79,7 +79,7 @@ The scene is built in code inside your project, so every liquid shows as soon as
 
 ![](Documents/pro_preset_library.png)
 
-Menu `Tools/Liquid 2D Simulation/Preset Library`. From top to bottom, the window shows the output folder, a thumbnail grid of presets (a strip in the descriptor colors when there is no thumbnail), the selected preset's details and actions, and a Setup Wizard button. Click a preset to see its details; double-click to ping it in the Project window. Names and descriptions follow the system language (Chinese, English or Japanese).
+Menu `Tools/Liquid 2D Simulation/Preset Library`. From top to bottom, the window shows the output folder, a thumbnail grid of presets (a strip in the descriptor colors when there is no thumbnail), the selected preset's details and actions, and a Setup Wizard button. Click a preset to see its details; double-click to ping it in the Project window. Names and descriptions follow the editor language set in the Welcome window (Chinese, English or Japanese; the system language by default).
 
 ### Generate assets and apply to the scene
 
@@ -133,7 +133,7 @@ Menu `Tools/Liquid 2D Simulation/Debugger`. The window has three tabs, **Stats /
 - **Status bar**: solver mode, total particles, solve time (average over the last 0.5 s), physics steps per second. The color bar on the left grades each value green / yellow / red.
 - **Solver**: the mode actually in use (falls back to CPU when GPU is unavailable), whether GPU readback is on, last / average / 10-second peak solve time, physics steps and skipped steps per second, plus bar charts of solve time (the red line is the fixed timestep) and particle count over the last 10 seconds.
 - **Particles**: alive / allocated, the cap per nameTag, and the nameTag table: a bar for how close each tag is to its cap and whether a matching Feature exists. Expand a tag to see the particle count and share of each descriptor; click a name to ping it in the Project window.
-- **Scene Objects**: counts of colliders, dynamic bodies, force fields and dead zones.
+- **Scene Objects**: counts of colliders, dynamic bodies, force fields, dead zones and sensors.
 - **Diagnostics bar**: pinned to the bottom of the window with three rows (solver mode, performance, Feature) that read a green "OK" when all is well. GPU fallback, overloaded step skipping, or a nameTag with no Feature show as a warning on the same row (full text in the tooltip); a missing Feature lets you open the Setup Wizard directly.
 - **Toolbar**: Pause (freezes the numbers, the game keeps running), Copy Stats (plain English text to paste into a bug report), and a button that selects the scene's `Liquid2DPhysicsConfig`.
 

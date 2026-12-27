@@ -74,7 +74,11 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - [⛲ パーティクルスポナー設定ガイド](#-パーティクルスポナー設定ガイド)
   - [噴射の制御](#噴射の制御)
   - [揺れとパス移動](#揺れとパス移動)
+  - [Timeline で噴射を制御する](#timeline-で噴射を制御する)
 - [💾 初期流体とスナップショット](#-初期流体とスナップショット)
+  - [シーン開始時からある流体](#シーン開始時からある流体)
+  - [スナップショット：セーブとレベルのリセット](#スナップショットセーブとレベルのリセット)
+- [👁 Play なしで流体をプレビューする（エディタースクリプト）](#-play-なしで流体をプレビューするエディタースクリプト)
 - [🚀 パフォーマンス最適化ガイド（物理）](#-パフォーマンス最適化ガイド物理)
   - [Liquid2DPhysicsConfig コンポーネント](#liquid2dphysicsconfig-コンポーネント)
   - [CPU / GPU ソルブモードの選択](#cpu--gpu-ソルブモードの選択)
@@ -97,7 +101,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 | 自社開発の SPH 物理               | 純粋データの SPH デュアル密度ソルバー。Unity 物理に依存せず、パーティクルごとの GameObject も不要で、数万規模でも滑らか。 |
 | CPU / GPU 両モード                | CPU は Job System + Burst ベース。GPU は Compute Shader でデータを常駐させ、より大規模に対応。プラットフォーム非対応時は自動で CPU にフォールバック。 |
 | 豊富な流体マテリアル              | 粘性・表面張力・摩擦・反発・重力スケール・浮力密度などを設定可能。水 / マグマ / 泡 / 砂のプリセットを内蔵。 |
-| シーンインタラクション            | 自社製コライダーによる流体ブロック、双方向の剛体カップリング（押し流し / 浮力による浮遊）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収、流体センサー（充填率、液面の高さ、満杯・空のイベント）。 |
+| シーンインタラクション            | 自社製コライダーによる流体ブロック（オブジェクトに付いている Unity のコライダー・Tilemap・スプライトもそのまま使えます）、双方向の剛体カップリング（押し流し / 浮力による浮遊）、フォースフィールド（吸引 / 反発 / 渦）、デッドゾーンによる回収、流体センサー（充填率、液面の高さ、満杯・空のイベント）。 |
 | 初期流体とスナップショット        | シーン開始時から任意の形の流体を配置。流体全体を取得・復元し、セーブデータに書き込めるため、レベルのリセットやセーブ／ロードに使えます。 |
 | Timeline 制御 | スポナーがいつ噴射するかを Timeline で制御し、流量と噴射力にキーフレームを打てます（Timeline パッケージが必要）。 |
 | 複数色空間での混色                | 異なる色の流体が出会うと混色。Oklab / RYB / LinearRgb の 3 種類の混色アルゴリズムに対応。       |
@@ -473,7 +477,7 @@ Gradient モードでは、`Gradient Source` がどの物理スカラー `t`（0
 > [!TIP]
 > 各コライダーには任意の `nameTag` リストがあります。空欄のときは**すべて**のパーティクルに作用し、入力すると**リスト内のいずれかのタグに一致するパーティクルグループのみ**をブロックします（複数タグ可、いずれか一致で作用）。  
 > これにより「特定の流体は特定のオブジェクトを通り抜けられる」といった効果を作れます。  
-> 注：`int` ビットマスクの制約により、グローバルで異なる `nameTag` の数は最大 32 個です。超過したタグは無視され、一度だけ警告が出力されます。
+> 注：`int` ビットマスクの制約により、グローバルで異なる `nameTag` の数は最大 32 個です（空のタグも 1 個に数えます）。超過したタグは無視され、一度だけ警告が出力されます。
 
 ### Unity のコライダーをそのまま使う
 オブジェクトに Unity の `Collider2D` がすでにある場合、形状を設定し直す必要はありません。**同じオブジェクト**に `Liquid2DUnityCollider`（メニュー `Liquid 2D/Colliders/Liquid 2D Unity Collider`）を追加すると、流体は Unity の輪郭に沿って流れます。
@@ -521,7 +525,7 @@ Submerge モードでは、流体との相互作用を微調整するための�
   - `maxSpeedChange`：1 ステップあたりの速度変化の上限。瞬間的に過度に加速されるのを防ぎます。
 - **浮力（アルキメデスの原理）**
   - `useBuoyancy`：浮力を有効にします。
-  - `bodyVolume`：物体の体積（2D 面積）。0 のときは子コライダーの形状から自動的に計算されます。
+  - `bodyVolume`：物体の体積（2D 面積）。0 のときは子コライダーの形状から自動的に計算されます。厚みのない縁（`EdgeCollider2D`、`Geometry Type` が `Outlines` の `CompositeCollider2D`）には面積がなく、浮力も働かないため、`Polygons` にするか、ここに手入力してください。
     - 1 つの物体の複数のコライダーが**重なっている**場合、自動計算の体積は大きくなりすぎます（各部分の面積を足し合わせるため）。手動で入力してください。
   - `fullSubmersionContacts`：「完全に水没」とみなすために必要な接触パーティクル数。
   - `submergedLinearDrag` / `submergedAngularDrag`：水没時の線形 / 角度の減衰。
@@ -569,6 +573,7 @@ Submerge モードでは、流体との相互作用を微調整するための�
 コードから読み取り、購読することもできます：
 ```csharp
 using Fs.Liquid2D;
+using UnityEngine;
 
 var sensor = GetComponent<Liquid2DSensor>();
 float ratio = sensor.FillRatio;                       // 充填率（0～1）
@@ -585,7 +590,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("満杯"));
 - オブジェクトを選択すると Scene ビューに領域が描かれ、Play 中は液面と充填率も表示されます。
 
 ## ⛲ パーティクルスポナー設定ガイド
-`Liquid2DSpawner` パーティクルスポナーは、流体パーティクルを生成するために使い、水道管や噴水のようなものです。  
+`Liquid2DSpawner` パーティクルスポナーは、流体パーティクルを生成するために使い、水道管や噴水のようなものです。範囲を一度に満たすには `Liquid2DRegionSpawner`（メニュー `Liquid 2D/Gameplay/Liquid 2D Region Spawner`）を使います。`Refill Enabled` をオンにすると自動で補充します。  
 以下では主に重要な特徴やパラメータを説明します。より詳細なパラメータは Inspector パネルの Tooltip を直接確認してください。
 
 ### 噴射の制御
@@ -629,7 +634,7 @@ Timeline を使わない場合、スクリプトから `StartSpawnImmediately()`
 
 ### シーン開始時からある流体
 `Liquid 2D/Gameplay/Liquid 2D Initial Particles` コンポーネント（`Liquid2DInitialParticles`）は、あらかじめ配置したパーティクルアセット（`Liquid2DParticleAsset`）を生成します。形は自由です。生成時点のオブジェクトの位置・回転・反転に従って配置されます。  
-アセットを作る一番簡単な方法：Play に入り、流体が望みの状態になったら、コンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックします。Play 終了後、そのアセットを `Particles` にドラッグしてください。スクリプトから `Liquid2DParticleAsset.SetParticles` で書き込むこともできます。隣り合うパーティクルを `descriptor.Material.GetRestSpacing(目標密度)` だけ離せば、開始直後に弾けません。
+アセットを作る一番簡単な方法：Play に入り、流体が望みの状態になったら、コンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックします。Play 終了後、そのアセットを `Particles` にドラッグしてください。スクリプトから `Liquid2DParticleAsset.SetParticles` で書き込むこともできます。隣り合うパーティクルを `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` だけ離せば、開始直後に弾けません（`Start` 以降で取得してください。`Awake` の時点では `Liquid2DPhysicsConfig` がまだ適用されていないことがあります）。
 
 - コンポーネントは `Start` で、通常のスクリプトの `Start` より先に生成します。ロード用のスクリプトは自分の `Start` でスナップショットを復元すればよく、流体が二重になることはありません。自分で制御したい場合はコンポーネントを無効にして `Spawn()` を呼んでください。再度呼ぶと、前回生成した分を先に取り除きます。`Clear()` は自身が生成した分だけを取り除きます。
 - オブジェクトのスケールはパーティクルの間隔だけを変え、大きさは変えないため、通常は 1 のままにしてください。
@@ -638,6 +643,7 @@ Timeline を使わない場合、スクリプトから `StartSpawnImmediately()`
 `CaptureSnapshot` でこの瞬間の全流体を取得し、`RestoreSnapshot` でいつでも、何度でも復元できます。位置・速度・色・大きさ・残り寿命・泡は取得時と同じで、描画は同じフレームで切り替わり、ちらつきません。
 
 ```csharp
+using System.IO;
 using Fs.Liquid2D;
 using UnityEngine;
 
@@ -645,20 +651,54 @@ public class Checkpoint : MonoBehaviour
 {
     [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // ゲームで使うすべてのディスクリプタ
     private Liquid2DParticleSnapshot _snapshot;
+    private static string FilePath => Path.Combine(Application.persistentDataPath, "liquid.bytes");
 
+    // チェックポイント：メモリに保持します。
     public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
     public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
 
-    public byte[] ToSaveFile() => _snapshot.ToBytes();
-    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+    // セーブデータ：コールバックの中で書き込みます。GPU モードでは、メソッドが戻った時点でスナップショットはまだ届いていません。
+    public void SaveToFile() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) File.WriteAllBytes(FilePath, s.ToBytes()); });
+    public void LoadFromFile() => Liquid2DSimulation.Instance.RestoreSnapshot(Liquid2DParticleSnapshot.FromBytes(File.ReadAllBytes(FilePath), _liquids));
 }
 ```
 
 - GPU モードでは数フレーム（通常 1～3）遅れてコールバックされますが、内容は呼び出した瞬間のもので、メインスレッドは GPU を待ちません。読み取りに失敗すると `null` が渡されます。
 - `OnApplicationPause` や `OnApplicationQuit` でセーブする場合は次のフレームが来ないことがあるため、`waitForGpu: true` を渡してください。メインスレッドが GPU を待ち、その場でコールバックします（WebGPU は待てません）。
-- スナップショットに含まれるのは**流体だけ**です。剛体・スポナー・乱数・ソルバーのパラメータは自分で保存してください。自動補充がオンの `Liquid2DRegionSpawner` は、復元後に自分の領域が空になったとみなして補充し直すため、スナップショットを復元するシーンでは自動補充をオフにしておいてください。`Start` で復元する場合は `Spawn On Start` もオフにしてください（どちらが先に実行されるか決まっておらず、流体が二重になることがあります）。
+- スナップショットに含まれるのは**流体だけ**です。剛体・スポナー・乱数・ソルバーのパラメータは自分で保存してください。`Refill Enabled`（自動補充）がオンの `Liquid2DRegionSpawner` は、復元後に自分の領域が空になったとみなして補充し直すため、スナップショットを復元するシーンではオフにしておいてください。`Start` で復元する場合は `Spawn On Start` もオフにしてください（どちらが先に実行されるか決まっておらず、流体が二重になることがあります）。
 - 復元されるのは新しいパーティクルで、以前のハンドルはすべて無効になります。
 - バイト列にはディスクリプタのアセット名だけが記録されます。流体の名前は重複させず、セーブ後は改名しないでください。読み込み時に見つからないディスクリプタの流体は警告を出してスキップされます。破損したデータや、より新しい版のプラグインで保存されたデータでは `System.IO.InvalidDataException` が発生します。1 粒子 60 バイトで、1 万個で約 600 KB です。必要なら自分で圧縮してください。
+
+## 👁 Play なしで流体をプレビューする（エディタースクリプト）
+`Liquid2DEditorPreview` は編集モードで開いているシーンを使ってシミュレーションし、Scene ビューと Game ビューに表示します。Pro の「液体をプレビュー」パネルもこれを使っています。エディター専用なので、スクリプトは `Editor` フォルダに置いてください。シーンは変更されず、停止するとすべて元に戻ります。
+
+```csharp
+using Fs.Liquid2D;
+using UnityEditor;
+
+public static class LiquidPreviewMenu
+{
+    private static double _last;
+
+    [MenuItem("Tools/Toggle Liquid Preview")]
+    private static void Toggle()
+    {
+        EditorApplication.update -= Tick;
+        if (Liquid2DEditorPreview.IsRunning) { Liquid2DEditorPreview.Stop(); return; }
+        if (!Liquid2DEditorPreview.Start()) return; // Play モードと Prefab Mode ではプレビューできない
+        _last = EditorApplication.timeSinceStartup;
+        EditorApplication.update += Tick;
+    }
+
+    private static void Tick()
+    {
+        if (!Liquid2DEditorPreview.IsRunning) { EditorApplication.update -= Tick; return; } // 保存、シーンの切り替え、Play の開始で自動停止する
+        double now = EditorApplication.timeSinceStartup;
+        Liquid2DEditorPreview.Advance((float)(now - _last));
+        _last = now;
+    }
+}
+```
 
 
 ## 🚀 パフォーマンス最適化ガイド（物理）
@@ -678,16 +718,16 @@ public class Checkpoint : MonoBehaviour
 
 > [!WARNING]
 > GPU モードではパーティクルデータが GPU に常駐し、**CPU 側のデータはデフォルトで古い**状態です。`Liquid2DSimulation.Instance` の API は次のようになります。  
-> - 通常どおり使える：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、生存数の統計。既存のパーティクルの変更：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（次の物理ステップから反映）、`SetLifetime`（今から何秒で消えるか）。  
-> - 古い値が返る：`GetPosition`、`GetVelocity`、`Store.GetColor`、デバッグ Gizmos。  
-> - 書き込んでも効果がない：`Store` の `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。`Liquid2DSimulation.Instance` にある同名のメソッドを使ってください（両モードで有効）。範囲内のパーティクルをまとめて押すには、力場コンポーネントが手軽です。  
+> - 通常どおり使える：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、生存数の統計。既存のパーティクルの変更：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（次の物理ステップから反映）、`SetLifetime`（今から何秒で消えるか。0 は期限なしなので、すぐ消すには `Despawn` を使ってください）。  
+> - 古い値が返る：`GetPosition`、`GetVelocity`、`Store.GetColor`。エディターで `Liquid2DDebugGizmos` を表示している間は自動で読み戻すため最新の値になりますが、フレームレートが下がります。ビルドでは読み戻さないので、エディターでの結果をあてにしないでください。  
+> - 書き込んでも効果がない：`Store` の `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。`Liquid2DSimulation.Instance` にある同名のメソッドを使ってください（両モードで有効）。範囲内のパーティクルをまとめて押すには、[フォースフィールド](#-フォースフィールド)コンポーネントが手軽です。  
 > - 領域内の流体の量や液面の高さを知るのに、パーティクルを読む必要はありません。[流体センサー](#-流体センサー)コンポーネントを使ってください（GPU モードでも使えます）。  
 >
 > GPU モードでこれらのデータを読み取る必要がどうしてもある場合は `GpuReadbackToStore` を有効にできますが、これは**同期的な GPU→CPU の停止**を伴いコストが大きいため、**本番環境ではオフのままにしてください**。  
 > 描画（Renderer Feature）は GPU バッファを直接読み取るため、この影響を受けません。
 
 ### ベンチマーク
-Win64 Player での実測：i7-10700K + RTX 3080、Direct3D 12、1920×1080 ウィンドウ、垂直同期オフ・フレームレート上限なし、Unity 6000.3。シーンは DevScene の描画設定を使い、N 個のパーティクルを容器に静止した状態で敷き詰めています。固定ステップ 0.02 s、サブステップ 3。各段階は 3 秒ウォームアップしてから 5 秒計測し、表は 3 回の中央値です。デスクトップと WebGPU の値は 1.6.0 より前の計測で、1.7.0 では再計測していません。
+Win64 Player での実測：i7-10700K + RTX 3080、Direct3D 12、1920×1080 ウィンドウ、垂直同期オフ・フレームレート上限なし、Unity 6000.3。シーンは DevScene の描画設定を使い、N 個のパーティクルを容器に静止した状態で敷き詰めています。固定ステップ 0.02 s、サブステップ 3。各段階は 3 秒ウォームアップしてから 5 秒計測し、表は 3 回の中央値です。デスクトップと WebGPU の値は 1.6.0 より前の計測で、その後は再計測していません。
 
 | パーティクル数 | GPU モード | CPU モード |
 | ---: | ---: | ---: |
@@ -708,11 +748,12 @@ Win64 Player での実測：i7-10700K + RTX 3080、Direct3D 12、1920×1080 ウ�
   | 機種（GPU） | GPU モード | CPU モード |
   | --- | --- | --- |
   | Galaxy S24（Adreno 750） | 2,000～160,000 パーティクルで 30 fps（この機種のフレームレート上限） | 10,000 で 30 fps、20,000 で約 20 fps、40,000 で約 8 fps |
+  | Pixel 9（Mali-G715） | 2,000～80,000 パーティクルで 30 fps（この機種のフレームレート上限）、160,000 で約 27 fps | 5,000 で 30 fps、10,000 で約 25 fps、20,000 で約 8.5 fps |
   | Galaxy A54 5G（Mali-G68） | 2,000～20,000 で約 59 fps（この機種のフレームレート上限は 60）、40,000 で約 37 fps、80,000 で約 14 fps | 5,000 で約 53 fps、10,000 で約 15 fps、20,000 で約 7.5 fps |
   | Galaxy A32（Mali-G52） | 2,000 で約 29 fps、5,000 で約 26 fps、10,000 で約 22 fps、20,000 で約 14 fps | 2,000 で約 31 fps、5,000 で約 10.5 fps |
   | Galaxy A05s（Adreno 610） | 2,000 で約 29 fps、5,000 で約 22 fps | 2,000 で約 35 fps、5,000 で約 33 fps |
 
-  すべて 1.7.0 の値です。
+  Pixel 9 は 1.8.0、そのほかは 1.7.0 の値です。A54 と A32 は 1.8.0 でも測り直しましたが、目立った差はありませんでした。
 
 - **エントリークラスのスマートフォンで 2,000～3,000 パーティクルまでなら、まず CPU モードを試してください**：こうした GPU は描画だけで手一杯です。CPU モードは解算を CPU の各コアに分担させるため、パーティクルが少ないうちはこちらのほうが速くなります。それ以上は機種によります：5,000 パーティクルでは、A05s は依然 CPU モードのほうが速く、A32 は GPU モードのほうがずっと速くなります。対象端末で両方のモードを試してください。
 - GPU モードでは、シーンにデッドゾーンや動的リジッドボディがあると、メインスレッドが物理ステップごとに GPU の完了を待ちます。`GpuAsyncReadback` をオンにすると（コードから `Liquid2DSimulation.GpuAsyncReadback` を設定することもできます）待たなくなり（GPU が 3 フレーム遅れたときだけ待ちます）、A05s の 2,000 パーティクルではメインスレッドの時間が 1 フレームあたり約 43 ms から約 22 ms に下がり、フレームレートは約 23 fps から約 29 fps に上がります。代わりに結果が最大 3 フレーム遅れます。パーティクルはデッドゾーンに入ってから数フレーム後に消え、リジッドボディが受ける流体力も数フレーム前のものになります。浮力はその間のリジッドボディの移動量で補正されるため、浮体はオフのときと同じように静止します（弾む回数は減り、深い所からの浮上は少し遅くなります）。`Push` コライダーを使う非常に軽い物体は少し大きめに揺れるので、気になる場合は `Submerge` を使ってください。既定はオフです。

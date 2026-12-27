@@ -74,7 +74,11 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - [⛲ 粒子生成器设置指南](#-粒子生成器设置指南)
   - [控制喷射](#控制喷射)
   - [摆动与路径移动](#摆动与路径移动)
+  - [用 Timeline 控制喷射](#用-timeline-控制喷射)
 - [💾 初始流体与快照](#-初始流体与快照)
+  - [一进场景就有的流体](#一进场景就有的流体)
+  - [快照：存档与重置关卡](#快照存档与重置关卡)
+- [👁 不进 Play 预览流体（编辑器脚本）](#-不进-play-预览流体编辑器脚本)
 - [🚀 性能优化指南（物理）](#-性能优化指南物理)
   - [Liquid2DPhysicsConfig 组件](#liquid2dphysicsconfig-组件)
   - [选择 CPU / GPU 求解模式](#选择-cpu--gpu-求解模式)
@@ -97,7 +101,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 | 自研 SPH 物理                     | 纯数据的 SPH 双密度求解器，不依赖 Unity 物理系统，无每粒子 GameObject，万级粒子依然流畅。          |
 | CPU / GPU 双模式                  | CPU 基于 Job System + Burst；GPU 使用 Compute Shader 数据常驻，规模更大。平台不支持时自动回退 CPU。 |
 | 丰富的流体材质                    | 可配置粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等，内置水/熔岩/泡沫/沙预设。                   |
-| 场景交互                          | 自研碰撞器阻挡流体、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器（装满比例、液面高度、装满与流空事件）。       |
+| 场景交互                          | 自研碰撞器阻挡流体（也能直接用物体上的 Unity 碰撞器、Tilemap 和图片）、两路刚体耦合（冲走 / 浮力漂浮）、力场（吸引 / 排斥 / 旋流）、死亡区域回收、流体传感器（装满比例、液面高度、装满与流空事件）。       |
 | 初始流体与快照                    | 一进场景就有任意形状的流体；整片流体可以拍快照、还原、写进存档，用于重置关卡和存读档。                                                          |
 | Timeline 控制                     | 在 Timeline 里控制生成器何时喷射，流量和喷射力可以打关键帧（需要 Timeline 包）。                                  |
 | 多色彩空间混色                    | 不同颜色流体相遇时混色，支持 Oklab / RYB / LinearRgb 三种混色算法。                                |
@@ -473,7 +477,7 @@ Gradient 模式下，`Gradient Source` 决定用哪个物理标量 `t`（0→1�
 > [!TIP]
 > 每个碰撞器都有一个可选的 `nameTag` 列表：留空时作用于**全部**粒子；填写后**只阻挡命中列表中任一标签的粒子组**（可配置多个标签，命中其一即生效）。  
 > 这让你可以做出「某些流体能穿过某些物体」之类的效果。  
-> 注：受 `int` 位掩码所限，全局不同 `nameTag` 数量上限为 32，超出的标签会被忽略并打印一次警告。
+> 注：受 `int` 位掩码所限，全局不同 `nameTag` 数量上限为 32（空标签也算一个），超出的标签会被忽略并打印一次警告。
 
 ### 直接使用 Unity 的碰撞器
 物体上已经有 Unity 的 `Collider2D` 时，不用再配一遍形状：在**同一个物体**上添加 `Liquid2DUnityCollider`（菜单 `Liquid 2D/Colliders/Liquid 2D Unity Collider`），流体就会贴着 Unity 的轮廓流动。
@@ -521,7 +525,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
   - `maxSpeedChange`：单步速度变化上限，防止瞬间被加速过猛。
 - **浮力（阿基米德原理）**
   - `useBuoyancy`：启用浮力。
-  - `bodyVolume`：物体体积（2D 面积），为 0 时会自动根据子碰撞器形状计算。
+  - `bodyVolume`：物体体积（2D 面积），为 0 时会自动根据子碰撞器形状计算。没有厚度的边（`EdgeCollider2D`、`Geometry Type` 为 `Outlines` 的 `CompositeCollider2D`）没有面积，也就没有浮力，请改用 `Polygons` 或在这里手填。
     - 物体上的多个碰撞器**互相重叠**时，自动计算的体积会偏大（按各块面积相加），请手填。
   - `fullSubmersionContacts`：视为「完全浸没」所需的接触粒子数。
   - `submergedLinearDrag` / `submergedAngularDrag`：浸没时的线性 / 角阻尼。
@@ -569,6 +573,7 @@ Submerge 模式下额外提供了一组专属参数，用来微调它与流体�
 也可以在代码里读取和订阅：
 ```csharp
 using Fs.Liquid2D;
+using UnityEngine;
 
 var sensor = GetComponent<Liquid2DSensor>();
 float ratio = sensor.FillRatio;                       // 装满比例，0～1
@@ -585,7 +590,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 - 选中物体时，Scene 视图里画出区域；Play 时还会画出液面，标出装满比例。
 
 ## ⛲ 粒子生成器设置指南
-`Liquid2DSpawner` 粒子生成器用于生成流体粒子，类似一个水管或喷泉。  
+`Liquid2DSpawner` 粒子生成器用于生成流体粒子，类似一个水管或喷泉。要一次铺满一块区域，请用 `Liquid2DRegionSpawner`（菜单 `Liquid 2D/Gameplay/Liquid 2D Region Spawner`）；打开它的 `Refill Enabled` 会自动补充。  
 以下主要讲解重要的特性或参数，更详细的参数可以直接查看 Inspector 面板的 Tooltip。
 
 ### 控制喷射
@@ -629,7 +634,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 
 ### 一进场景就有的流体
 用 `Liquid 2D/Gameplay/Liquid 2D Initial Particles` 组件（`Liquid2DInitialParticles`）生成一份预先摆好的粒子资产（`Liquid2DParticleAsset`），任意形状都行。按生成那一刻物体的位置、旋转、翻转摆放。  
-做资产最省事的办法：进 Play，让流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`；退出 Play 后把资产拖到 `Particles` 上。也可以用脚本调 `Liquid2DParticleAsset.SetParticles` 写入，相邻粒子隔 `descriptor.Material.GetRestSpacing(目标密度)` 那么远，一开场就不会炸开。
+做资产最省事的办法：进 Play，让流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`；退出 Play 后把资产拖到 `Particles` 上。也可以用脚本调 `Liquid2DParticleAsset.SetParticles` 写入，相邻粒子隔 `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` 那么远，一开场就不会炸开（在 `Start` 或之后取，`Awake` 时 `Liquid2DPhysicsConfig` 可能还没应用）。
 
 - 组件在 `Start` 里生成，早于一般脚本的 `Start`；读档脚本在自己的 `Start` 里还原快照就行，不会叠成两份。想自己控制时先禁用组件，再调 `Spawn()`；重复调用会先清掉上一次生成的。`Clear()` 只清掉它自己生成的。
 - 物体的缩放只拉开粒子间距，不改变粒子大小，一般保持 1。
@@ -638,6 +643,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 `CaptureSnapshot` 拍下此刻的全部流体，`RestoreSnapshot` 随时还原，可以还原多次。位置、速度、颜色、大小、剩余寿命、泡沫都和拍的时候一样，画面当帧就换，不会闪。
 
 ```csharp
+using System.IO;
 using Fs.Liquid2D;
 using UnityEngine;
 
@@ -645,20 +651,54 @@ public class Checkpoint : MonoBehaviour
 {
     [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // 游戏里用到的全部描述符
     private Liquid2DParticleSnapshot _snapshot;
+    private static string FilePath => Path.Combine(Application.persistentDataPath, "liquid.bytes");
 
+    // 检查点：留在内存里。
     public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
     public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
 
-    public byte[] ToSaveFile() => _snapshot.ToBytes();
-    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+    // 存档：在回调里写文件，GPU 模式下方法返回时快照还没到。
+    public void SaveToFile() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) File.WriteAllBytes(FilePath, s.ToBytes()); });
+    public void LoadFromFile() => Liquid2DSimulation.Instance.RestoreSnapshot(Liquid2DParticleSnapshot.FromBytes(File.ReadAllBytes(FilePath), _liquids));
 }
 ```
 
 - GPU 模式下快照晚几帧（一般 1～3 帧）才回调，内容仍是调用那一刻的，主线程不等 GPU。回调参数在读取失败时是 `null`。
 - 在 `OnApplicationPause`、`OnApplicationQuit` 里存档时等不到下一帧，请传 `waitForGpu: true`，主线程会等 GPU 并当场回调（WebGPU 不能等）。
-- 快照**只管流体**。刚体、喷射器、随机数和求解参数请自己存。开着自动补充的 `Liquid2DRegionSpawner` 在还原后会当自己的区域空了，重新补满，所以要还原快照的场景里不要开自动补充；在 `Start` 里还原时，也不要开它的 `Spawn On Start`，两者谁先跑不一定，可能叠成两份。
+- 快照**只管流体**。刚体、喷射器、随机数和求解参数请自己存。开着 `Refill Enabled`（自动补充）的 `Liquid2DRegionSpawner` 在还原后会当自己的区域空了，重新补满，所以要还原快照的场景里不要开它；在 `Start` 里还原时，也不要开它的 `Spawn On Start`，两者谁先跑不一定，可能叠成两份。
 - 还原出来的是新粒子，以前的句柄全部失效。
 - 字节里只记描述符资产的名字：各种流体不要重名，存过档以后也不要改名。读档时缺了某种描述符，那种流体会跳过并打警告；数据损坏，或者是更新版本的插件存的，会抛出 `System.IO.InvalidDataException`。每个粒子占 60 字节，1 万个约 600 KB，需要的话自己再压缩。
+
+## 👁 不进 Play 预览流体（编辑器脚本）
+`Liquid2DEditorPreview` 在编辑模式里用打开的场景跑仿真，Scene 和 Game 视图里都看得到；Pro 的「预览液体」面板用的就是它。它只在编辑器里有，脚本请放在 `Editor` 文件夹里。场景不会被改动，停止后全部还原。
+
+```csharp
+using Fs.Liquid2D;
+using UnityEditor;
+
+public static class LiquidPreviewMenu
+{
+    private static double _last;
+
+    [MenuItem("Tools/Toggle Liquid Preview")]
+    private static void Toggle()
+    {
+        EditorApplication.update -= Tick;
+        if (Liquid2DEditorPreview.IsRunning) { Liquid2DEditorPreview.Stop(); return; }
+        if (!Liquid2DEditorPreview.Start()) return; // Play 模式和 Prefab Mode 中不能预览
+        _last = EditorApplication.timeSinceStartup;
+        EditorApplication.update += Tick;
+    }
+
+    private static void Tick()
+    {
+        if (!Liquid2DEditorPreview.IsRunning) { EditorApplication.update -= Tick; return; } // 保存、切换场景、进 Play 时它会自己停
+        double now = EditorApplication.timeSinceStartup;
+        Liquid2DEditorPreview.Advance((float)(now - _last));
+        _last = now;
+    }
+}
+```
 
 
 ## 🚀 性能优化指南（物理）
@@ -678,8 +718,8 @@ public class Checkpoint : MonoBehaviour
 
 > [!WARNING]
 > GPU 模式下，粒子数据常驻 GPU，**CPU 端的数据默认是陈旧的**。`Liquid2DSimulation.Instance` 上的接口：  
-> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒）。  
-> - 读到的是旧值：`GetPosition`、`GetVelocity`、`Store.GetColor`、调试 Gizmos。  
+> - 照常可用：`Spawn`、`Despawn`、`ClearAll`、`IsAlive`、`CaptureSnapshot`、`RestoreSnapshot`、存活粒子数统计；改已有的粒子：`SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`（下一个物理步起生效）、`SetLifetime`（从现在起再活几秒；0 是永不到期，要马上去掉请用 `Despawn`）。  
+> - 读到的是旧值：`GetPosition`、`GetVelocity`、`Store.GetColor`。编辑器里开着 `Liquid2DDebugGizmos` 时会自动回读，读到的是新值，但帧率会下降；打包后不会回读，别拿编辑器里的结果当准。  
 > - 写了不起作用：`Store` 上的 `SetPosition`、`SetVelocity`、`AddVelocity`、`SetColor`。请用 `Liquid2DSimulation.Instance` 上的同名方法，两种模式都有效。要推动一片区域里的粒子，用[力场](#-力场)组件更省事。  
 > - 想知道一块区域里有多少流体、水面多高，不用读粒子：用[流体传感器](#-流体传感器)组件，GPU 模式也能用。  
 >
@@ -687,7 +727,7 @@ public class Checkpoint : MonoBehaviour
 > 渲染（Renderer Feature）直接读取 GPU 缓冲，不受此影响。
 
 ### 性能基准
-Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，关闭垂直同步、不限帧，Unity 6000.3。场景使用 DevScene 的渲染设置，N 个粒子静止铺满容器；固定步长 0.02 s，3 个子步。每档预热 3 秒、计时 5 秒，表中是 3 轮的中位数。桌面与 WebGPU 的数据测于 1.6.0 之前，1.7.0 没有重测。
+Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，关闭垂直同步、不限帧，Unity 6000.3。场景使用 DevScene 的渲染设置，N 个粒子静止铺满容器；固定步长 0.02 s，3 个子步。每档预热 3 秒、计时 5 秒，表中是 3 轮的中位数。桌面与 WebGPU 的数据测于 1.6.0 之前，之后没有重测。
 
 | 粒子数 | GPU 模式 | CPU 模式 |
 | ---: | ---: | ---: |
@@ -708,11 +748,12 @@ Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，�
   | 机型（GPU） | GPU 模式 | CPU 模式 |
   | --- | --- | --- |
   | Galaxy S24（Adreno 750） | 2,000～160,000 粒子都保持 30 fps（该机帧率上限） | 10,000 粒子 30 fps，20,000 约 20 fps，40,000 约 8 fps |
+  | Pixel 9（Mali-G715） | 2,000～80,000 粒子都保持 30 fps（该机帧率上限），160,000 约 27 fps | 5,000 粒子 30 fps，10,000 约 25 fps，20,000 约 8.5 fps |
   | Galaxy A54 5G（Mali-G68） | 2,000～20,000 约 59 fps（该机帧率上限 60），40,000 约 37 fps，80,000 约 14 fps | 5,000 约 53 fps，10,000 约 15 fps，20,000 约 7.5 fps |
   | Galaxy A32（Mali-G52） | 2,000 约 29 fps，5,000 约 26 fps，10,000 约 22 fps，20,000 约 14 fps | 2,000 约 31 fps，5,000 约 10.5 fps |
   | Galaxy A05s（Adreno 610） | 2,000 约 29 fps，5,000 约 22 fps | 2,000 约 35 fps，5,000 约 33 fps |
 
-  都是 1.7.0 的数据。
+  Pixel 9 是 1.8.0 的数据，其余是 1.7.0 的；A54、A32 用 1.8.0 重测过，没有明显差别。
 
 - **低端手机、两三千个粒子以内先试 CPU 模式**：这类手机的 GPU 光是画面就很吃力，CPU 模式把求解交给 CPU 的几个核，粒子不多时反而更快。粒子再多时要看机型：5,000 粒子时 A05s 仍是 CPU 模式快，A32 则是 GPU 模式快得多。请在目标机上把两种模式都试一下。
 - GPU 模式下，场景里有销毁区域或动态刚体时，主线程每个物理步都要等 GPU 算完。打开 `GpuAsyncReadback`（也可在代码里设 `Liquid2DSimulation.GpuAsyncReadback`）就不用等（GPU 落后满 3 帧时才等一下），A05s 上 2,000 粒子的主线程耗时从约 43 ms 降到约 22 ms，帧率从约 23 提到 29 fps；代价是结果最多晚 3 帧：粒子进入销毁区域后晚几帧才消失，刚体受到的流体力也是几帧之前的。浮力会按刚体这期间的移动修正，所以浮体照样停得住，只是少弹几下，从深水里浮上来也慢一些；用 `Push` 碰撞器的很轻的物体会多晃一点，介意的话改用 `Submerge`。默认关闭。

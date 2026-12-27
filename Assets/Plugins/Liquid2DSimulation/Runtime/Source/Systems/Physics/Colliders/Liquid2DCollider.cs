@@ -120,15 +120,29 @@ namespace Fs.Liquid2D
             CachedTransform = transform;
             _forceReceiver = GetComponentInParent<ILiquid2DForceReceiver>();
             _body = GetComponentInParent<Rigidbody2D>();
+            InvalidateBodyVolume();
             Liquid2DColliderRegistry.Register(this);
         }
 
-        // 拆下来或换到别的刚体下面时重新找。 // Look it up again when detached or moved under another body. // 取り外しや付け替え時に再取得。
-        private void OnTransformParentChanged() => _body = GetComponentInParent<Rigidbody2D>();
+        // 拆下来或换到别的刚体下面时重新找。力的接收者也变了的，要重新登记：注册表按它把同一物体的碰撞器排在一起。 // Look it up again when detached or moved under another body. When the force receiver changes, too, register anew: the registry keeps the colliders of one body together by it. // 取り外しや付け替え時に再取得。力レシーバーも変わる場合は登録し直す（レジストリが同一物体のコライダーを隣接させるため）。
+        private void OnTransformParentChanged()
+        {
+            _body = GetComponentInParent<Rigidbody2D>();
+            if (!isActiveAndEnabled || ReferenceEquals(_forceReceiver, GetComponentInParent<ILiquid2DForceReceiver>())) return;
+            OnDisable();
+            OnEnable();
+        }
+
+        // 浮力用的体积只算启用着的碰撞器。 // The buoyancy volume counts enabled colliders only. // 浮力用の体積は有効なコライダーだけを数える。
+        private void InvalidateBodyVolume()
+        {
+            if (_forceReceiver is Liquid2DRigidbodyBridge bridge) bridge.InvalidateBodyCache();
+        }
 
         protected virtual void OnDisable()
         {
             Liquid2DColliderRegistry.Unregister(this);
+            InvalidateBodyVolume();
             _hasPrevCenter = false; // 重置速度跟踪，避免重新启用时因位置跳变产生虚假速度。 // Reset velocity tracking so re-enabling doesn't yield a spurious velocity from a position jump. // 再有効化時の偽速度を防ぐ。
         }
 
@@ -173,9 +187,12 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 把当前世界状态写入 blittable 描述；多边形/边链把世界顶点追加到 pointsAccum 并设置 pointStart/pointCount。
+        /// 坐标按 transform 算：刚体开了 Interpolate 或 Extrapolate 时，<see cref="Liquid2DColliderRegistry"/> 会统一换算到物理位置。不要自己用 <c>Rigidbody2D.position</c>，否则会校正两次。
         /// Write the current world state into the blittable description; polygon/edge chain append world vertices to
         /// pointsAccum and set pointStart/pointCount.
+        /// Compute coordinates from the transform: with Interpolate or Extrapolate on, <see cref="Liquid2DColliderRegistry"/> maps them to the physics pose. Don't use <c>Rigidbody2D.position</c> yourself, or the correction is applied twice.
         /// 現在のワールド状態を blittable 記述に書き込む。多角形/エッジは頂点を pointsAccum に追加。
+        /// 座標は transform から求めること。Interpolate / Extrapolate がオンの剛体では <see cref="Liquid2DColliderRegistry"/> が物理姿勢に変換するため、自分で <c>Rigidbody2D.position</c> を使うと二重に補正される。
         /// </summary>
         public abstract void Fill(ref Liquid2DColliderData data, List<float2> pointsAccum);
 

@@ -244,8 +244,10 @@ namespace Fs.Liquid2D
         private bool  _isMoving;              // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         private bool  _isMoveComplete;        // Once 模式完成标志。 // Once-mode completion flag. // Once モード完了フラグ。
 
-        public float FlowRateFactor => flowRateFactor;     // 流量调整系数，用 SetFlowRateFactor 修改。 // Flow rate adjustment factor, changed with SetFlowRateFactor. // 流量調整係数。変更は SetFlowRateFactor で。
-        public float EjectForceFactor => ejectForceFactor; // 喷射力调整系数，用 SetEjectForceFactor 修改。 // Ejection force adjustment factor, changed with SetEjectForceFactor. // 噴射力調整係数。変更は SetEjectForceFactor で。
+        /// <summary>流量调整系数，用 <see cref="SetFlowRateFactor"/> 修改。 // Flow rate adjustment factor, changed with <see cref="SetFlowRateFactor"/>. // 流量調整係数。変更は <see cref="SetFlowRateFactor"/> で。</summary>
+        public float FlowRateFactor => flowRateFactor;
+        /// <summary>喷射力调整系数，用 <see cref="SetEjectForceFactor"/> 修改。 // Ejection force adjustment factor, changed with <see cref="SetEjectForceFactor"/>. // 噴射力調整係数。変更は <see cref="SetEjectForceFactor"/> で。</summary>
+        public float EjectForceFactor => ejectForceFactor;
         public bool IsSpawning { get; private set; }       // 是否正在喷射中。 // Whether it is currently spawning. // 現在噴射中かどうか。
         public bool IsMoving => _isMoving;                 // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         public int  CurrentWaypointIndex => _waypointCurrentIndex; // 当前目标路径点索引。 // Current target waypoint index. // 現在の目標ウェイポイントインデックス。
@@ -373,8 +375,8 @@ namespace Fs.Liquid2D
         private void UpdateFlowInterval()
         {
             float interval = 1f / _flowRateUse;
-            // 0、NaN 和小到间隔溢出的流量都当作不喷，否则攒的时间会算成 NaN，流量恢复后也不再出粒子。 // Treat 0, NaN and flows so small that the interval overflows as no flow; otherwise the accumulated time becomes NaN and spawning never recovers. // 0、NaN、間隔がオーバーフローするほど小さい流量は噴射なしとして扱います。溜まった時間が NaN になり、流量が戻っても粒子が出なくなるのを防ぎます。
-            if (!(interval >= 0f && interval < float.PositiveInfinity))
+            // 0、NaN 和小到一百万秒也喷不出一个粒子的流量都当作不喷：间隔太大时，下面折算出来的时间会溢出，流量恢复后要么一下喷出一大团，要么不再出粒子。 // Treat 0, NaN and flows below one particle per million seconds as no flow: with an interval that large the rescaling below overflows, and once the flow is back a clump bursts out or spawning never recovers. // 0、NaN、百万秒に 1 粒子未満の流量は噴射なしとして扱います。間隔が大きすぎると下の換算がオーバーフローし、流量が戻ったときに塊で噴き出すか、粒子が出なくなります。
+            if (!(interval >= 0f && interval < 1e6f))
             {
                 _flowRateUse = 0f;
                 return;

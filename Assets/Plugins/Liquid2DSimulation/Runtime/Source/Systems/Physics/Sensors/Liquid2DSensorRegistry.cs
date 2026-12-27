@@ -67,6 +67,8 @@ namespace Fs.Liquid2D
         private static readonly List<float2> _pointScratch = new List<float2>();
         private static uint[] _resultScratch = Array.Empty<uint>();
 
+        private static int _restored; // 还原过几次快照。 // Times a snapshot was restored. // スナップショットが復元された回数。
+
         /// <summary>当前注册的传感器数。 // Number of registered sensors. // 登録されたセンサー数。</summary>
         public static int Count => _active.Count;
 
@@ -127,14 +129,16 @@ namespace Fs.Liquid2D
         /// <summary>液体整个换掉了（还原快照）：还在路上的结果作废，不触发事件。 // The liquid was replaced as a whole (a snapshot was restored): void the results still in flight without raising events. // 流体が丸ごと入れ替わった（スナップショットの復元）：未着の結果を無効にし、イベントは発生させない。</summary>
         internal static void Invalidate()
         {
+            _restored++;
             foreach (var s in _active) s.Invalidate();
         }
 
         /// <summary>液体全部没了：所有传感器归零，还在路上的结果作废。 // All liquid is gone: zero every sensor and void the results still in flight. // 流体がなくなった：全センサーを 0 にし、未着の結果を無効にする。</summary>
         internal static void Drain()
         {
-            // 从后往前，每次核对下标：事件里可能禁用、销毁别的传感器。 // Backwards, checking the index each time: event handlers may disable or destroy other sensors. // 後ろから、毎回添字を確認（イベント内で他のセンサーが無効化・破棄され得る）。
-            for (int i = _active.Count - 1; i >= 0; i--)
+            // 从后往前，每次核对下标：事件里可能禁用、销毁别的传感器。事件里还原了快照时，流体又有了，其余的传感器由下一份结果决定。 // Backwards, checking the index each time: event handlers may disable or destroy other sensors. If one restores a snapshot, there is liquid again, and the next result decides for the remaining sensors. // 後ろから、毎回添字を確認（イベント内で他のセンサーが無効化・破棄され得る）。イベント内で復元されたら流体が戻っているため、残りのセンサーは次の結果で決まる。
+            int restored = _restored;
+            for (int i = _active.Count - 1; i >= 0 && restored == _restored; i--)
                 if (i < _active.Count) _active[i].Drain();
         }
     }

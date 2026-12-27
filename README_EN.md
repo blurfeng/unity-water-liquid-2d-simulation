@@ -74,7 +74,11 @@ The core algorithm of the fluid physics solver mainly references [SebLague/Fluid
 - [⛲ Particle Spawner Setup Guide](#-particle-spawner-setup-guide)
   - [Controlling Ejection](#controlling-ejection)
   - [Swing and Path Movement](#swing-and-path-movement)
+  - [Controlling the Spawner from Timeline](#controlling-the-spawner-from-timeline)
 - [💾 Initial Fluid and Snapshots](#-initial-fluid-and-snapshots)
+  - [Fluid That Is There from the Start](#fluid-that-is-there-from-the-start)
+  - [Snapshots: Save Games and Level Resets](#snapshots-save-games-and-level-resets)
+- [👁 Previewing Fluid without Play Mode (Editor Scripts)](#-previewing-fluid-without-play-mode-editor-scripts)
 - [🚀 Performance Optimization Guide (Physics)](#-performance-optimization-guide-physics)
   - [Liquid2DPhysicsConfig Component](#liquid2dphysicsconfig-component)
   - [Choosing CPU / GPU Solve Mode](#choosing-cpu--gpu-solve-mode)
@@ -97,7 +101,7 @@ In practice, the particle fusion effect is achieved by stacking and clipping the
 | Custom SPH physics                | A pure-data SPH dual-density solver, independent of Unity physics, with no per-particle GameObject; smooth even at tens of thousands of particles. |
 | CPU / GPU dual mode               | CPU is based on the Job System + Burst; GPU uses Compute Shaders with resident data for larger scale. Automatically falls back to CPU when the platform doesn't support it. |
 | Rich fluid materials              | Configurable viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more, with built-in Water / Lava / Foam / Sand presets. |
-| Scene interaction                 | Custom colliders block fluid, two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors (fill ratio, surface height, full and empty events). |
+| Scene interaction                 | Custom colliders block fluid (or use an object's own Unity colliders, Tilemap or sprite), two-way rigidbody coupling (wash-away / buoyant float), force fields (attract / repel / swirl), dead zones for recycling, and fluid sensors (fill ratio, surface height, full and empty events). |
 | Initial fluid and snapshots       | Fluid of any shape that is there from the start; capture all the fluid, restore it and write it into save files, for level resets and save games. |
 | Timeline control                  | Control when spawners spray from Timeline, with keyframes for flow and force (needs the Timeline package).    |
 | Multi color-space mixing          | Fluids of different colors mix when they meet, with three mixing algorithms: Oklab / RYB / LinearRgb.         |
@@ -473,7 +477,7 @@ Additionally, `Liquid2DEdgeCollider` / `Liquid2DCustomCollider` / `Liquid2DMeshC
 > [!TIP]
 > Each collider has an optional list of `nameTag`s: when left empty it applies to **all** particles; when filled in it **only blocks particle groups matching ANY tag in the list** (multiple tags allowed; matching any one applies).  
 > This lets you create effects like "certain fluids can pass through certain objects."  
-> Note: limited by the `int` bitmask, the number of distinct `nameTag`s globally is capped at 32; tags beyond that are ignored and log a one-time warning.
+> Note: limited by the `int` bitmask, the number of distinct `nameTag`s globally is capped at 32 (the empty tag counts as one); tags beyond that are ignored and log a one-time warning.
 
 ### Using Unity's Colliders Directly
 If an object already has a Unity `Collider2D`, there is no need to set up its shape again: add `Liquid2DUnityCollider` (menu `Liquid 2D/Colliders/Liquid 2D Unity Collider`) to **the same object**, and the fluid follows Unity's outline.
@@ -521,7 +525,7 @@ Main parameters:
   - `maxSpeedChange`: The upper limit of the velocity change per step, preventing sudden over-acceleration.
 - **Buoyancy (Archimedes' principle)**
   - `useBuoyancy`: Enable buoyancy.
-  - `bodyVolume`: The object's volume (2D area); when 0, it is automatically computed from the child collider shapes.
+  - `bodyVolume`: The object's volume (2D area); when 0, it is automatically computed from the child collider shapes. Edges without thickness (`EdgeCollider2D`, or a `CompositeCollider2D` with `Geometry Type` set to `Outlines`) have no area and thus no buoyancy: use `Polygons` instead, or enter the volume here.
     - When several colliders of one body **overlap**, the automatic volume is too large (the pieces' areas are added up); enter it by hand.
   - `fullSubmersionContacts`: The number of contact particles required to be considered "fully submerged."
   - `submergedLinearDrag` / `submergedAngularDrag`: The linear / angular damping when submerged.
@@ -569,6 +573,7 @@ The shape of the area is set up like that of a dead zone (`shape` with `size` / 
 You can also read it and subscribe from code:
 ```csharp
 using Fs.Liquid2D;
+using UnityEngine;
 
 var sensor = GetComponent<Liquid2DSensor>();
 float ratio = sensor.FillRatio;                       // fill ratio, 0 to 1
@@ -585,7 +590,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("Full"));
 - With the object selected, the Scene view draws the area; in Play mode it also draws the surface and shows the fill ratio.
 
 ## ⛲ Particle Spawner Setup Guide
-The `Liquid2DSpawner` particle spawner is used to generate fluid particles, similar to a water pipe or fountain.  
+The `Liquid2DSpawner` particle spawner is used to generate fluid particles, similar to a water pipe or fountain. To fill an area in one go, use `Liquid2DRegionSpawner` (menu `Liquid 2D/Gameplay/Liquid 2D Region Spawner`); with `Refill Enabled` on, it keeps the area topped up.  
 The following mainly explains the important features or parameters; for more detailed parameters, check the Tooltips in the Inspector panel.
 
 ### Controlling Ejection
@@ -629,7 +634,7 @@ Without Timeline, a script can call `StartSpawnImmediately()` to skip the start 
 
 ### Fluid That Is There from the Start
 The `Liquid 2D/Gameplay/Liquid 2D Initial Particles` component (`Liquid2DInitialParticles`) spawns a particle asset (`Liquid2DParticleAsset`) laid out in advance, in any shape. The particles are placed by the object's position, rotation and mirroring at the moment of spawning.  
-The easiest way to make an asset: enter Play mode, let the fluid settle the way you want it and click `Save Current Liquid as Asset…` in the component's Inspector; after leaving Play mode, drag the asset onto `Particles`. You can also fill it from a script with `Liquid2DParticleAsset.SetParticles`; place neighbors `descriptor.Material.GetRestSpacing(targetDensity)` apart and the fluid won't burst apart at the start.
+The easiest way to make an asset: enter Play mode, let the fluid settle the way you want it and click `Save Current Liquid as Asset…` in the component's Inspector; after leaving Play mode, drag the asset onto `Particles`. You can also fill it from a script with `Liquid2DParticleAsset.SetParticles`; place neighbors `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` apart and the fluid won't burst apart at the start (read it in `Start` or later; in `Awake` the `Liquid2DPhysicsConfig` may not have been applied yet).
 
 - The component spawns in `Start`, before the `Start` of ordinary scripts, so a loading script can restore a snapshot in its own `Start` without doubling the fluid. To control it yourself, disable the component and call `Spawn()`; calling it again first removes what the previous call spawned. `Clear()` removes only what the component spawned.
 - Scaling the object only spreads the particles apart and doesn't change their size, so it is usually best left at 1.
@@ -638,6 +643,7 @@ The easiest way to make an asset: enter Play mode, let the fluid settle the way 
 `CaptureSnapshot` captures all the fluid as it is now, and `RestoreSnapshot` brings it back at any time, as often as you like. Positions, velocities, colors, sizes, remaining lifetimes and foam are the same as when it was captured, and the picture changes in the same frame without flickering.
 
 ```csharp
+using System.IO;
 using Fs.Liquid2D;
 using UnityEngine;
 
@@ -645,20 +651,54 @@ public class Checkpoint : MonoBehaviour
 {
     [SerializeField] private Liquid2DParticleDescriptor[] _liquids; // every descriptor used in the game
     private Liquid2DParticleSnapshot _snapshot;
+    private static string FilePath => Path.Combine(Application.persistentDataPath, "liquid.bytes");
 
+    // Checkpoint: kept in memory.
     public void Save() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) _snapshot = s; });
     public void Load() { if (_snapshot != null) Liquid2DSimulation.Instance.RestoreSnapshot(_snapshot); }
 
-    public byte[] ToSaveFile() => _snapshot.ToBytes();
-    public void FromSaveFile(byte[] bytes) => _snapshot = Liquid2DParticleSnapshot.FromBytes(bytes, _liquids);
+    // Save file: write it in the callback. In GPU mode the snapshot isn't there yet when this method returns.
+    public void SaveToFile() => Liquid2DSimulation.Instance.CaptureSnapshot(s => { if (s != null) File.WriteAllBytes(FilePath, s.ToBytes()); });
+    public void LoadFromFile() => Liquid2DSimulation.Instance.RestoreSnapshot(Liquid2DParticleSnapshot.FromBytes(File.ReadAllBytes(FilePath), _liquids));
 }
 ```
 
 - In GPU mode the callback comes a few frames later (usually 1 to 3), but the contents are those of the moment of the call, and the main thread doesn't wait for the GPU. The callback gets `null` if the data couldn't be read.
 - When saving in `OnApplicationPause` or `OnApplicationQuit` there may be no next frame: pass `waitForGpu: true`, and the main thread waits for the GPU and calls back right away (WebGPU can't wait).
-- A snapshot holds **the fluid only**. Save rigidbodies, spawners, random numbers and solver parameters yourself. After a restore, a `Liquid2DRegionSpawner` with auto-refill on takes its regions for empty and fills them again, so leave auto-refill off in scenes that restore snapshots. If you restore in `Start`, leave its `Spawn On Start` off too: either may run first, and the fluid may end up doubled.
+- A snapshot holds **the fluid only**. Save rigidbodies, spawners, random numbers and solver parameters yourself. After a restore, a `Liquid2DRegionSpawner` with `Refill Enabled` on takes its regions for empty and fills them again, so leave it off in scenes that restore snapshots. If you restore in `Start`, leave its `Spawn On Start` off too: either may run first, and the fluid may end up doubled.
 - The restored particles are new ones; all earlier handles become stale.
 - The bytes store descriptors by asset name only: give your fluids different names, and don't rename them once saves exist. If a descriptor is missing when loading, that fluid is skipped with a warning; damaged data, or data saved by a newer version of the plugin, throws `System.IO.InvalidDataException`. A particle takes 60 bytes, so 10,000 take about 600 KB; compress them yourself if needed.
+
+## 👁 Previewing Fluid without Play Mode (Editor Scripts)
+`Liquid2DEditorPreview` runs the simulation on the open scenes in edit mode and shows it in the Scene and Game views; Pro's Preview Liquid panel is built on it. It exists in the editor only, so put your script in an `Editor` folder. The scene isn't changed, and stopping puts everything back.
+
+```csharp
+using Fs.Liquid2D;
+using UnityEditor;
+
+public static class LiquidPreviewMenu
+{
+    private static double _last;
+
+    [MenuItem("Tools/Toggle Liquid Preview")]
+    private static void Toggle()
+    {
+        EditorApplication.update -= Tick;
+        if (Liquid2DEditorPreview.IsRunning) { Liquid2DEditorPreview.Stop(); return; }
+        if (!Liquid2DEditorPreview.Start()) return; // no preview in Play mode or Prefab Mode
+        _last = EditorApplication.timeSinceStartup;
+        EditorApplication.update += Tick;
+    }
+
+    private static void Tick()
+    {
+        if (!Liquid2DEditorPreview.IsRunning) { EditorApplication.update -= Tick; return; } // it stops by itself on saving, scene changes and entering Play mode
+        double now = EditorApplication.timeSinceStartup;
+        Liquid2DEditorPreview.Advance((float)(now - _last));
+        _last = now;
+    }
+}
+```
 
 
 ## 🚀 Performance Optimization Guide (Physics)
@@ -678,16 +718,16 @@ The component's `Mode` field decides the solve platform. **GPU mode is recommend
 
 > [!WARNING]
 > In GPU mode, particle data is resident on the GPU and the **CPU-side data is stale by default**. For the API on `Liquid2DSimulation.Instance` this means:  
-> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, `CaptureSnapshot`, `RestoreSnapshot`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now).  
-> - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`, debug Gizmos.  
-> - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use the methods of the same names on `Liquid2DSimulation.Instance`, which work in both modes. To push all the particles in an area, a force field component is easier.  
+> - Works as usual: `Spawn`, `Despawn`, `ClearAll`, `IsAlive`, `CaptureSnapshot`, `RestoreSnapshot`, alive-count statistics; and to change existing particles, `SetPosition`, `SetVelocity`, `AddVelocity`, `SetColor` (from the next physics step on) and `SetLifetime` (seconds left from now; 0 means it never expires, so use `Despawn` to remove a particle at once).  
+> - Returns old values: `GetPosition`, `GetVelocity`, `Store.GetColor`. While `Liquid2DDebugGizmos` is shown in the editor, the data is read back automatically, so the values are up to date but the frame rate drops. Builds don't do this, so don't rely on what you see in the editor.  
+> - Has no effect: `SetPosition`, `SetVelocity`, `AddVelocity` and `SetColor` on `Store`. Use the methods of the same names on `Liquid2DSimulation.Instance`, which work in both modes. To push all the particles in an area, a [force field](#-force-fields) component is easier.  
 > - To know how much fluid is in an area or how high its surface is, there is no need to read particles: use the [fluid sensor](#-fluid-sensors) component, which also works in GPU mode.  
 >
 > If you really need to read this data in GPU mode, you can enable `GpuReadbackToStore`, but this incurs a **synchronous GPU→CPU stall** with significant overhead, so **keep it off in production**.  
 > Rendering (the Renderer Feature) reads the GPU buffers directly and is unaffected by this.
 
 ### Benchmarks
-Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window, VSync off with no frame cap, Unity 6000.3. The scene uses DevScene's render settings, with N particles resting in a filled container; fixed step 0.02 s, 3 substeps. Each tier warms up for 3 seconds and is timed for 5 seconds; the table shows the median of 3 runs. The desktop and WebGPU numbers predate 1.6.0 and have not been measured again on 1.7.0.
+Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window, VSync off with no frame cap, Unity 6000.3. The scene uses DevScene's render settings, with N particles resting in a filled container; fixed step 0.02 s, 3 substeps. Each tier warms up for 3 seconds and is timed for 5 seconds; the table shows the median of 3 runs. The desktop and WebGPU numbers predate 1.6.0 and have not been measured again since.
 
 | Particles | GPU mode | CPU mode |
 | ---: | ---: | ---: |
@@ -708,11 +748,12 @@ Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window
   | Device (GPU) | GPU mode | CPU mode |
   | --- | --- | --- |
   | Galaxy S24 (Adreno 750) | 30 fps (the device's frame cap) from 2,000 to 160,000 particles | 30 fps at 10,000, about 20 fps at 20,000, about 8 fps at 40,000 |
+  | Pixel 9 (Mali-G715) | 30 fps (the device's frame cap) from 2,000 to 80,000 particles, about 27 fps at 160,000 | 30 fps at 5,000, about 25 fps at 10,000, 8.5 fps at 20,000 |
   | Galaxy A54 5G (Mali-G68) | about 59 fps from 2,000 to 20,000 (the device's frame cap is 60), 37 fps at 40,000, 14 fps at 80,000 | about 53 fps at 5,000, 15 fps at 10,000, 7.5 fps at 20,000 |
   | Galaxy A32 (Mali-G52) | about 29 fps at 2,000, 26 fps at 5,000, 22 fps at 10,000, 14 fps at 20,000 | about 31 fps at 2,000, 10.5 fps at 5,000 |
   | Galaxy A05s (Adreno 610) | about 29 fps at 2,000, 22 fps at 5,000 | about 35 fps at 2,000, 33 fps at 5,000 |
 
-  All numbers are from 1.7.0.
+  The Pixel 9 numbers are from 1.8.0, the others from 1.7.0. Measured again with 1.8.0, the A54 and A32 showed no noticeable difference.
 
 - **On entry-level phones with up to two or three thousand particles, try CPU mode first**: drawing alone keeps such a GPU busy, while CPU mode spreads the solve over the CPU cores and is faster as long as there are not many particles. Beyond that it depends on the phone: at 5,000 particles CPU mode is still faster on the A05s, while GPU mode is much faster on the A32. Try both modes on the target device.
 - In GPU mode, with dead zones or dynamic rigidbodies in the scene, the main thread waits for the GPU on every physics step. Turn on `GpuAsyncReadback` (or set `Liquid2DSimulation.GpuAsyncReadback` from code) and it no longer waits unless the GPU falls 3 frames behind: on the A05s with 2,000 particles, main-thread time drops from about 43 ms to 22 ms per frame and the frame rate rises from about 23 to 29 fps. In return, results arrive up to 3 frames late: particles vanish a few frames after entering a dead zone, and rigidbodies feel the fluid forces of a few frames ago. Buoyancy is corrected for how far the body has moved since, so floating bodies still come to rest, only with fewer bounces, and they rise from deep water a little more slowly. Very light bodies with `Push` colliders bob a little more; use `Submerge` if that bothers you. Off by default.

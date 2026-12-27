@@ -64,7 +64,7 @@ namespace Fs.Liquid2D
              "到達後、充填率が設定値からヒステリシスを引いた値を下回ったとき。")]
         private UnityEvent _onThresholdLost = new UnityEvent();
 
-        private int[] _counts = Array.Empty<int>(); // 按 typeId。 // By typeId. // typeId 順。
+        private int[] _counts = Array.Empty<int>(); // 按 typeId。区域空了也不清，读的时候先看 ParticleCount。 // By typeId. Not cleared when the area empties; readers check ParticleCount first. // typeId 順。空になっても消さず、読むときに先に ParticleCount を見る。
         private float2 _lower, _cellSize; // 最近一份结果的格子。 // Grid of the latest result. // 最新の結果のグリッド。
         private int _surfaceRow; // 液面在第几行格子的顶，0 = 没有液面。 // The surface is the top of this row (counted from 1), 0 = no surface. // 液面が何行目の上端か（0 = 液面なし）。
         private int _groupMask;
@@ -113,7 +113,7 @@ namespace Fs.Liquid2D
         {
             // 描述符上记的序号可能是上一个仿真实例留下的，要核对。 // The index stored on the descriptor may be left over from a previous simulation instance, so verify it. // 記述子の番号は以前のシミュレーションの残りかもしれないため確認する。
             int id = descriptor ? descriptor.RuntimeTypeId : -1;
-            if ((uint)id >= (uint)_counts.Length || !Liquid2DSimulation.HasInstance) return 0;
+            if (ParticleCount == 0 || (uint)id >= (uint)_counts.Length || !Liquid2DSimulation.HasInstance) return 0;
             var known = Liquid2DSimulation.Instance.Descriptors;
             return id < known.Count && known[id] == descriptor ? _counts[id] : 0;
         }
@@ -140,7 +140,6 @@ namespace Fs.Liquid2D
             Liquid2DSensorRegistry.Unregister(this);
             Version++;
             _disabled++;
-            Array.Clear(_counts, 0, _counts.Length);
             ParticleCount = _surfaceRow = 0;
             FillRatio = 0f;
             IsThresholdReached = false;
@@ -165,8 +164,13 @@ namespace Fs.Liquid2D
                 area += math.countbits(results[y]);
                 covered += math.countbits(results[y] & results[y + cells]);
             }
-            if (_counts.Length != typeCount) _counts = new int[typeCount];
-            for (int t = 0; t < typeCount; t++) particles += _counts[t] = (int)results[start + 2 * cells + t];
+            int counts = start + 2 * cells;
+            for (int t = 0; t < typeCount; t++) particles += (int)results[counts + t];
+            if (particles > 0)
+            {
+                if (_counts.Length != typeCount) _counts = new int[typeCount];
+                for (int t = 0; t < typeCount; t++) _counts[t] = (int)results[counts + t];
+            }
 
             // 液面：从上往下，第一片够大的流体的顶。一片 = 相邻的、一半以上有流体的行。倾斜的杯口、圆的顶上很窄，一两滴水就能占满一行，所以不到全部流体 1/8 的不算。
             // Surface: from the top down, the top of the first large enough piece of liquid. A piece = adjacent rows that are more than half covered. The rim of a tilted cup and the top of a circle are so narrow that a drop or two fill a row, hence pieces under 1/8 of all the liquid don't count.
@@ -194,9 +198,7 @@ namespace Fs.Liquid2D
         internal void Drain()
         {
             Version++;
-            if (ParticleCount == 0) return;
-            Array.Clear(_counts, 0, _counts.Length);
-            Publish(0, 0f, 0);
+            if (ParticleCount > 0) Publish(0, 0f, 0);
         }
 
         // 记下结果，再触发事件。事件里若禁用了组件或清空了流体（版本变了），这份结果就过期了，后面的事件不再触发。结果本来就是空的时，再清空一次也还是空的，只有禁用或还原了快照才算过期。

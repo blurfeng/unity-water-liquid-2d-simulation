@@ -35,6 +35,7 @@ namespace Fs.Liquid2D
         // Tags already warned as overflowing the 32-group int bitmask (group id ≥ 32); deduped per tag to avoid per-frame spam.
         // int ビットマスク上限（グループ id ≥ 32）超過として警告済みのタグ。タグ単位で去重し毎フレームの重複警告を防ぐ。
         private static readonly HashSet<string> _overflowWarnedTags = new HashSet<string>();
+        internal static void ResetWarnings() => _overflowWarnedTags.Clear();
 
         /// <summary>当前注册的碰撞体数。 // Number of registered colliders. // 登録コライダー数。</summary>
         public static int Count => _active.Count;

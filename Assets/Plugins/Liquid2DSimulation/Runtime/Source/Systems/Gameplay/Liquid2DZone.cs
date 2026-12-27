@@ -13,11 +13,9 @@ namespace Fs.Liquid2D
     public abstract class Liquid2DZone : MonoBehaviour
     {
         /// <summary>
-        /// 区域支持的形状（实心形状子集）。最初只有销毁区域，名字就沿用下来，<c>Liquid2DDeadZone.DeadZoneShape</c> 的写法照样有效。
-        /// Solid shapes supported by a zone. The name dates from when only dead zones had it, so <c>Liquid2DDeadZone.DeadZoneShape</c> still works.
-        /// 領域がサポートする形状。名前は破棄領域だけだった頃のもので、<c>Liquid2DDeadZone.DeadZoneShape</c> という書き方も引き続き有効。
+        /// 区域支持的形状（实心形状子集）。 // Solid shapes supported by a zone. // 領域がサポートする形状。
         /// </summary>
-        public enum DeadZoneShape
+        public enum ZoneShape
         {
             /// <summary>有向矩形盒。 // Oriented box. // 有向ボックス。</summary>
             Box = 0,
@@ -33,7 +31,7 @@ namespace Fs.Liquid2D
              "区域的形状。",
              "Shape of the area.",
              "領域の形状。")]
-        private DeadZoneShape shape = DeadZoneShape.Box;
+        private ZoneShape shape = ZoneShape.Box;
 
         [SerializeField, LocalizationTooltip(
              "盒尺寸（全尺寸，受物体缩放影响）。仅 Box 形状使用。",
@@ -86,13 +84,13 @@ namespace Fs.Liquid2D
 
             switch (shape)
             {
-                case DeadZoneShape.Circle:
+                case ZoneShape.Circle:
                     data.Shape = Liquid2DColliderShape.Circle;
                     data.Center = WorldCenter;
                     data.Radius = radius * scale;
                     break;
 
-                case DeadZoneShape.Capsule:
+                case ZoneShape.Capsule:
                     data.Shape = Liquid2DColliderShape.Capsule;
                     data.Center = WorldCenter;
                     data.Rotation = ZRotationRadians;
@@ -100,7 +98,7 @@ namespace Fs.Liquid2D
                     data.Radius = radius * scale;
                     break;
 
-                case DeadZoneShape.Polygon:
+                case ZoneShape.Polygon:
                     data.Shape = Liquid2DColliderShape.Polygon;
                     data.Center = WorldCenter;
                     data.PointStart = pointsAccum.Count;
@@ -131,13 +129,13 @@ namespace Fs.Liquid2D
         {
             switch (shape)
             {
-                case DeadZoneShape.Circle:
+                case ZoneShape.Circle:
                 {
                     float scale = Mathf.Abs(transform.lossyScale.x);
                     Gizmos.DrawWireSphere(transform.position, radius * scale);
                     break;
                 }
-                case DeadZoneShape.Capsule:
+                case ZoneShape.Capsule:
                 {
                     Gizmos.matrix = Matrix4x4.TRS(transform.position, transform.rotation, Vector3.one * Mathf.Abs(transform.lossyScale.x));
                     float hl = 0.5f * length;
@@ -148,7 +146,7 @@ namespace Fs.Liquid2D
                     Gizmos.matrix = Matrix4x4.identity;
                     break;
                 }
-                case DeadZoneShape.Polygon:
+                case ZoneShape.Polygon:
                 {
                     if (points == null || points.Length < 2) break;
                     int n = points.Length;
