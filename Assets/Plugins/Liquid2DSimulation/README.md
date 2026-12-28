@@ -131,10 +131,11 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `StartSpawnImmediately()`：跳过启动延迟马上开始喷射。
 
 ### 初始流体与快照
-- **一进场景就有的流体** `Liquid2DInitialParticles`：在 `Start` 里生成一份预先摆好的 `Liquid2DParticleAsset`，任意形状，按生成那一刻物体的位置、旋转、翻转摆放。做资产：进 Play，等流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`，退出 Play 后拖到 `Particles` 上。脚本可用 `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles`，相邻粒子隔 `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)`（在 `Start` 或之后取）。
+- **一进场景就有的流体** `Liquid2DInitialParticles`：在 `Start` 里生成一份预先摆好的 `Liquid2DParticleAsset`，任意形状，按生成那一刻物体的位置、旋转、翻转摆放。做资产：进 Play，等流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`，退出 Play 后拖到 `Particles` 上，并关掉原来的喷射器，否则会叠成两份。脚本可用 `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles`，相邻粒子隔 `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)`（在 `Start` 或之后取）。
 - **快照**：`Liquid2DSimulation.Instance.CaptureSnapshot(回调)` 拍下此刻的全部流体，`RestoreSnapshot(快照)` 还原，画面不闪。GPU 模式一般 1～3 帧后回调，主线程不等；在 `OnApplicationPause`、`OnApplicationQuit` 里存档请传 `waitForGpu: true`。读取失败时回调参数是 `null`。
 - **存档**：`snapshot.ToBytes()` 与 `Liquid2DParticleSnapshot.FromBytes(字节, 全部描述符)`。描述符按资产名字对应，不要重名、改名；数据损坏或来自更新版本时抛出 `System.IO.InvalidDataException`。
-- 快照只管流体，不管刚体、喷射器、随机数和求解参数。还原后以前的句柄全部失效；开着 `Refill Enabled`（自动补充）的 `Liquid2DRegionSpawner` 会重新补满，这种场景里请不要开它；在 `Start` 里还原时，也不要开它的 `Spawn On Start`。
+- 快照只管流体，不管刚体、喷射器、随机数和求解参数。还原后以前的句柄全部失效；开着 `Refill Enabled`（自动补充）的 `Liquid2DRegionSpawner` 会重新补满，这种场景里请不要开它。
+- 切场景时读档：在 `SceneManager.sceneLoaded` 里、`LoadSceneAsync` 完成之后，或者新场景脚本的 `Awake`、`Start` 里还原都行，不会被清掉，也不会和新场景的初始流体叠成两份。不要紧跟着 `LoadScene` 就还原（它下一帧才切场景）。
 
 ### 性能
 在场景中常驻对象上挂 `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`），它在 `Awake` 时应用全局求解参数：
@@ -268,10 +269,11 @@ A descriptor defines one type of particle:
 - `StartSpawnImmediately()`: start spraying right away, skipping the start delay.
 
 ### Initial fluid and snapshots
-- **Fluid that is there from the start** `Liquid2DInitialParticles`: in `Start`, spawns a `Liquid2DParticleAsset` laid out in advance, in any shape, placed by the object's position, rotation and mirroring at that moment. To make an asset, enter Play mode, let the fluid settle the way you want it, click `Save Current Liquid as Asset…` in the component's Inspector, and drag it onto `Particles` after leaving Play mode. From scripts, use `Spawn()`, `Clear()` and `Liquid2DParticleAsset.SetParticles`, with neighbors `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` apart (read it in `Start` or later).
+- **Fluid that is there from the start** `Liquid2DInitialParticles`: in `Start`, spawns a `Liquid2DParticleAsset` laid out in advance, in any shape, placed by the object's position, rotation and mirroring at that moment. To make an asset, enter Play mode, let the fluid settle the way you want it, click `Save Current Liquid as Asset…` in the component's Inspector, drag it onto `Particles` after leaving Play mode, and turn off the spawners it came from so it isn't there twice. From scripts, use `Spawn()`, `Clear()` and `Liquid2DParticleAsset.SetParticles`, with neighbors `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` apart (read it in `Start` or later).
 - **Snapshots**: `Liquid2DSimulation.Instance.CaptureSnapshot(callback)` captures all the fluid as it is now and `RestoreSnapshot(snapshot)` brings it back without flickering. In GPU mode the callback usually comes 1 to 3 frames later without the main thread waiting; pass `waitForGpu: true` when saving in `OnApplicationPause` or `OnApplicationQuit`. The callback gets `null` if the data couldn't be read.
 - **Save games**: `snapshot.ToBytes()` and `Liquid2DParticleSnapshot.FromBytes(bytes, allDescriptors)`. Descriptors are matched by asset name, so don't reuse or change names; damaged data or data from a newer version throws `System.IO.InvalidDataException`.
-- A snapshot holds the fluid only, not rigidbodies, spawners, random numbers or solver parameters. After a restore all earlier handles are stale, and a `Liquid2DRegionSpawner` with `Refill Enabled` on fills up again, so leave it off in such scenes, and `Spawn On Start` too if you restore in `Start`.
+- A snapshot holds the fluid only, not rigidbodies, spawners, random numbers or solver parameters. After a restore all earlier handles are stale, and a `Liquid2DRegionSpawner` with `Refill Enabled` on fills up again, so leave it off in such scenes.
+- To load a save on a scene change, restore in `SceneManager.sceneLoaded`, once `LoadSceneAsync` has finished, or in the `Awake` or `Start` of the new scene's scripts: the fluid is neither cleared nor doubled with the new scene's initial fluid. Don't restore right after calling `LoadScene`, which only switches scenes in the next frame.
 
 ### Performance
 Put `Liquid 2D/Systems/Liquid 2D Physics Config` (`Liquid2DPhysicsConfig`) on a persistent scene object; it applies the global solver settings on `Awake`:
@@ -405,10 +407,11 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `StartSpawnImmediately()`：開始遅延を飛ばしてすぐに噴射を始めます。
 
 ### 初期流体とスナップショット
-- **シーン開始時からある流体** `Liquid2DInitialParticles`：あらかじめ配置した任意の形の `Liquid2DParticleAsset` を `Start` で生成し、その時点のオブジェクトの位置・回転・反転に従って配置します。アセットの作り方：Play に入り、流体が望みの状態になったらコンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックし、Play 終了後に `Particles` へドラッグします。スクリプトからは `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles` が使えます（隣り合うパーティクルは `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` だけ離す。`Start` 以降で取得）。
+- **シーン開始時からある流体** `Liquid2DInitialParticles`：あらかじめ配置した任意の形の `Liquid2DParticleAsset` を `Start` で生成し、その時点のオブジェクトの位置・回転・反転に従って配置します。アセットの作り方：Play に入り、流体が望みの状態になったらコンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックし、Play 終了後に `Particles` へドラッグし、元のスポナーは無効にします（そのままだと二重になります）。スクリプトからは `Spawn()`、`Clear()`、`Liquid2DParticleAsset.SetParticles` が使えます（隣り合うパーティクルは `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` だけ離す。`Start` 以降で取得）。
 - **スナップショット**：`Liquid2DSimulation.Instance.CaptureSnapshot(コールバック)` でこの瞬間の全流体を取得し、`RestoreSnapshot(スナップショット)` でちらつきなく復元します。GPU モードでは通常 1～3 フレーム後にコールバックされ、メインスレッドは待ちません。`OnApplicationPause` や `OnApplicationQuit` でのセーブでは `waitForGpu: true` を渡してください。読み取りに失敗すると `null` が渡されます。
 - **セーブデータ**：`snapshot.ToBytes()` と `Liquid2DParticleSnapshot.FromBytes(バイト列, 全ディスクリプタ)`。ディスクリプタはアセット名で対応付けるため、名前の重複や改名は避けてください。破損したデータや、より新しい版のデータでは `System.IO.InvalidDataException` が発生します。
-- スナップショットに含まれるのは流体だけで、剛体・スポナー・乱数・ソルバーのパラメータは含まれません。復元後、以前のハンドルはすべて無効です。`Refill Enabled`（自動補充）がオンの `Liquid2DRegionSpawner` は補充し直すため、そのようなシーンではこれを、`Start` で復元する場合は `Spawn On Start` もオフにしておいてください。
+- スナップショットに含まれるのは流体だけで、剛体・スポナー・乱数・ソルバーのパラメータは含まれません。復元後、以前のハンドルはすべて無効です。`Refill Enabled`（自動補充）がオンの `Liquid2DRegionSpawner` は補充し直すため、そのようなシーンではオフにしておいてください。
+- シーンの切り替え時にロードする場合は、`SceneManager.sceneLoaded` の中、`LoadSceneAsync` の完了後、新シーンのスクリプトの `Awake`・`Start` のどこで復元してもよく、流体が消えたり新シーンの初期流体と二重になったりしません。`LoadScene` の直後には復元しないでください（シーンが切り替わるのは次のフレームです）。
 
 ### パフォーマンス
 シーンの常駐オブジェクトに `Liquid 2D/Systems/Liquid 2D Physics Config`（`Liquid2DPhysicsConfig`）を付けると、`Awake` で全体のソルバー設定を適用します。

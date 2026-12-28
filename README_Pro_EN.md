@@ -199,7 +199,7 @@ To have a container filled from the start instead of waiting for it to fill up, 
 
 1. Create an empty object, add `Liquid 2D/Gameplay/Liquid 2D Initial Particles`, and select it.
 2. Click the brush icon, **Paint Liquid**, in the Scene view's toolbar. A panel appears in the view.
-3. Pick a liquid (particle descriptor) in the panel and drag with the **left button** to paint. Hold **Shift** while dragging to erase, and press **Esc** while dragging to drop the stroke. Switch to **Rectangle** to fill (or erase) a whole block, aligned with the object.
+3. Pick a liquid (particle descriptor) in the panel and drag with the **left button** to paint. Hold **Shift** while dragging to erase, and press **Esc** while dragging to drop the stroke. Switch to **Rectangle** to fill (or erase) a whole block, aligned with the object. To use a preset that comes with Pro, click [Generate Assets](#generate-assets-and-apply-to-the-scene) in the Preset Library first and pick the generated copy; the original has no matching Feature, so the liquid wouldn't be visible in Play mode (the panel warns you).
 
 - **The first stroke creates the asset.** The panel shows beforehand where: next to the scene (or prefab), never overwriting a file. If the scene has not been saved yet, it goes to `Assets`.
 - **Spacing is automatic**: particles are placed at their rest spacing, so the liquid doesn't burst apart at the start, painting a spot twice doesn't pile it up, and strokes join each other. The spacing follows `Target Density` of the `Liquid2DPhysicsConfig` in the scene, or the default without one.

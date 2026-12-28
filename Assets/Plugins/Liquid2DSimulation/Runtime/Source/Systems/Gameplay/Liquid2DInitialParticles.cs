@@ -7,11 +7,11 @@ namespace Fs.Liquid2D
 {
     /// <summary>
     /// 一进场景就有的流体：在 Start 里按自己的 Transform 生成 <see cref="Liquid2DParticleAsset"/> 里的粒子。位置和速度按生成那一刻物体的位置、旋转、翻转换算，之后移动物体，流体不会跟着走；缩放会拉开粒子的间距，不改变粒子大小，所以一般保持 1。
-    /// 不想自动生成就先禁用组件，再用脚本调 <see cref="Spawn"/>。它的 Start 早于一般脚本的 Start，所以可以在自己的 Start 里用 <see cref="Liquid2DSimulation.RestoreSnapshot"/> 读档，初始流体会被换掉，不会叠成两份。
+    /// 不想自动生成就先禁用组件，再用脚本调 <see cref="Spawn"/>。切场景时用 <see cref="Liquid2DSimulation.RestoreSnapshot"/> 读档，初始流体会被换掉，不会叠成两份。
     /// Liquid that is there from the start: in Start, spawns the particles of a <see cref="Liquid2DParticleAsset"/> with its own Transform. Positions and velocities use the object's position, rotation and mirroring at the moment of spawning; moving the object later doesn't move the liquid. Scaling spreads the particles apart without changing their size, so it is usually best left at 1.
-    /// To avoid spawning automatically, disable the component and call <see cref="Spawn"/> from a script. Its Start runs before that of ordinary scripts, so your own Start can load a save with <see cref="Liquid2DSimulation.RestoreSnapshot"/>: the initial liquid is replaced rather than doubled.
+    /// To avoid spawning automatically, disable the component and call <see cref="Spawn"/> from a script. When a save is loaded with <see cref="Liquid2DSimulation.RestoreSnapshot"/> on a scene change, the initial liquid is replaced rather than doubled.
     /// シーン開始時からある流体：Start で <see cref="Liquid2DParticleAsset"/> の粒子を自身の Transform に従って生成する。位置と速度は生成時点のオブジェクトの位置・回転・反転で決まり、後でオブジェクトを動かしても流体は動かない。スケールは粒子の間隔だけを変え大きさは変えないため、通常は 1 のままにする。
-    /// 自動生成したくない場合はコンポーネントを無効にし、スクリプトから <see cref="Spawn"/> を呼ぶ。Start は通常のスクリプトより先に実行されるため、自分の Start で <see cref="Liquid2DSimulation.RestoreSnapshot"/> を使ってロードでき、初期流体は二重にならず置き換えられる。
+    /// 自動生成したくない場合はコンポーネントを無効にし、スクリプトから <see cref="Spawn"/> を呼ぶ。シーンの切り替え時に <see cref="Liquid2DSimulation.RestoreSnapshot"/> でロードした場合、初期流体は二重にならず置き換えられる。
     /// </summary>
     [DefaultExecutionOrder(-50)]
     [AddComponentMenu("Liquid 2D/Gameplay/Liquid 2D Initial Particles")]
@@ -29,7 +29,10 @@ namespace Fs.Liquid2D
         private readonly List<Liquid2DParticleHandle> _handles = new List<Liquid2DParticleHandle>();
 
         // 不能放在 Awake、OnEnable 里：切场景时，它们之后还会清空一次粒子（Liquid2DSimulation.ClearOnSceneLoad）。 // Not in Awake or OnEnable: on a scene load the particles are cleared once more after those (Liquid2DSimulation.ClearOnSceneLoad). // Awake・OnEnable では不可：シーンロード時、その後に粒子がもう一度クリアされる（Liquid2DSimulation.ClearOnSceneLoad）。
-        private void Start() => Spawn();
+        private void Start()
+        {
+            if (!Liquid2DSimulation.RestoredOnSceneLoad) Spawn();
+        }
 
         /// <summary>
         /// 生成资产里的全部粒子。上一次生成的先销毁，所以重复调用就是重来，不会叠在一起（还原过快照的话，请先 <see cref="Liquid2DSimulation.ClearAll"/>，见 <see cref="Clear"/>）。只在 Play 模式有效。

@@ -33,6 +33,9 @@ namespace Fs.Liquid2D
             {
                 if (_instance || _isQuitting || !Application.isPlaying) return _instance;
                 var go = new GameObject("[Liquid2DSimulation]") { hideFlags = HideFlags.HideAndDontSave };
+#if !UNITY_EDITOR
+                DontDestroyOnLoad(go); // 打包后它属于创建时的活动场景（编辑器里不属于任何场景），卸载那个场景会连它一起销毁。 // In a build it belongs to the scene that was active when it was created (in the editor to none), and unloading that scene would destroy it. // ビルド後は作成時のアクティブシーンに属し（エディターではどのシーンにも属さない）、そのシーンのアンロードで一緒に破棄されるため。
+#endif
                 _instance = go.AddComponent<Liquid2DSimulation>();
                 return _instance;
             }
@@ -52,14 +55,16 @@ namespace Fs.Liquid2D
         /// 以 <see cref="LoadSceneMode.Single"/> 加载场景时自动清空所有粒子（默认开启）；Additive 加载不清空。
         /// 单例跨场景常驻，关闭后上一个场景的粒子会留在新场景里。清空发生在 sceneLoaded 回调，即新场景对象的
         /// Awake/OnEnable 之后、Start 之前：在新场景 Awake/OnEnable 里生成的粒子也会被清掉，请改到 Start 里生成。
+        /// 这时用 <see cref="RestoreSnapshot"/> 读回来的不清。
         /// Automatically clears all particles when a scene is loaded with <see cref="LoadSceneMode.Single"/> (on by default);
         /// Additive loads keep them. The singleton persists across scenes, so with this off the previous scene's particles stay
         /// in the new one. Clearing runs in the sceneLoaded callback, i.e. after the new scene's Awake/OnEnable and before
         /// Start: particles spawned in the new scene's Awake/OnEnable are cleared too, so spawn them in Start instead.
+        /// Liquid brought back with <see cref="RestoreSnapshot"/> at that point stays.
         /// <see cref="LoadSceneMode.Single"/> でシーンをロードした時に全粒子を自動クリアします（既定オン）。Additive ロードでは
         /// 保持します。単例はシーンをまたいで常駐するため、オフにすると前のシーンの粒子が新しいシーンに残ります。クリアは
         /// sceneLoaded コールバック（新シーンの Awake/OnEnable の後、Start の前）で行われるため、新シーンの Awake/OnEnable で
-        /// 生成した粒子も消えます。Start で生成してください。
+        /// 生成した粒子も消えます。Start で生成してください。このとき <see cref="RestoreSnapshot"/> で復元した流体は消えません。
         /// </summary>
         public static bool ClearOnSceneLoad { get; set; } = true;
 
@@ -317,6 +322,7 @@ namespace Fs.Liquid2D
             _getGroup = GetGroup;
             _nameTagToGroup[string.Empty] = 0;
             _createdFrame = Time.frameCount;
+            _sceneFrame = Frame;
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
@@ -325,9 +331,17 @@ namespace Fs.Liquid2D
         // no previous-scene particles to clear. // 単例の作成フレーム。同フレームの sceneLoaded は前シーンの粒子がないためスキップ。
         private int _createdFrame;
 
+        // 场景刚加载完、它的 Start 还没跑，就读了档（在 sceneLoaded、加载场景的协程或新场景的 Awake 里）：流体已经是读回来的。不再清空，新场景的初始流体也不生成，否则读回来的会消失，或者叠成两份。
+        // A save loaded right after a scene has loaded and before its Start (in sceneLoaded, the loading coroutine or the new scene's Awake): the liquid already is the restored one. It isn't cleared and the scene's initial liquid isn't spawned; otherwise the restored liquid would vanish or be there twice.
+        // シーンのロード直後、その Start より前（sceneLoaded、ロードのコルーチン、新シーンの Awake）に復元した場合、流体はすでに復元されたもの。クリアせず、新シーンの初期流体も生成しない（復元した流体が消えたり二重になったりするのを防ぐ）。
+        internal static bool RestoredOnSceneLoad => _instance && _instance._restoredFrame == Frame && _instance._sceneFrame == Frame;
+        private int _restoredFrame, _sceneFrame; // 最近一次还原快照的帧；最近一次加载完场景（或创建单例）的帧。 // Frame of the last snapshot restore; frame of the last scene load (or of creating the singleton). // 最後にスナップショットを復元したフレーム、最後にシーンをロードした（または単例を作成した）フレーム。
+        private static int Frame => math.max(1, Time.frameCount); // 第一个场景的 Awake 在第 0 帧，Start 在第 1 帧，算同一帧。 // The first scene's Awake runs in frame 0 and its Start in frame 1; they count as the same frame. // 最初のシーンの Awake はフレーム 0、Start はフレーム 1 のため、同じフレームとみなす。
+
         private void OnSceneLoaded(Scene scene, LoadSceneMode loadMode)
         {
-            if (loadMode == LoadSceneMode.Single && ClearOnSceneLoad && Time.frameCount != _createdFrame)
+            _sceneFrame = Frame;
+            if (loadMode == LoadSceneMode.Single && ClearOnSceneLoad && Time.frameCount != _createdFrame && _restoredFrame != Frame)
                 ClearAll();
         }
 
@@ -714,18 +728,22 @@ namespace Fs.Liquid2D
         /// <summary>
         /// 把流体换成快照里的样子：现有的粒子全部清掉，再放回快照里的，位置、速度、颜色、大小、剩余寿命和泡沫都和拍的时候一样。画面当帧就换，暂停时也是，中间没有空白。同一个快照可以还原多次。
         /// 放回的是新粒子，以前的句柄全部失效，开着自动补充的 <see cref="Liquid2DRegionSpawner"/> 会当自己的区域空了，重新补满；快照不包括刚体、喷射器和求解参数，要一起还原的请自己处理。只要还有流体，<see cref="Liquid2DSensor"/> 不会因为还原本身触发“流空”，而是由下一次测量决定。
+        /// 切场景时读档，在 <see cref="SceneManager.sceneLoaded"/> 里、<c>LoadSceneAsync</c> 完成之后，或者新场景脚本的 Awake、Start 里调用都行：读回来的不会被 <see cref="ClearOnSceneLoad"/> 清掉，新场景的初始流体（<see cref="Liquid2DInitialParticles"/>、<see cref="Liquid2DRegionSpawner"/> 的 Spawn On Start）也不会再叠一份。<c>LoadScene</c> 下一帧才切场景，紧跟着它调用的会被清掉。
         /// 某个 nameTag 到了 <see cref="MaxParticlesPerTag"/> 时，它剩下的粒子不再放回，并打一条警告。
         /// Replaces the liquid with that of the snapshot: all current particles are cleared and those of the snapshot put back, with the positions, velocities, colors, sizes, remaining lifetimes and foam they had. The picture changes in the same frame, also while paused, with no blank frame in between. One snapshot can be restored many times.
         /// The restored particles are new ones, so all earlier handles become stale, and a <see cref="Liquid2DRegionSpawner"/> with auto-refill on takes its regions for empty and refills them. Rigidbodies, spawners and solver parameters are not part of a snapshot; restore them yourself if needed. As long as there is liquid, restoring does not in itself make a <see cref="Liquid2DSensor"/> raise its "emptied" event; the next measurement decides.
+        /// To load a save on a scene change, call this in <see cref="SceneManager.sceneLoaded"/>, once <c>LoadSceneAsync</c> has finished, or in the Awake or Start of the new scene's scripts: the restored liquid isn't cleared by <see cref="ClearOnSceneLoad"/>, and the new scene's initial liquid (<see cref="Liquid2DInitialParticles"/>, Spawn On Start of <see cref="Liquid2DRegionSpawner"/>) isn't added on top. <c>LoadScene</c> only switches scenes in the next frame, so liquid restored right after calling it is cleared.
         /// Once a nameTag reaches <see cref="MaxParticlesPerTag"/>, its remaining particles are left out with a warning.
         /// 流体をスナップショットの状態に置き換える：現在の粒子をすべてクリアし、位置・速度・色・大きさ・残り寿命・泡を取得時のまま戻す。描画は同じフレームで切り替わり（一時停止中も）、空白のフレームはない。同じスナップショットを何度でも復元できる。
         /// 復元されるのは新しい粒子で、以前のハンドルはすべて無効になり、自動補充がオンの <see cref="Liquid2DRegionSpawner"/> は領域が空になったとみなして補充し直す。剛体・スポナー・ソルバーのパラメータは含まれないため、必要なら自分で復元すること。流体が残る限り、復元自体で <see cref="Liquid2DSensor"/> の「空になった」イベントは発生せず、次の測定で決まる。
+        /// シーンの切り替え時にロードする場合は、<see cref="SceneManager.sceneLoaded"/> の中、<c>LoadSceneAsync</c> の完了後、新シーンのスクリプトの Awake・Start のどこで呼んでもよい：復元した流体は <see cref="ClearOnSceneLoad"/> でクリアされず、新シーンの初期流体（<see cref="Liquid2DInitialParticles"/>、<see cref="Liquid2DRegionSpawner"/> の Spawn On Start）も重ならない。<c>LoadScene</c> がシーンを切り替えるのは次のフレームなので、直後に呼ぶとクリアされる。
         /// nameTag が <see cref="MaxParticlesPerTag"/> に達すると、残りの粒子は警告を出して戻さない。
         /// </summary>
         public void RestoreSnapshot(Liquid2DParticleSnapshot snapshot)
         {
             if (snapshot == null) throw new System.ArgumentNullException(nameof(snapshot));
             ClearParticles();
+            _restoredFrame = Frame;
 
             var table = snapshot.Table;
             var typeIds = new int[table.Length];

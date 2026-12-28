@@ -21,6 +21,7 @@ namespace Fs.Liquid2D
     {
         // 逐粒子的数组一样长，按 slot 顺序排：还原后画的先后不变，画面才和拍的时候一样。 // The per-particle arrays share one length and are in slot order: the drawing order, and so the picture, is the same after a restore. // 粒子ごとの配列は同じ長さで slot 順。復元後も描画順が変わらず、見た目が一致する。
         internal Liquid2DParticleDescriptor[] Table;
+        internal string[] Names;      // 和 Table 对应。拍的时候就记下：转成字节时描述符可能已经销毁，名字也只能在主线程读。 // Matches Table. Noted when the snapshot is taken: by the time it is turned into bytes a descriptor may be gone, and names can only be read on the main thread. // Table に対応。バイト列にする時には記述子が破棄されていることがあり、名前はメインスレッドでしか読めないため、取得時に記録する。
         internal int[] Types;         // → Table。
         internal int[] Ages;          // 生成的先后，小的先生成；达到 MaxParticlesPerTag 时从小的开始淘汰。 // Spawn order, smaller = older; MaxParticlesPerTag evicts the smallest first. // 生成順（小さいほど古い）。MaxParticlesPerTag は小さい方から淘汰する。
         internal float2[] Positions, Velocities;
@@ -52,7 +53,7 @@ namespace Fs.Liquid2D
         /// </summary>
         public byte[] ToBytes()
         {
-            var names = Array.ConvertAll(Table, d => Encoding.UTF8.GetBytes(d ? d.name : string.Empty));
+            var names = Array.ConvertAll(Names, Encoding.UTF8.GetBytes);
             int size = _headerInts * sizeof(int) + Count * _bytesPerParticle;
             foreach (var name in names) size += sizeof(int) + name.Length;
 
@@ -115,6 +116,7 @@ namespace Fs.Liquid2D
         // 按名字对上描述符，去掉找不到描述符的粒子。 // Matches the descriptors by name and removes the particles whose descriptor is missing. // 名前で記述子を対応付け、見つからない粒子を取り除く。
         private void FindDescriptors(List<string> names, IReadOnlyList<Liquid2DParticleDescriptor> descriptors)
         {
+            Names = names.ToArray();
             Table = new Liquid2DParticleDescriptor[names.Count];
             var given = new List<Liquid2DParticleDescriptor>();
             foreach (var d in descriptors) if (d && !given.Contains(d)) given.Add(d);
@@ -227,6 +229,7 @@ namespace Fs.Liquid2D
                 i++;
             }
             s.Table = table.ToArray();
+            s.Names = Array.ConvertAll(s.Table, d => d ? d.name : string.Empty);
         }
 
         /// <summary>GPU 模式：记下还没上传的新粒子和脚本改动，它们以 store 为准。 // GPU mode: note the new particles and script edits not uploaded yet; the store is right for those. // GPU モード：未アップロードの新粒子とスクリプトの変更を記録する（store が正しい）。</summary>

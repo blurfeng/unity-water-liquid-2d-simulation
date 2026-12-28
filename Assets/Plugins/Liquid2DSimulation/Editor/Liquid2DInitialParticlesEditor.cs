@@ -68,7 +68,7 @@ namespace Fs.Liquid2D.Editor
                 AssetDatabase.SaveAssetIfDirty(asset);
                 EditorGUIUtility.PingObject(asset);
                 string message = L($"已把 {asset.Count} 个粒子存进 {path}。", $"Saved {asset.Count} particles to {path}.", $"{asset.Count} 個の粒子を {path} に保存しました。");
-                if (component.Particles != asset) message += L("退出 Play 后，把它拖到本组件的 Particles 上。", " After leaving Play mode, drag it onto Particles of this component.", "Play 終了後、本コンポーネントの Particles にドラッグしてください。");
+                if (component.Particles != asset) message += L("退出 Play 后，把它拖到本组件的 Particles 上，并关掉原来放出这些流体的喷射器，否则再进 Play 会叠成两份。", " After leaving Play mode, drag it onto Particles of this component and turn off the spawners the liquid came from, or it will be there twice in Play mode.", "Play 終了後、本コンポーネントの Particles にドラッグし、元の流体を出していたスポナーは無効にしてください（そのままだと次の Play で二重になります）。");
                 Debug.Log(message, asset);
                 if (asset.Descriptors.Any(d => d && !EditorUtility.IsPersistent(d)))
                     Debug.LogWarning(L("有的描述符是运行时创建的，不在工程里，退出 Play 后资产里就没有它了。请在资产的 Inspector 里换成工程里的描述符。",

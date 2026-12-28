@@ -200,7 +200,7 @@ namespace Fs.Liquid2D
             _refillInterval = refillFlowRate > 0f ? 1f / refillFlowRate : float.MaxValue;
 
             EnsureHandleArrays(); // 只开 Refill、不在启动时填充时也要有目标数。 // Refill needs targets even without spawn-on-start. // 補充のみの場合も目標数が必要。
-            if (spawnOnStart)
+            if (spawnOnStart && !Liquid2DSimulation.RestoredOnSceneLoad)
                 Spawn();
         }
 
