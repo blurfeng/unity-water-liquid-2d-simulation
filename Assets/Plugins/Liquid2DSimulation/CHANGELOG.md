@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.8.0] - 2026-12-28
 ### Added
 - `Liquid2DSimulation.RenderInterpolation`, and the matching switch on `Liquid2DPhysicsConfig` (off by default). Particles move only in physics steps, 50 times per second by default, so the flow stutters on screens that refresh faster or when Fixed Timestep is raised to save power. With this on, the picture moves between the positions of the last two physics steps and advances every frame, one physics step (20 ms by default) behind the physics. Collisions, forces and `GetPosition` are unaffected. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.
 - `Liquid2DUnityCollider`: blocks the liquid with the Unity colliders already on an object, so their shapes need not be set up twice. Box, Circle, Capsule, Polygon, Edge, Composite, Tilemap and Custom colliders all work, with their `Offset`, scale and `Edge Radius`, and runtime changes (sizes, `Tilemap.SetTile`, another sprite) take effect in the next physics step. Triggers, disabled colliders and bodies with `Simulated` off don't block the liquid, and children are not read. On an object without a Collider2D, the physics shape of the `SpriteRenderer`'s sprite is used. For a Tilemap, merge it into a `CompositeCollider2D` with `Geometry Type` set to `Polygons` and a `Static` Rigidbody2D, and put the component on that object (steps in the README).
