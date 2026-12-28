@@ -10,7 +10,7 @@
 // 2D SPH デュアル密度ソルバー Compute Shader（GPU 常駐）。CPU の SphJobs を逐語ミラー。
 
 #pragma kernel ScatterSpawn
-#pragma kernel ScatterColor
+#pragma kernel ApplyEdits
 #pragma kernel ExternalForces
 #pragma kernel ClearGrid
 #pragma kernel CountBuckets
@@ -26,6 +26,9 @@
 #pragma kernel MixColor
 #pragma kernel CopyColor
 #pragma kernel DeadZoneKill
+#pragma kernel ClearSensors
+#pragma kernel CountSensors
+#pragma kernel InterpolatePositions
 // 扩容时在 GPU 上把旧缓冲拷进新缓冲（按元素类型各一个，只绑 2 个缓冲）。 // Grow: GPU-side old→new buffer copy (one per element type, binds only 2 buffers). // 扩容時の GPU 側コピー。
 #pragma kernel CopyGrow1
 #pragma kernel CopyGrow2
@@ -45,6 +48,9 @@ static const int MaxScan = 128;
 #define CELL_REACH 2
 // 混色看的格数：接触距离（两个粒子半径之和）可以比 h 大，多看一格，到 1.5h 都不会漏。 // Cells for color mixing: the contact distance (sum of two radii) can exceed h; one more cell covers up to 1.5h. // 混色で見るセル数。接触距離は h を超えることがあるため 1 セル多く見る（1.5h まで）。
 #define MIX_REACH 3
+// 长的边链每多少段带一个小包围盒，须与 Liquid2DColliderMath.EdgeBlock 一致。 // Segments per small bounding box of a long edge chain; must match Liquid2DColliderMath.EdgeBlock. // 長いエッジチェーンの小境界ボックス 1 個あたりの線分数。Liquid2DColliderMath.EdgeBlock と一致させる。
+#define EDGE_BLOCK 16
+#define SOLID_HEADER 5 // 实心区域开头几个参数，须与 Liquid2DColliderMath._solidHeader 一致。 // Parameters at the start of a solid region; must match Liquid2DColliderMath._solidHeader. // 中実領域の先頭のパラメータ数。Liquid2DColliderMath._solidHeader と一致させる。
 
 // ---- 并行前缀和参数。 // Parallel prefix-sum parameters. // 並列前缀和パラメータ。 ----
 #define SCAN_THREADS 128 // 每组线程数。128 是 Vulkan 与 OpenGL ES 3.1 保证的下限，再多的话 Mali-G52（上限 384）一类 GPU 跑不了。 // Threads per group. 128 is the minimum Vulkan and OpenGL ES 3.1 guarantee; larger groups fail on GPUs like Mali-G52 (limit 384). // グループ当たりスレッド数。Vulkan と OpenGL ES 3.1 が保証する下限。
@@ -90,8 +96,8 @@ StructuredBuffer<MaterialData> Materials;
 struct MixData { int enabled; float speed; int withMovement; float maxSpeed; float interval; };
 StructuredBuffer<MixData> MixDatas;
 
-// ---- 碰撞体（与 Liquid2DGpuCollider 对齐）。末尾 groupMask/matchAll 用于组过滤（groupMask 为组位掩码，第 g 位=作用于组 g）；colliderMode: 0=Push, 1=Submerge；velocity 为碰撞器线速度（淹没模式排开流体用）。 ----
-struct GpuCollider { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int dynamic; int bodyIndex; int groupMask; int matchAll; int colliderMode; float submergeCoupling; float submergeSplashStrength; float submergeSplashThreshold; float submergeSplashRange; float submergeFluidDensityThreshold; float submergeCoverage; float2 velocity; };
+// ---- 碰撞体（与 Liquid2DGpuCollider 对齐）。末尾 groupMask/matchAll 用于组过滤（groupMask 为组位掩码，第 g 位=作用于组 g）；colliderMode: 0=Push, 1=Submerge；velocity 为碰撞器线速度（淹没模式排开流体用）；boundsLower/boundsUpper 为世界包围盒；edgeBlockStart 为长边链的小包围盒在 ColliderPoints 里的起始下标，0 = 没有。 ----
+struct GpuCollider { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int dynamic; int bodyIndex; int groupMask; int matchAll; int colliderMode; float submergeCoupling; float submergeSplashStrength; float submergeSplashThreshold; float submergeSplashRange; float submergeFluidDensityThreshold; float submergeCoverage; float2 velocity; float2 boundsLower; float2 boundsUpper; int edgeBlockStart; };
 StructuredBuffer<GpuCollider> Colliders;
 StructuredBuffer<float2> ColliderPoints;
 
@@ -125,8 +131,17 @@ RWStructuredBuffer<int> BodyAccum;
 // ---- Dead zones (matches Liquid2DGpuDeadZone). Shape fields mirror GpuCollider, ending with groupId/matchAll. ----
 struct GpuDeadZone { int shape; float2 center; float2 size; float rotation; float radius; int pointStart; int pointCount; int groupId; int matchAll; int invert; };
 StructuredBuffer<GpuDeadZone> DeadZones;
-StructuredBuffer<float2> DeadZonePoints; // 销毁区域多边形顶点（与碰撞体 ColliderPoints 分离）。 // dead-zone polygon vertices (separate from ColliderPoints).
+StructuredBuffer<float2> DeadZonePoints; // 销毁区域和传感器的多边形顶点（与碰撞体 ColliderPoints 分离）。 // Polygon vertices of dead zones and sensors (separate from ColliderPoints).
 RWStructuredBuffer<int> KillFlags;       // 按 k 索引，slot+1=该活动粒子落入销毁区域，0=没有。 // Indexed by k: slot+1 = active particle inside a dead zone, 0 = not.
+
+// ---- 传感器（与 Liquid2DGpuSensor 对齐）。区域的世界包围盒分成 SENSOR_CELLS × SENSOR_CELLS 格，lower 是左下角；groupMask 同 GpuCollider。 // Sensors (matches Liquid2DGpuSensor). The area's world bounding box is split into SENSOR_CELLS × SENSOR_CELLS cells, lower is its lower-left corner; groupMask as in GpuCollider. // センサー（Liquid2DGpuSensor と整合）。領域のワールド境界ボックスを格子に分割し、lower は左下。 ----
+#define SENSOR_CELLS 32 // 一行正好一个 uint，须与 Liquid2DSensorRegistry.Cells 一致。 // One uint per row; must match Liquid2DSensorRegistry.Cells. // 1 行 = 1 uint。Liquid2DSensorRegistry.Cells と一致させる。
+struct GpuSensor { GpuDeadZone zone; float2 lower; float2 cellSize; int groupMask; };
+StructuredBuffer<GpuSensor> Sensors;
+// 每个传感器一段，长 sensorStride：区域里有哪些格 SENSOR_CELLS 行，哪些格有液体 SENSOR_CELLS 行（第 x 位是第 x 列），每种描述符的粒子数。
+// One section of sensorStride per sensor: SENSOR_CELLS rows of cells inside the area, SENSOR_CELLS rows of cells with liquid (bit x = column x), then the particle count per descriptor.
+// センサーごとに sensorStride 個：領域内のセル SENSOR_CELLS 行、流体のあるセル SENSOR_CELLS 行（ビット x = 列 x）、記述子ごとの粒子数。
+RWStructuredBuffer<uint> SensorData;
 
 // ---- 空间哈希（计数排序）。 // Spatial hash (counting sort). // 空間ハッシュ（計数ソート）。 ----
 RWStructuredBuffer<float2> SortPositions; // 要排序的位置：Predicted（邻居计算）或 Positions（混色）。 // Positions to sort: Predicted (neighbor passes) or Positions (color mixing). // ソート対象の位置。
@@ -141,13 +156,20 @@ RWStructuredBuffer<float2> SortedPositions;
 RWStructuredBuffer<float4> SortedDensities;  // x=密度，y=近密度，z=压力，w=近压力。 // x=density, y=near density, z=pressure, w=near pressure. // 密度、近密度、圧力、近圧力。
 RWStructuredBuffer<float2> SortedVelocities; // Pressure 之后的速度，供 Viscosity 读。 // Velocities after Pressure, read by Viscosity. // Pressure 後の速度。
 
-// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）；ScatterColor 只用 UploadSlots、UploadColor。 // Spawn upload sources (ScatterSpawn, dynamic state); ScatterColor uses UploadSlots and UploadColor only. ----
+// ---- 生成上传源（ScatterSpawn 使用，只含动态状态；静态属性由 CPU 上传）。 // Spawn upload sources (ScatterSpawn, dynamic state). ----
 StructuredBuffer<int>    UploadSlots;
 StructuredBuffer<float2> UploadPos;
 StructuredBuffer<float2> UploadVel;
 StructuredBuffer<float4> UploadColor;
 
-// ---- 扩容拷贝源/目标（仅 CopyGrow* 使用）。 // Grow copy source/destination (CopyGrow* only). // 扩容コピー元/先。 ----
+// ---- 脚本对已有粒子的改动（与 Liquid2DGpuEdit 对齐）。changes 的位见 EDIT_*。 // Script edits to existing particles (matches Liquid2DGpuEdit). Bits of changes: see EDIT_*. // スクリプトによる既存粒子の変更（Liquid2DGpuEdit と整合）。 ----
+#define EDIT_POSITION 1
+#define EDIT_VELOCITY 2
+#define EDIT_COLOR 4
+struct ParticleEdit { float4 color; float2 position; float2 velocity; int slot; int changes; };
+StructuredBuffer<ParticleEdit> Edits;
+
+// ---- 拷贝源/目标（CopyGrow*；InterpolatePositions 用 2 号）。 // Copy source/destination (CopyGrow*; InterpolatePositions uses number 2). // コピー元/先（CopyGrow*。InterpolatePositions は 2 番を使用）。 ----
 StructuredBuffer<float>    CopySrc1; RWStructuredBuffer<float>  CopyDst1;
 StructuredBuffer<float2>   CopySrc2; RWStructuredBuffer<float2> CopyDst2;
 StructuredBuffer<float3>   CopySrc3; RWStructuredBuffer<float3> CopyDst3;
@@ -157,6 +179,7 @@ StructuredBuffer<float4>   CopySrc4; RWStructuredBuffer<float4> CopyDst4;
 int numParticles;   // = activeCount，遍历上界。 // = activeCount, loop bound.
 int numUploads;
 int numCopy;        // CopyGrow* 拷贝的元素数（= 旧容量）。 // element count for CopyGrow* (= old capacity). // コピー要素数。
+float interpolation; // InterpolatePositions：0=上一步，1=这一步。 // 0 = previous step, 1 = current step. // 0=前ステップ、1=現ステップ。
 int tableSize;
 int numBlocks;      // 并行前缀和的块数 = ceil((tableSize + 1) / SCAN_BLOCK)。 // Number of prefix-sum blocks. // 前缀和のブロック数。
 float cellSize;     // = h / CELL_REACH
@@ -166,6 +189,8 @@ int numColliders;
 int numBodies;
 int numForceFields;
 int numDeadZones;
+int numSensors;
+int sensorStride;   // SensorData 里每个传感器占几个。 // Entries per sensor in SensorData. // SensorData でのセンサー 1 個分の要素数。
 int accumulateImpulse;
 float h;
 float invCellSize;
@@ -300,6 +325,7 @@ bool PointInPoly(int start, int count, float2 p)
 bool ProjPolygon(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
 {
     int nn = c.pointCount; if (nn < 3) { corr = 0; n = 0; return false; }
+    pr += c.radius; // 多边形的外扩半径，一般是 0。 // The polygon's expansion radius, usually 0. // 多角形の拡張半径（通常 0）。
     int s = c.pointStart; float minDistSq = 1e30f; float2 best = p;
     for (int i = 0; i < nn; i++)
     {
@@ -316,21 +342,59 @@ bool ProjPolygon(GpuCollider c, float2 p, float pr, out float2 corr, out float2 
     else { n = dist > 1e-6f ? (best - p) / dist : float2(0, 1); corr = n * (dist + pr); }
     return true;
 }
-bool ProjEdge(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
+bool ProjEdgeChain(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
 {
-    int nn = c.pointCount; if (nn < 2) { corr = 0; n = 0; return false; }
-    int s = c.pointStart; float minDistSq = 1e30f; float2 best = p;
-    for (int i = 0; i < nn - 1; i++)
-    {
-        float2 a = ColliderPoints[s + i]; float2 b = ColliderPoints[s + i + 1];
-        float2 cp = ClosestOnSeg(a, b, p); float dsq = dot(p - cp, p - cp);
-        if (dsq < minDistSq) { minDistSq = dsq; best = cp; }
-    }
     // c.radius = 边线扩展半径（EdgeCollider2D.edgeRadius），0 表示无扩展。 // edge expansion radius; 0 = none.
-    float minD = c.radius + pr;
-    if (minDistSq >= minD * minD) { corr = 0; n = 0; return false; }
-    float dist = sqrt(minDistSq);
-    n = dist > 1e-6f ? (p - best) / dist : float2(0, 1); corr = n * (minD - dist);
+    float minD = c.radius + pr, minDistSq = minD * minD; float2 best = p; bool found = false;
+    int last = c.pointStart + c.pointCount - 1, box = c.edgeBlockStart;
+    for (int start = c.pointStart; start < last; start += EDGE_BLOCK, box += 2)
+    {
+        // 这一段的包围盒不比现在找到的近，整段跳过。 // Skip the block when its bounding box is no closer than what was found so far. // 境界ボックスが現在の最短より近くなければ区間ごと飛ばす。
+        if (c.edgeBlockStart > 0)
+        {
+            float2 gap = max(max(ColliderPoints[box] - p, p - ColliderPoints[box + 1]), 0);
+            if (dot(gap, gap) >= minDistSq) continue;
+        }
+        int end = min(start + EDGE_BLOCK, last);
+        for (int i = start; i < end; i++)
+        {
+            float2 cp = ClosestOnSeg(ColliderPoints[i], ColliderPoints[i + 1], p); float dsq = dot(p - cp, p - cp);
+            if (dsq < minDistSq) { minDistSq = dsq; best = cp; found = true; }
+        }
+    }
+    if (!found) { corr = 0; n = 0; return false; }
+    float dist = sqrt(minDistSq); n = dist > 1e-6f ? (p - best) / dist : float2(0, 1); corr = n * (minD - dist);
+    return true;
+}
+// 实心区域（shape 6）。顶点的排列见 Liquid2DColliderMath.AddSolid，做法见 ProjectSolid。 // Solid region (shape 6). For the layout of its vertices see Liquid2DColliderMath.AddSolid, for the method ProjectSolid. // 中実領域（shape 6）。頂点の並びは Liquid2DColliderMath.AddSolid、方法は ProjectSolid を参照。
+bool ProjSolid(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
+{
+    corr = 0; n = 0;
+    int s = c.pointStart, table = s + SOLID_HEADER;
+    float2 head = ColliderPoints[s], bands = ColliderPoints[s + 1];
+    if (head.y != 0) p = p.yx;
+    float lastBand = head.x - 1, reach = pr, minDistSq = 1e30f; float2 best = p;
+    int2 own = (int2)ColliderPoints[table + (int)clamp((p.x - bands.x) * bands.y, 0, lastBand)];
+    int winding = 0; // 绕数，不为 0 就在里面。 // Winding number; inside when not 0. // 巻き数（0 以外なら内側）。
+    [loop] for (int search = 0; search < 2; search++)
+    {
+        int first = (int)ColliderPoints[table + (int)clamp((p.x - reach - bands.x) * bands.y, 0, lastBand)].x;
+        int end = (int)ColliderPoints[table + (int)clamp((p.x + reach - bands.x) * bands.y, 0, lastBand)].y;
+        for (int i = first; i < end; i += 2)
+        {
+            float2 a = ColliderPoints[s + i], b = ColliderPoints[s + i + 1];
+            if (search == 0 && i >= own.x && i < own.y && ((a.x > p.x) != (b.x > p.x)) && p.y < (b.y - a.y) * (p.x - a.x) / (b.x - a.x) + a.y) winding += a.x > p.x ? 1 : -1;
+            float2 cp = ClosestOnSeg(a, b, p); float dsq = dot(p - cp, p - cp);
+            if (dsq < minDistSq) { minDistSq = dsq; best = cp; }
+        }
+        if (winding == 0 || minDistSq <= reach * reach) break;
+        reach = sqrt(minDistSq); // 陷得比 reach 深：按现在找到的距离再看一遍。 // Deeper inside than reach: look again as far as the distance found. // reach より深い：見つかった距離まで広げて探し直す。
+    }
+    bool inside = winding != 0; float dist = sqrt(minDistSq);
+    if (!inside && dist >= pr) return false;
+    n = dist > 1e-6f ? (inside ? best - p : p - best) / dist : head.y != 0 ? float2(1, 0) : float2(0, 1);
+    if (head.y != 0) n = n.yx;
+    corr = n * (inside ? dist + pr : pr - dist);
     return true;
 }
 bool ProjBoundsBox(GpuCollider c, float2 p, float pr, out float2 corr, out float2 n)
@@ -354,8 +418,9 @@ bool ProjectCollider(GpuCollider c, float2 p, float pr, out float2 corr, out flo
     if (c.shape == 1) return ProjBox(c, p, pr, corr, n);
     if (c.shape == 2) return ProjCapsule(c, p, pr, corr, n);
     if (c.shape == 3) return ProjPolygon(c, p, pr, corr, n);
-    if (c.shape == 4) return ProjEdge(c, p, pr, corr, n);
+    if (c.shape == 4) return ProjEdgeChain(c, p, pr, corr, n);
     if (c.shape == 5) return ProjBoundsBox(c, p, pr, corr, n);
+    if (c.shape == 6) return ProjSolid(c, p, pr, corr, n);
     corr = 0; n = 0; return false;
 }
 
@@ -384,14 +449,19 @@ void ScatterSpawn(uint3 id : SV_DispatchThreadID)
     if (initRenderScalars != 0) RenderScalars[slot] = float3(-1, -1, 0); // x=y=-1 哨兵（首帧快照密度/速度）；z=0 泡沫累加器起点。 // sentinel x=y=-1; z=0 foam start. // 哨兵。
 }
 
-// 把 SetColor 改过的颜色写到对应 slot。 // Write colors changed by SetColor to their slots. // SetColor で変更された色を slot に書込み。
+// 把脚本改过的位置、速度、颜色写到对应 slot（一个 slot 只有一条）。Predicted 不用写：ExternalForces 会重算。
+// Write positions, velocities and colors changed by scripts to their slots (one entry per slot). Predicted needs no write: ExternalForces recomputes it.
+// スクリプトが変更した位置・速度・色を slot に書込み（slot ごとに 1 件）。Predicted は ExternalForces が再計算するため不要。
 [numthreads(NumThreads,1,1)]
-void ScatterColor(uint3 id : SV_DispatchThreadID)
+void ApplyEdits(uint3 id : SV_DispatchThreadID)
 {
     int m = (int)id.x; if (m >= numUploads) return;
-    int slot = UploadSlots[m];
-    Colors[slot] = UploadColor[m];
-    ColorsNext[slot] = UploadColor[m];
+    ParticleEdit e = Edits[m];
+    if ((e.changes & EDIT_POSITION) != 0) Positions[e.slot] = e.position;
+    float2 v = Velocities[e.slot];
+    if ((e.changes & EDIT_VELOCITY) != 0) v = float2(0, 0);
+    Velocities[e.slot] = v + e.velocity; // 没设过速度时，e.velocity 是要加上去的增量（可以是 0）。 // Unless the velocity was set, e.velocity is the increment to add (may be 0). // 速度が設定されていなければ加算する増分（0 もある）。
+    if ((e.changes & EDIT_COLOR) != 0) { Colors[e.slot] = e.color; ColorsNext[e.slot] = e.color; }
 }
 
 // 计数排序第一步：记下粒子的桶号和它在桶里是第几个。 // Counting sort, step 1: record the particle's bucket and its rank inside it. // 計数ソートの第 1 段。
@@ -729,14 +799,16 @@ void IntegrateCollide(uint3 id : SV_DispatchThreadID)
     float hitPushY = 0, hitDensityFactor = 0;
     float2 hitPos = 0;
 
+    float band = pr * 1.5;
     for (int ci = 0; ci < numColliders; ci++)
     {
+        // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
+        float queryR = Colliders[ci].colliderMode == 0 ? pr : pr + band;
+        // 先比包围盒，碰不到的不用细算，也不用把整个结构读出来。 // Bounding box first: whatever is out of reach is skipped without reading the whole struct. // 先に境界ボックスで判定し、届かないものは構造体全体を読まずに飛ばす。
+        if (any(p < Colliders[ci].boundsLower - queryR) || any(p > Colliders[ci].boundsUpper + queryR)) continue;
         GpuCollider col = Colliders[ci];
         // 组过滤：matchAll（空 nameTag 列表）作用全部，否则仅作用 groupMask 命中位的粒子组（第 gi 位）。掩码只有 32 位，更后面的组不命中。 // Group filter (bitmask; groups past the 32nd never match). // グループ絞り込み（ビットマスク、33 番目以降は不一致）。
         if (col.matchAll == 0 && (gi >= 32 || (col.groupMask & (1 << gi)) == 0)) continue;
-        // Submerge 膨胀探测半径 pr+band（band=1.5×半径）多探一圈，区分表面外壳层与内部覆盖；Push 用真实半径。 // Submerge inflates query radius to pr+band to separate outer shell from interior; Push uses true radius. // Submerge は探知半径を膨張。
-        float band = pr * 1.5;
-        float queryR = col.colliderMode == 0 ? pr : pr + band;
         float2 corr, n;
         if (!ProjectCollider(col, p, queryR, corr, n)) continue;
         bool submergeShell = false; // 仅 Submerge：穿透量小=表面外壳层。 // Submerge only: small penetration = outer shell. // Submerge のみ。
@@ -1075,9 +1147,9 @@ bool DZPointInPoly(int start, int count, float2 p)
     return inside;
 }
 
-// 点是否在销毁区域实心形状内。Circle/Box/Capsule 复用 ProjectCollider（pr=0）；Polygon 走 DeadZonePoints。
-// Whether a point is inside a dead-zone solid shape. Circle/Box/Capsule reuse ProjectCollider (pr=0); Polygon uses DeadZonePoints.
-// 点が破棄領域の実心形状内かどうか。
+// 点是否在销毁区域、传感器的实心形状内。Circle/Box/Capsule 直接调各自的函数（pr=0），不经过 ProjectCollider：编译器会把它读碰撞体顶点的代码提到分支外面，场景里没有那些顶点时就越界了。Polygon 走 DeadZonePoints。
+// Whether a point is inside the solid shape of a dead zone or sensor. Circle/Box/Capsule call their own functions (pr=0) instead of ProjectCollider: the compiler hoists its reads of collider vertices out of the branches, which goes out of bounds when the scene has none. Polygon uses DeadZonePoints.
+// 点が破棄領域・センサーの中実形状内かどうか。Circle/Box/Capsule は ProjectCollider を通さず各関数を直接呼ぶ（pr=0）。コライダー頂点の読み取りが分岐の外へ移され、頂点のないシーンで範囲外になるため。Polygon は DeadZonePoints を使う。
 // 单一出口模式：result 始终初始化为 false，FXC 可静态确认所有路径均已赋值，消除 D3D11「未初始化变量」警告。
 // Single-exit pattern: result is always initialised to false so FXC can statically confirm all paths assign it, suppressing the D3D11 uninitialised warning.
 // 単一出口パターン：result を常に false で初期化し FXC が全パスでの代入を静的確認できるようにする。
@@ -1091,11 +1163,12 @@ bool DeadZoneInside(GpuDeadZone dz, float2 p)
     else
     {
         GpuCollider c = (GpuCollider)0;
-        c.shape = dz.shape; c.center = dz.center; c.size = dz.size; c.rotation = dz.rotation;
-        c.radius = dz.radius; c.pointStart = dz.pointStart; c.pointCount = dz.pointCount;
-        c.dynamic = 0; c.bodyIndex = -1;
+        c.center = dz.center; c.size = dz.size; c.rotation = dz.rotation; c.radius = dz.radius;
         float2 corr = 0, n = 0;
-        result = ProjectCollider(c, p, 0.0f, corr, n); // pr=0 → 点在实心形状内。 // pr=0 → point inside solid shape.
+        // pr=0 → 点在实心形状内。 // pr=0 → point inside solid shape.
+        if (dz.shape == 0) result = ProjCircle(c, p, 0.0f, corr, n);
+        else if (dz.shape == 1) result = ProjBox(c, p, 0.0f, corr, n);
+        else if (dz.shape == 2) result = ProjCapsule(c, p, 0.0f, corr, n);
     }
     return result;
 }
@@ -1125,6 +1198,56 @@ void DeadZoneKill(uint3 id : SV_DispatchThreadID)
     KillFlags[k] = kill != 0 ? i + 1 : 0;
 }
 
+// 传感器第一步：写好区域里有哪些格，其余清零。 // Sensors, step 1: write the cells inside each area and zero the rest. // センサーの第 1 段：領域内のセルを書き、残りを 0 にする。
+[numthreads(NumThreads,1,1)]
+void ClearSensors(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x; if (i >= (uint)(numSensors * sensorStride)) return;
+    uint y = i % (uint)sensorStride, cells = 0;
+    if (y < SENSOR_CELLS)
+    {
+        GpuSensor s = Sensors[i / (uint)sensorStride];
+        [fastopt] for (uint x = 0; x < SENSOR_CELLS; x++) // 不用 [loop]：开发时加上越界检查后，编译器会一直试着展开它。 // Not [loop]: with the bounds checks used in development, the compiler would try to unroll it forever. // [loop] は使わない：開発用の範囲チェックを加えるとコンパイラが展開を試み続けるため。
+            if (DeadZoneInside(s.zone, s.lower + float2(x + 0.5f, y + 0.5f) * s.cellSize)) cells |= 1u << x;
+    }
+    SensorData[i] = cells;
+}
+
+// 第 y 行里被粒子盖住的格：中心离粒子不到 r 的，加上粒子自己所在的那一格（同 CPU 的 SensorJob.CoveredCells）。 // Cells of row y covered by a particle: those whose center is within r, plus the cell the particle is in (same as SensorJob.CoveredCells on the CPU). // y 行目で粒子が覆うセル（CPU の SensorJob.CoveredCells と同じ）。
+uint CoveredCells(float2 c, float2 r, int y)
+{
+    float dy = (y + 0.5f - c.y) / r.y, w = r.x * sqrt(max(0.0f, 1.0f - dy * dy));
+    int first = (int)ceil(c.x - w - 0.5f), last = (int)floor(c.x + w - 0.5f);
+    if (y == (int)floor(c.y)) { first = min(first, (int)floor(c.x)); last = max(last, (int)floor(c.x)); }
+    first = max(first, 0);
+    last = min(last, SENSOR_CELLS - 1);
+    uint cells = 0;
+    if (first <= last) cells = (0xFFFFFFFFu << (uint)first) & (0xFFFFFFFFu >> (uint)(SENSOR_CELLS - 1 - last));
+    return cells;
+}
+
+// 传感器第二步：数粒子、标出有液体的格（同 CPU 的 SensorJob，为什么这么算见那里）。 // Sensors, step 2: count particles and mark cells with liquid (same as SensorJob on the CPU, which explains why). // センサーの第 2 段：粒子を数え、流体のあるセルに印を付ける（理由は CPU の SensorJob を参照）。
+[numthreads(NumThreads,1,1)]
+void CountSensors(uint3 id : SV_DispatchThreadID)
+{
+    int k = (int)id.x; if (k >= numParticles) return;
+    int i = ActiveIndices[k], gi = GroupId[i], type = TypeId[i];
+    float2 p = Positions[i];
+    float reach = max(Radii[i], 0.75f * min(h, 1.0f / sqrt(max(1e-4f, targetDensity * Materials[type].targetDensityScale))));
+    for (int n = 0; n < numSensors; n++)
+    {
+        GpuSensor s = Sensors[n];
+        if (s.zone.matchAll == 0 && (gi >= 32 || (s.groupMask & (1 << gi)) == 0)) continue;
+        float2 c = (p - s.lower) / s.cellSize, r = reach / s.cellSize; // 以格为单位。 // In cells. // セル単位。
+        if (!all(c + r >= 0) || !all(c - r <= SENSOR_CELLS)) continue;
+        int liquid = n * sensorStride + SENSOR_CELLS;
+        if (DeadZoneInside(s.zone, p)) InterlockedAdd(SensorData[liquid + SENSOR_CELLS + type], 1u);
+        int own = (int)floor(c.y);
+        int first = max(min((int)ceil(c.y - r.y - 0.5f), own), 0), last = min(max((int)floor(c.y + r.y - 0.5f), own), SENSOR_CELLS - 1);
+        for (int y = first; y <= last; y++) InterlockedOr(SensorData[liquid + y], CoveredCells(c, r, y));
+    }
+}
+
 // 扩容拷贝：旧缓冲 [0,numCopy) 原样拷进新缓冲，粒子状态不经 CPU（WebGPU 不支持同步回读，其他平台也少一次停顿）。
 // Grow copy: old buffer [0,numCopy) copied verbatim into the new one, keeping particle state off the CPU (WebGPU has no sync readback; other platforms skip a stall too).
 // 扩容コピー：旧バッファ [0,numCopy) を新バッファへそのままコピー。
@@ -1132,3 +1255,8 @@ void DeadZoneKill(uint3 id : SV_DispatchThreadID)
 [numthreads(NumThreads,1,1)] void CopyGrow2(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst2[id.x] = CopySrc2[id.x]; }
 [numthreads(NumThreads,1,1)] void CopyGrow3(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst3[id.x] = CopySrc3[id.x]; }
 [numthreads(NumThreads,1,1)] void CopyGrow4(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst4[id.x] = CopySrc4[id.x]; }
+
+// 渲染插值：CopyDst2 = 上一步（CopySrc2）与这一步（Positions）之间的位置。
+// Render interpolation: CopyDst2 = positions between the previous step (CopySrc2) and this step (Positions).
+// 描画補間：前ステップ（CopySrc2）と現ステップ（Positions）の間の位置。
+[numthreads(NumThreads,1,1)] void InterpolatePositions(uint3 id : SV_DispatchThreadID) { if ((int)id.x < numCopy) CopyDst2[id.x] = lerp(CopySrc2[id.x], Positions[id.x], interpolation); }

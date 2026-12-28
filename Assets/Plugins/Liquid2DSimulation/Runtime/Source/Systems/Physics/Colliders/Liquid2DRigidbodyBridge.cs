@@ -98,14 +98,14 @@ namespace Fs.Liquid2D
         }
 
         /// <summary>
-        /// 使体积 / 淹没模式缓存失效（_autoVolume、_isSubmerge）。运行时增删/缩放子 <see cref="Liquid2DCollider"/>、
-        /// 切换 Push↔Submerge、或改变形状后需调用，否则 <see cref="EffectiveVolume"/>（驱动浮力）与 IsSubmergeBody
+        /// 使体积 / 淹没模式缓存失效（_autoVolume、_isSubmerge）。增删、启用、禁用子 <see cref="Liquid2DCollider"/> 时自动调用；运行时缩放它们、
+        /// 切换 Push↔Submerge、或改变形状后需自己调用，否则 <see cref="EffectiveVolume"/>（驱动浮力）与 IsSubmergeBody
         /// （决定 Push/Submerge 分支）仍用首次计算的旧值。<see cref="BodyDensity"/> 实时读质量但除以缓存体积。
-        /// Invalidate the volume / Submerge-mode caches (_autoVolume, _isSubmerge). Call after adding/removing/resizing a child
-        /// <see cref="Liquid2DCollider"/>, toggling Push↔Submerge, or changing shapes at runtime; otherwise
+        /// Invalidate the volume / Submerge-mode caches (_autoVolume, _isSubmerge). Called automatically when a child
+        /// <see cref="Liquid2DCollider"/> is added, removed, enabled or disabled; call it yourself after scaling one, toggling Push↔Submerge, or changing shapes at runtime; otherwise
         /// <see cref="EffectiveVolume"/> (drives buoyancy) and IsSubmergeBody (Push/Submerge branch) keep their first-computed
         /// values. <see cref="BodyDensity"/> reads mass live but divides by the cached volume.
-        /// 体積 / 水没モードキャッシュを無効化。実行時にコライダー増減/スケール・モード切替・形状変更後に呼び出す。
+        /// 体積 / 水没モードキャッシュを無効化。コライダーの増減・有効化・無効化では自動で呼ばれる。実行時のスケール・モード切替・形状変更後は自分で呼び出す。
         /// </summary>
         public void InvalidateBodyCache()
         {
@@ -134,11 +134,8 @@ namespace Fs.Liquid2D
                 if (_isSubmerge < 0)
                 {
                     _isSubmerge = 0;
-                    var cols = GetComponentsInChildren<Liquid2DCollider>(true);
-                    for (int i = 0; i < cols.Length; i++)
-                    {
-                        if (cols[i] && cols[i].ColliderMode == Liquid2DColliderMode.Submerge) { _isSubmerge = 1; break; }
-                    }
+                    foreach (var col in OwnColliders())
+                        if (col.ColliderMode == Liquid2DColliderMode.Submerge) { _isSubmerge = 1; break; }
                 }
                 return _isSubmerge == 1;
             }
@@ -155,15 +152,21 @@ namespace Fs.Liquid2D
             }
         }
 
-        /// <summary>从所有子 <see cref="Liquid2DCollider"/> 形状求和世界面积（2D 体积）。 // Sum world area of child colliders. // 子コライダー面積合計。</summary>
+        // 启用着的、归这个刚体的碰撞器。子物体有自己的桥时（比如车轮），它的碰撞器归它自己。按桥找，不按接收者找：用户自己的接收者可以排在桥前面，再转交给桥。
+        // The enabled colliders that belong to this body. Those of a child with a bridge of its own (a wheel, say) belong to the child. Looks for the bridge, not the receiver: a receiver of the user's own may come first and pass the forces on to the bridge.
+        // この剛体に属する有効なコライダー。子が独自のブリッジを持つ場合（車輪など）、そのコライダーは子に属する。レシーバーではなくブリッジで探す（ユーザー独自のレシーバーが先に受け取り、ブリッジへ渡すこともあるため）。
+        private IEnumerable<Liquid2DCollider> OwnColliders()
+        {
+            foreach (var col in GetComponentsInChildren<Liquid2DCollider>())
+                if (col.enabled && col.GetComponentInParent<Liquid2DRigidbodyBridge>(true) == this) yield return col;
+        }
+
+        /// <summary>从归这个刚体、启用着的 <see cref="Liquid2DCollider"/> 形状求和世界面积（2D 体积）。没有厚度的边没有面积。 // Sum the world area of the enabled <see cref="Liquid2DCollider"/>s that belong to this body. Edges without thickness have no area. // この剛体に属する有効な <see cref="Liquid2DCollider"/> の面積合計。厚みのない縁に面積はない。</summary>
         public float ComputeAutoVolume()
         {
-            var cols = GetComponentsInChildren<Liquid2DCollider>(false);
             float area = 0f;
-            for (int ci = 0; ci < cols.Length; ci++)
+            foreach (var col in OwnColliders())
             {
-                var col = cols[ci];
-                if (!col) continue;
                 col.EnsureInitialized();
                 _areaData.Clear();
                 _areaPoints.Clear();

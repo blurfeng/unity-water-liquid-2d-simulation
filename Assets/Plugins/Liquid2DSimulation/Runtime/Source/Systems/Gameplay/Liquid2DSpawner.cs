@@ -188,6 +188,20 @@ namespace Fs.Liquid2D
             }
         }
         private Transform _transform;
+
+        // 喷口的位置。编辑模式预览时，沿路径移动只记成相对物体的偏移，不动场景里的物体；这时拖动物体，喷口照样跟着走。
+        // Where the nozzle is. In an edit-mode preview, path movement is only kept as an offset from the object, which stays where it is in the scene; dragging the object still moves the nozzle along.
+        // ノズルの位置。編集モードのプレビューでは、パス移動はオブジェクトからのオフセットとしてのみ記録し、シーン内のオブジェクトは動かさない。その間にオブジェクトをドラッグすると、ノズルも一緒に動く。
+        private Vector3 Position
+        {
+#if UNITY_EDITOR
+            get => Application.isPlaying ? TransformGet.position : TransformGet.position + _previewOffset;
+            set { if (Application.isPlaying) TransformGet.position = value; else _previewOffset = value - TransformGet.position; }
+#else
+            get => TransformGet.position;
+            set => TransformGet.position = value;
+#endif
+        }
         
         /// <summary>
         /// 流体粒子父节点。
@@ -230,6 +244,10 @@ namespace Fs.Liquid2D
         private bool  _isMoving;              // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         private bool  _isMoveComplete;        // Once 模式完成标志。 // Once-mode completion flag. // Once モード完了フラグ。
 
+        /// <summary>流量调整系数，用 <see cref="SetFlowRateFactor"/> 修改。 // Flow rate adjustment factor, changed with <see cref="SetFlowRateFactor"/>. // 流量調整係数。変更は <see cref="SetFlowRateFactor"/> で。</summary>
+        public float FlowRateFactor => flowRateFactor;
+        /// <summary>喷射力调整系数，用 <see cref="SetEjectForceFactor"/> 修改。 // Ejection force adjustment factor, changed with <see cref="SetEjectForceFactor"/>. // 噴射力調整係数。変更は <see cref="SetEjectForceFactor"/> で。</summary>
+        public float EjectForceFactor => ejectForceFactor;
         public bool IsSpawning { get; private set; }       // 是否正在喷射中。 // Whether it is currently spawning. // 現在噴射中かどうか。
         public bool IsMoving => _isMoving;                 // 是否正在移动。 // Whether currently moving. // 現在移動中かどうか。
         public int  CurrentWaypointIndex => _waypointCurrentIndex; // 当前目标路径点索引。 // Current target waypoint index. // 現在の目標ウェイポイントインデックス。
@@ -287,6 +305,20 @@ namespace Fs.Liquid2D
         }
         
         /// <summary>
+        /// 马上开始喷射，跳过启动延迟，从下一个物理步起按流量出粒子。正在等启动延迟时也立刻开始；已经在喷时什么都不做。
+        /// Start spawning right away, skipping the start delay: the flow begins with the next physics step. Also cuts short a start delay that is still running; does nothing when already spawning.
+        /// 開始遅延を飛ばしてすぐに噴射を開始します。次の物理ステップから流量どおりに粒子が出ます。開始遅延の待機中でもすぐに始まり、すでに噴射中なら何もしません。
+        /// </summary>
+        public void StartSpawnImmediately()
+        {
+            if (IsSpawning && _isDelayedStarted) return;
+            StartSpawn();
+            _isDelayedStarted = true;
+            _isFirstStart = false;
+            _delayTimer = 0f;
+        }
+
+        /// <summary>
         /// 停止喷射流体粒子。
         /// Stop spawning fluid particles.
         /// 流体粒子の噴射を停止。
@@ -314,7 +346,7 @@ namespace Fs.Liquid2D
 
             flowRate = aFlowRate;
             _flowRateUse = flowRate * flowRateFactor;
-            _flowRateInterval = 1f / _flowRateUse;
+            UpdateFlowInterval();
         }
         
         /// <summary>
@@ -334,9 +366,25 @@ namespace Fs.Liquid2D
             
             flowRateFactor = aFlowRateFactor;
             _flowRateUse = flowRate * this.flowRateFactor;
-            _flowRateInterval = 1f / _flowRateUse;
+            UpdateFlowInterval();
         }
         
+        // 流量变了，已经攒的时间按新旧间隔的比例折算。否则从很小的流量突然变大时，攒的时间一步全兑现，喷口挤出一大团。
+        // Rescale the accumulated time to the new interval. Otherwise a jump from a very low flow cashes it all in at once and a clump bursts out of the nozzle.
+        // 流量が変わったら、溜まった時間を新しい間隔に合わせて換算します。そうしないと、ごく小さい流量から急に増えたときに一度に噴き出し、噴射口に粒子の塊ができます。
+        private void UpdateFlowInterval()
+        {
+            float interval = 1f / _flowRateUse;
+            // 0、NaN 和小到一百万秒也喷不出一个粒子的流量都当作不喷：间隔太大时，下面折算出来的时间会溢出，流量恢复后要么一下喷出一大团，要么不再出粒子。 // Treat 0, NaN and flows below one particle per million seconds as no flow: with an interval that large the rescaling below overflows, and once the flow is back a clump bursts out or spawning never recovers. // 0、NaN、百万秒に 1 粒子未満の流量は噴射なしとして扱います。間隔が大きすぎると下の換算がオーバーフローし、流量が戻ったときに塊で噴き出すか、粒子が出なくなります。
+            if (!(interval >= 0f && interval < 1e6f))
+            {
+                _flowRateUse = 0f;
+                return;
+            }
+            if (_flowRateInterval > 0f) _flowTimer *= interval / _flowRateInterval;
+            _flowRateInterval = interval;
+        }
+
         /// <summary>
         /// 设置喷射力。
         /// Set ejection force.
@@ -430,7 +478,9 @@ namespace Fs.Liquid2D
             }
         }
 
-        protected virtual void Start()
+        protected virtual void Start() => Begin();
+
+        private void Begin()
         {
             // 初始化流量。 // Initialize the flow rate. // 流量を初期化します。
             SetFlowRate(flowRate);
@@ -445,10 +495,10 @@ namespace Fs.Liquid2D
                 StartMove();
         }
         
-        protected virtual void FixedUpdate()
-        {
-            float dt = Time.fixedDeltaTime;
+        protected virtual void FixedUpdate() => Step(Time.fixedDeltaTime);
 
+        internal void Step(float dt)
+        {
             // 路径移动独立于喷射总开关，优先处理。
             // Path movement is independent of the spawning master toggle.
             // パス移動は噴射マスタースイッチから独立し、先に処理します。
@@ -562,7 +612,7 @@ namespace Fs.Liquid2D
             if (count == 1)
             {
                 Vector2 wp = GetWaypointWorldPos(0);
-                TransformGet.position = new Vector3(wp.x, wp.y, TransformGet.position.z);
+                Position = new Vector3(wp.x, wp.y, Position.z);
                 if (moveMode == Liquid2DMoveMode.Once)
                 {
                     _isMoveComplete = true;
@@ -578,10 +628,10 @@ namespace Fs.Liquid2D
                 return;
             }
 
-            Vector2 current = TransformGet.position;
+            Vector2 current = Position;
             Vector2 target  = GetWaypointWorldPos(_waypointCurrentIndex);
             Vector2 next    = Vector2.MoveTowards(current, target, moveSpeed * dt);
-            TransformGet.position = new Vector3(next.x, next.y, TransformGet.position.z);
+            Position = new Vector3(next.x, next.y, Position.z);
 
             // 到达判断。 // Arrival check. // 到着判定。
             if ((next - target).sqrMagnitude < 1e-8f)
@@ -674,7 +724,7 @@ namespace Fs.Liquid2D
             // 随机获取生成位置。 // Randomly get spawn position. // ランダムに生成位置を取得。
             Vector2 normal = new Vector2(-dir.y, dir.x); // 计算法线 // Calculate normal // 法線を計算
             float offset = UnityEngine.Random.Range(-nozzleWidth * 0.5f, nozzleWidth * 0.5f);
-            Vector3 spawnPos3 = TransformGet.position + (Vector3)(normal * offset);
+            Vector3 spawnPos3 = Position + (Vector3)(normal * offset);
             float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
             // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
@@ -696,7 +746,7 @@ namespace Fs.Liquid2D
             // 数量上限检查。 // Max spawn count check. // 生成数上限チェック。
             _spawnedCount++;
 #if UNITY_EDITOR
-            spawnedCount = _spawnedCount;
+            if (Application.isPlaying) spawnedCount = _spawnedCount; // 编辑模式预览时不写，否则会存进场景。 // Not in an edit-mode preview, or it would be saved with the scene. // 編集モードのプレビューでは書かない（シーンに保存されてしまうため）。
 #endif
             if (maxSpawnCount > 0 && _spawnedCount >= maxSpawnCount)
             {
@@ -738,7 +788,7 @@ namespace Fs.Liquid2D
                 float lateralT = (i + UnityEngine.Random.value) / count;
                 float lateralOffset = (lateralT - 0.5f) * nozzleWidth;
 
-                Vector3 spawnPos3 = TransformGet.position + (Vector3)(normal * lateralOffset);
+                Vector3 spawnPos3 = Position + (Vector3)(normal * lateralOffset);
                 float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
                 // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
@@ -758,7 +808,7 @@ namespace Fs.Liquid2D
 
                 _spawnedCount++;
 #if UNITY_EDITOR
-                spawnedCount = _spawnedCount;
+                if (Application.isPlaying) spawnedCount = _spawnedCount;
 #endif
                 if (maxSpawnCount > 0 && _spawnedCount >= maxSpawnCount)
                 {
@@ -769,6 +819,28 @@ namespace Fs.Liquid2D
         }
 
         #if UNITY_EDITOR
+        private Vector3 _previewOffset; // 见 Position。 // See Position. // Position を参照。
+
+        // 编辑模式预览开始时调用，代替 Start。 // Called when an edit-mode preview starts, in place of Start. // 編集モードのプレビュー開始時に、Start の代わりに呼ぶ。
+        internal void StartPreview()
+        {
+            ResetForPreview();
+            Begin();
+        }
+
+        // 编辑模式预览开始和结束时调用：运行中的状态全部回到初始值，不带进 Play 和下一次预览。新增这类字段时这里也要加。
+        // Called when an edit-mode preview starts and ends: all running state goes back to its initial values, so none of it reaches Play mode or the next preview. New fields of that kind must be added here.
+        // 編集モードのプレビュー開始時と終了時に呼ぶ：実行中の状態をすべて初期値に戻し、Play モードや次のプレビューに持ち込まない。この種のフィールドを追加したらここにも追加すること。
+        internal void ResetForPreview()
+        {
+            IsSpawning = _isDelayedStarted = _isMoving = _isMoveComplete = false;
+            _isFirstStart = true;
+            _delayTimer = _flowTimer = _durationTimer = _swingTime = _waitTimer = 0f;
+            _skippedSteps = _spawnedCount = _waypointCurrentIndex = 0;
+            _moveDirection = 1;
+            _previewOffset = Vector3.zero;
+        }
+
         private Color _gizmosBodyColor = Color.yellow;
         
         private void OnValidate()
@@ -844,7 +916,7 @@ namespace Fs.Liquid2D
             // Draw main line and arrowhead (using world unit length).
             // メインラインと矢印を描画します（ワールドユニットの長さを使用）。
             Gizmos.color = Color.cyan;
-            Vector3 start = TransformGet.position;
+            Vector3 start = Position;
             Vector2 dir2D = GetCurrentEjectDirection();
             Vector3 dir = dir2D.normalized;
             Vector3 end = start + dir * lineLengthWorld;
@@ -861,7 +933,7 @@ namespace Fs.Liquid2D
             float cubeSizeWorld = Mathf.Max(cubeSizePixels * worldPerPixel, 0.001f);
             Gizmos.color = _gizmosBodyColor;
             Matrix4x4 oldMatrix = Gizmos.matrix;
-            Gizmos.matrix = Matrix4x4.TRS(TransformGet.position, TransformGet.rotation, Vector3.one);
+            Gizmos.matrix = Matrix4x4.TRS(start, TransformGet.rotation, Vector3.one);
             Gizmos.DrawCube(Vector3.zero, new Vector3(cubeSizeWorld, cubeSizeWorld, Mathf.Max(cubeSizeWorld * 0.1f, 0.01f)));
             Gizmos.matrix = oldMatrix;
             

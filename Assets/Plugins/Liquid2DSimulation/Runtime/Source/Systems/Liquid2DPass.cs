@@ -938,7 +938,7 @@ namespace Fs.Liquid2D
             if (!Liquid2DSimulation.TryGetRenderData(out var store, out var active, out var activeCount, out var descriptors))
                 return;
 
-            var positions = store.positions;
+            var positions = store.RenderPositions;
             var radiiArr = store.radii;
             var colorArr = store.colors;
             var typeArr = store.typeId;

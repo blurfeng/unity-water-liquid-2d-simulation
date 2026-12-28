@@ -107,6 +107,12 @@ namespace Fs.Liquid2D
             data.Mode = forceMode;
         }
 
+        // 编辑模式预览时没有 OnEnable，由它代替。 // Stands in for OnEnable, which doesn't run in an edit-mode preview. // 編集モードのプレビューで実行されない OnEnable の代わり。
+        internal void EnsureInitialized()
+        {
+            if (!CachedTransform) CachedTransform = transform;
+        }
+
         protected virtual void OnEnable()
         {
             CachedTransform = transform;

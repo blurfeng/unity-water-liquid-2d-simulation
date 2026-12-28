@@ -534,7 +534,7 @@ namespace Fs.Liquid2D
                     out IReadOnlyList<Liquid2DParticleDescriptor> descriptors))
                 return;
 
-            var positions = store.positions;
+            var positions = store.RenderPositions;
             var radiiArr = store.radii;
             var colorArr = store.colors;
             var typeArr = store.typeId;

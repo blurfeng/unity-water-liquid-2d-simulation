@@ -101,15 +101,16 @@ namespace Fs.Liquid2D.Editor
         {
             if (ProVersion != null)
             {
-                EditorGUILayout.HelpBox(string.Format(L("已安装 Liquid 2D Simulation Pro {0}。",
-                    "Liquid 2D Simulation Pro {0} is installed.", "Liquid 2D Simulation Pro {0} がインストールされています。"),
+                EditorGUILayout.HelpBox(string.Format(L("已安装 Liquid 2D Simulation Pro {0}。\n窗口都在菜单 Tools/Liquid 2D Simulation 下；选中带 Liquid 2D Initial Particles 的物体时，Scene 视图的工具栏里有「画液体」工具。",
+                    "Liquid 2D Simulation Pro {0} is installed.\nIts windows are in the menu Tools/Liquid 2D Simulation. While an object with Liquid 2D Initial Particles is selected, the Scene view's toolbar has the Paint Liquid tool.",
+                    "Liquid 2D Simulation Pro {0} がインストールされています。\nウィンドウはメニュー Tools/Liquid 2D Simulation にあります。Liquid 2D Initial Particles の付いたオブジェクトを選択すると、Scene ビューのツールバーに「液体を描く」ツールが表示されます。"),
                     ProVersion), MessageType.Info);
                 return;
             }
 
-            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工作流工具。",
-                "Liquid 2D Simulation Pro adds editor workflow tools.",
-                "Liquid 2D Simulation Pro はエディタのワークフローツールを追加します。"), MessageType.None);
+            EditorGUILayout.HelpBox(L("Liquid 2D Simulation Pro 提供更多编辑器工具：液体预设库、调试与调参窗口、批量加碰撞器、在 Scene 视图里画液体、不进 Play 预览液体。",
+                "Liquid 2D Simulation Pro adds editor tools: a liquid preset library, a debugging and tuning window, batch-adding colliders, painting liquid in the Scene view, and previewing it without Play mode.",
+                "Liquid 2D Simulation Pro はエディタツールを追加します：液体プリセットライブラリ、デバッグ・調整ウィンドウ、コライダーの一括追加、Scene ビューでの液体の描画、Play なしの液体プレビュー。"), MessageType.None);
             if (GUILayout.Button(L("获取 Pro", "Get Pro", "Pro を入手")))
                 Application.OpenURL(_proStoreUrl);
         }

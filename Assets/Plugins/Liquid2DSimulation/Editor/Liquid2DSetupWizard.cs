@@ -175,9 +175,9 @@ namespace Fs.Liquid2D.Editor
             var missingTags = HasLiquidFeature(liquidRenderer) ? MissingTags(urpAsset, liquidTags) : new List<string>();
             if (missingTags.Count > 0)
                 Add(MessageType.Warning, string.Format(L(
-                    "打开的场景里有喷射器使用 NameTag 为 {0} 的液体，但 {1} 上没有同名的 Liquid2DFeature，这些液体不会被渲染。请在 {1} 上添加同名的 Liquid2DFeature，或改描述符的 NameTag。",
-                    "Spawners in the open scenes use liquids with NameTag {0}, but {1} has no Liquid2DFeature with that NameTag, so those liquids are not rendered. Add one to {1}, or change the descriptor's NameTag.",
-                    "開いているシーンのスポナーが NameTag {0} の液体を使っていますが、{1} に同名の Liquid2DFeature がないため描画されません。{1} に同名の Liquid2DFeature を追加するか、記述子の NameTag を変更してください。"),
+                    "打开的场景里用到了 NameTag 为 {0} 的液体，但 {1} 上没有同名的 Liquid2DFeature，这些液体不会被渲染。请在 {1} 上添加同名的 Liquid2DFeature，或改描述符的 NameTag。",
+                    "The open scenes use liquids with NameTag {0}, but {1} has no Liquid2DFeature with that NameTag, so those liquids are not rendered. Add one to {1}, or change the descriptor's NameTag.",
+                    "開いているシーンで NameTag {0} の液体が使われていますが、{1} に同名の Liquid2DFeature がないため描画されません。{1} に同名の Liquid2DFeature を追加するか、記述子の NameTag を変更してください。"),
                     string.Join(", ", missingTags), liquidRenderer.name));
             CheckCameras(renderers, defaultIndex, liquidIndex);
             CheckVolumes();
@@ -238,7 +238,7 @@ namespace Fs.Liquid2D.Editor
             return features.Count > 0 && features.All(f => f.isActive && (f.RenderFeatureSettings == null || DescribeEmptyMasks(f.RenderFeatureSettings) == null));
         }
 
-        // NameTags of the liquids the spawners in the open scenes use. Untagged liquid is drawn by every Feature, so it is left out.
+        // NameTags of the liquids the spawners and initial particles in the open scenes use. Untagged liquid is drawn by every Feature, so it is left out.
         private static List<string> SceneLiquidTags()
         {
             var tags = new List<string>();
@@ -251,6 +251,14 @@ namespace Fs.Liquid2D.Editor
             foreach (var spawner in FindObjectsByType<Liquid2DSpawner>(FindObjectsSortMode.None))
                 foreach (var config in spawner.LiquidParticles)
                     Add(config?.Descriptor);
+            foreach (var initial in FindObjectsByType<Liquid2DInitialParticles>(FindObjectsSortMode.None))
+            {
+                // The table also keeps liquids that were painted and then erased, so go by the particles.
+                var asset = initial.Particles;
+                if (!asset) continue;
+                foreach (int type in asset.Types.Distinct())
+                    if (type < asset.Descriptors.Count) Add(asset.Descriptors[type]);
+            }
             foreach (var spawner in FindObjectsByType<Liquid2DRegionSpawner>(FindObjectsSortMode.None))
             {
                 using var so = new SerializedObject(spawner);

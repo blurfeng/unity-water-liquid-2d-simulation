@@ -26,6 +26,7 @@ namespace Fs.Liquid2D.Editor
 
         private bool _hasFluidCollider;
         private bool _hasUnityCollider;
+        private bool _noVolume;
         private string _infoText = string.Empty;
         private double _nextRefreshTime;
 
@@ -41,7 +42,8 @@ namespace Fs.Liquid2D.Editor
             // 编辑模式：每次刷新（Inspector 仅在交互时重绘，开销可忽略）。播放模式：按间隔节流，期间只画缓存。
             // Edit mode: refresh every call (the Inspector repaints only on interaction). Play mode: throttle; draw the cache between refreshes.
             // 編集モードは毎回刷新、再生中は間隔で刷新。
-            if (!Application.isPlaying || EditorApplication.timeSinceStartup >= _nextRefreshTime)
+            // 只在 Layout 时刷新：Layout 和 Repaint 之间多出或少掉一条提示，GUI 会报错。 // Only during Layout: a hint appearing or vanishing between Layout and Repaint is a GUI error. // Layout のときだけ：Layout と Repaint の間でヒントが増減すると GUI エラーになる。
+            if (Event.current.type == EventType.Layout && (!Application.isPlaying || EditorApplication.timeSinceStartup >= _nextRefreshTime))
                 Refresh();
 
             // 必需：流体碰撞器。 // Required: fluid collider. // 必須：流体コライダー。
@@ -52,6 +54,15 @@ namespace Fs.Liquid2D.Editor
                     "Missing Liquid2DCollider (self or children): the fluid cannot push this body. Add a Liquid2D Box/Circle/Capsule/Polygon Collider.",
                     "Liquid2DCollider（自身または子）がありません：流体がこの物体を押せません。Liquid2D Box/Circle/Capsule/Polygon Collider を追加してください。"),
                     MessageType.Error);
+            }
+
+            if (_noVolume)
+            {
+                EditorGUILayout.HelpBox(L(
+                    "体积是 0，这个物体不会有浮力：流体碰撞器都没有启用，或者只有没有厚度的边（EdgeCollider2D，Geometry Type 为 Outlines 的 CompositeCollider2D）。请把 Geometry Type 改成 Polygons，或手填 Body Volume。",
+                    "The volume is 0, so this body gets no buoyancy: none of its liquid colliders is enabled, or they are only edges without thickness (EdgeCollider2D, or a CompositeCollider2D with Geometry Type set to Outlines). Set Geometry Type to Polygons, or enter Body Volume by hand.",
+                    "体積が 0 のため、この物体に浮力は働きません：有効な流体コライダーがないか、厚みのない縁（EdgeCollider2D、Geometry Type が Outlines の CompositeCollider2D）しかありません。Geometry Type を Polygons にするか、Body Volume を手入力してください。"),
+                    MessageType.Warning);
             }
 
             // 推荐：Unity 碰撞器。 // Recommended: Unity collider. // 推奨：Unity コライダー。
@@ -70,9 +81,9 @@ namespace Fs.Liquid2D.Editor
             if (targets.Length == 1) EditorGUILayout.HelpBox(_infoText, MessageType.None);
         }
 
-        // 重算并缓存展示数据；体积取 EffectiveVolume()（运行时缓存，由 bridge.OnValidate 在调参时失效）。
-        // Recompute and cache the display; volume comes from EffectiveVolume() (runtime cache, invalidated by bridge.OnValidate on tuning).
-        // 表示データを再計算・キャッシュ。体積は EffectiveVolume()（OnValidate で無効化される実行時キャッシュ）。
+        // 重算并缓存展示数据。体积取 EffectiveVolume()，它自己有缓存：编辑模式里改了碰撞器没有人通知它，每次都重算。
+        // Recompute and cache the display. The volume comes from EffectiveVolume(), which has a cache of its own: in edit mode nothing tells it about changed colliders, so recompute it every time.
+        // 表示データを再計算・キャッシュ。体積は EffectiveVolume() から取るが、編集モードではコライダーの変更が通知されないため毎回計算し直す。
         private void Refresh()
         {
             _nextRefreshTime = EditorApplication.timeSinceStartup + _refreshInterval;
@@ -90,7 +101,11 @@ namespace Fs.Liquid2D.Editor
             }
 
             var rb = bridge.GetComponent<Rigidbody2D>();
+            if (!Application.isPlaying) bridge.InvalidateBodyCache();
             float volume = bridge.EffectiveVolume();
+            // 没激活的物体、Project 里的 Prefab、编辑模式里还没读形状的 Mesh 和 Custom 碰撞器：体积是 0 也说明不了什么。 // Inactive objects, prefabs in the Project window, and Mesh and Custom colliders, which haven't read their shapes yet in edit mode: a volume of 0 means nothing. // 非アクティブなオブジェクト、Project 内の Prefab、編集モードではまだ形状を読んでいない Mesh・Custom コライダー：体積 0 でも判断できない。
+            bool unknown = !bridge.gameObject.activeInHierarchy || !Application.isPlaying && (bridge.GetComponentInChildren<Liquid2DMeshCollider>() || bridge.GetComponentInChildren<Liquid2DCustomCollider>());
+            _noVolume = targets.Length == 1 && _hasFluidCollider && !unknown && volume <= 1e-6f && serializedObject.FindProperty("useBuoyancy").boolValue;
             float mass = rb ? rb.mass : 0f;
             float density = volume > 1e-6f ? mass / volume : 0f;
             _infoText = L(

@@ -87,6 +87,14 @@ namespace Fs.Liquid2D
             Density = Density,
         };
 
+        /// <summary>
+        /// 静止间距：流体不受挤压时，相邻粒子大约隔多远（世界单位）。预先摆放流体时按它排，一开场不会炸开。
+        /// Rest spacing: roughly how far apart neighboring particles are when the liquid is not compressed (world units). Lay out liquid with it and it won't burst apart at the start.
+        /// 静止間隔：圧縮されていない流体の隣り合う粒子のおおよその距離（ワールド単位）。あらかじめ流体を配置するときに使うと、開始直後に弾けない。
+        /// </summary>
+        /// <param name="targetDensity">全局的目标密度，Play 时是 <c>Liquid2DSimulation.Params.TargetDensity</c>。 // The global target density; in Play mode, <c>Liquid2DSimulation.Params.TargetDensity</c>. // グローバルの目標密度。Play 中は <c>Liquid2DSimulation.Params.TargetDensity</c>。</param>
+        public float GetRestSpacing(float targetDensity) => ToData().RestSpacing(targetDensity);
+
         // —— 预设 // Presets // プリセット ——
 
         /// <summary>水：低粘、低张力、正常重力。 // Water: low viscosity/tension, normal gravity. // 水：低粘性/低張力、通常重力。</summary>
@@ -122,6 +130,9 @@ namespace Fs.Liquid2D
         public float Restitution;
         public float GravityScale;
         public float Density; // 质量密度（阿基米德浮力用）。 // mass density (Archimedes buoyancy). // 質量密度（浮力用）。
+
+        /// <summary>静止间距，见 <see cref="Liquid2DParticleMaterial.GetRestSpacing"/>。compute 的 CountSensors 里有同样的公式。 // Rest spacing, see <see cref="Liquid2DParticleMaterial.GetRestSpacing"/>. CountSensors in the compute shader has the same formula. // 静止間隔（<see cref="Liquid2DParticleMaterial.GetRestSpacing"/> 参照）。compute の CountSensors にも同じ式がある。</summary>
+        internal float RestSpacing(float targetDensity) => 1f / Unity.Mathematics.math.sqrt(Unity.Mathematics.math.max(1e-4f, targetDensity * TargetDensityScale));
 
         /// <summary>默认材质（等价于水的中性参数）。 // Default (water-like neutral). // デフォルト（水相当）。</summary>
         public static Liquid2DMaterialData Default => new Liquid2DMaterialData

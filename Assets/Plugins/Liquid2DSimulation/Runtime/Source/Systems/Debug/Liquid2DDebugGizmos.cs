@@ -130,7 +130,7 @@ namespace Fs.Liquid2D
             for (int i = 0; i < limit; i++)
             {
                 int slot = active[i];
-                float2 p = store.positions[slot];
+                float2 p = store.positions[slot]; // 故意画物理位置：渲染插值打开时会比画面超前最多一步。 // The physics position on purpose: up to one step ahead of the picture with render interpolation on. // 意図的に物理位置を描画。
                 float r = store.radii[slot];
                 var center = new Vector3(p.x, p.y, 0f);
 

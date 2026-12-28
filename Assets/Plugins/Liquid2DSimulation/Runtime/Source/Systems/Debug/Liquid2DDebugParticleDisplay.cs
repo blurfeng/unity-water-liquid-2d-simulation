@@ -350,11 +350,12 @@ namespace Fs.Liquid2D
             int activeCount,
             IReadOnlyList<Liquid2DParticleDescriptor> descriptors)
         {
+            var positions = store.RenderPositions;
             for (int i = 0; i < activeCount; i++)
             {
                 int slot = active[i];
 
-                float2 pos = store.positions[slot];
+                float2 pos = positions[slot];
                 float2 vel = store.velocities[slot];
                 float4 col = store.colors[slot];
                 float  rad = store.radii[slot];
