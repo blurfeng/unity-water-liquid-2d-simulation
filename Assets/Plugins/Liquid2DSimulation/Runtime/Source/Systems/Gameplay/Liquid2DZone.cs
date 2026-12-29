@@ -69,14 +69,17 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 把当前世界状态写入 blittable 形状描述；多边形把世界顶点追加到 pointsAccum 并设置 pointStart/pointCount。
+        /// 刚体开了 Interpolate 或 Extrapolate 时，写的是物理位置，不是画面上的位置。
         /// 写法对齐对应的 <see cref="Liquid2DCollider"/> 子类（Box/Circle/Capsule/Polygon）。
         /// Write the current world state into the blittable shape description; polygon appends world vertices to
         /// pointsAccum and sets pointStart/pointCount. Mirrors the matching <see cref="Liquid2DCollider"/> subclasses.
-        /// 現在のワールド状態を blittable 形状記述に書き込みます。
+        /// On a rigidbody with Interpolate or Extrapolate on, this is the physics pose, not the drawn one.
+        /// 現在のワールド状態を blittable 形状記述に書き込みます。Interpolate / Extrapolate がオンの剛体では、描画姿勢ではなく物理姿勢を書き込みます。
         /// </summary>
         public void Fill(ref Liquid2DColliderData data, List<float2> pointsAccum)
         {
             if (!_cachedTransform) _cachedTransform = transform; // 编辑模式预览时没有 OnEnable。 // No OnEnable in an edit-mode preview. // 編集モードのプレビューでは OnEnable がない。
+            var pose = Liquid2DCollider.PoseFix.Of(this);
             // Circle/Capsule 仅按 lossyScale.x 缩放（假设 XY 均匀缩放）：非均匀缩放（sx≠sy）下 Y 被忽略，区域形状与可视不符——请保持均匀缩放。Box 正确使用 x 与 y。
             // Circle/Capsule scale by lossyScale.x only (assume uniform XY scale): under non-uniform scale (sx≠sy) Y is ignored and the shape won't match the visual — keep scale uniform. Box correctly uses both x and y. // Circle/Capsule は lossyScale.x のみ（均一前提）。
             Vector3 ls = _cachedTransform.lossyScale;
@@ -108,7 +111,7 @@ namespace Fs.Liquid2D
                         for (int i = 0; i < n; i++)
                         {
                             Vector3 w = _cachedTransform.TransformPoint(points[i]);
-                            pointsAccum.Add(new float2(w.x, w.y));
+                            pointsAccum.Add(pose.Apply(new float2(w.x, w.y)));
                         }
                     }
                     data.PointCount = n;
@@ -121,6 +124,8 @@ namespace Fs.Liquid2D
                     data.Size = new float2(0.5f * size.x * Mathf.Abs(ls.x), 0.5f * size.y * Mathf.Abs(ls.y));
                     break;
             }
+            data.Center = pose.Apply(data.Center);
+            data.Rotation += pose.Angle;
         }
 
 #if UNITY_EDITOR

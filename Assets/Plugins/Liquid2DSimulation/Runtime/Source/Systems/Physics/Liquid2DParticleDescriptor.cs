@@ -19,9 +19,9 @@ namespace Fs.Liquid2D
     public class Liquid2DParticleDescriptor : ScriptableObject
     {
         [Min(0.001f), LocalizationTooltip(
-             "粒子半径（世界单位）。影响碰撞/邻居半径与物理间距。",
-             "Particle radius (world units). Affects collision/neighbor radius and physics spacing.",
-             "粒子半径（ワールド単位）。衝突/近傍半径と物理間隔に影響します。")]
+             "粒子半径（世界单位）。影响碰撞、接触混色、浮力和画面大小，不影响粒子的疏密：间距由 Physics Config 的 Target Density 和材质的 TargetDensityScale 决定，邻居范围由 Smoothing Radius 决定。",
+             "Particle radius (world units). Affects collisions, color mixing on contact, buoyancy and the drawn size, but not how densely particles pack: spacing follows Target Density on the Physics Config and TargetDensityScale on the material, and the neighbor range is Smoothing Radius.",
+             "粒子半径（ワールド単位）。衝突、接触時の混色、浮力、表示サイズに影響しますが、粒子の詰まり具合には影響しません。間隔は Physics Config の Target Density とマテリアルの TargetDensityScale、近傍範囲は Smoothing Radius で決まります。")]
         public float Radius = 0.2f;
 
         [Min(0.1f), LocalizationTooltip(

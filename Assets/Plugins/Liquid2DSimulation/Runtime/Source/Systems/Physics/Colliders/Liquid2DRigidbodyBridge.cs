@@ -85,6 +85,9 @@ namespace Fs.Liquid2D
         /// <inheritdoc/>
         public float SubmergeCoverage01 => _lastCoverage01;
 
+        /// <summary>正在销毁或已经销毁。 // Being destroyed, or already gone. // 破棄中、または破棄済み。</summary>
+        internal bool IsDestroyed { get; private set; }
+
         // 复用的托管暂存（仅自动体积计算用，一次性）。 // Reused scratch for auto-volume (one-shot). // 自動体積用スクラッチ。
         private static readonly List<Liquid2DColliderData> _areaData = new List<Liquid2DColliderData>(8);
         private static readonly List<float2> _areaPoints = new List<float2>(32);
@@ -96,6 +99,13 @@ namespace Fs.Liquid2D
         {
             _rb = GetComponent<Rigidbody2D>();
             // 碰撞器只在自己启用时找一次刚体和桥，比它们后加的桥要叫它们重新找。 // Colliders look for their body and bridge only when they are enabled; a bridge added after them has to make them look again. // コライダーは自身の有効化時にしか剛体とブリッジを探さないため、後から追加されたブリッジは探し直させる。
+            foreach (var col in GetComponentsInChildren<Liquid2DCollider>()) col.FindBody();
+        }
+
+        // 只去掉桥、物体留着时，碰撞器要变回静态。整个物体一起销毁时碰撞器已经停用，FindBody 什么都不做。 // When only the bridge goes and the object stays, the colliders become static again. When the whole object is destroyed they are already disabled and FindBody does nothing. // ブリッジだけが外されオブジェクトが残る場合、コライダーは静的に戻る。オブジェクトごと破棄される場合は既に無効なので FindBody は何もしない。
+        protected virtual void OnDestroy()
+        {
+            IsDestroyed = true;
             foreach (var col in GetComponentsInChildren<Liquid2DCollider>()) col.FindBody();
         }
 

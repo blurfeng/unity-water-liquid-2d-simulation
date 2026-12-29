@@ -13,15 +13,15 @@ namespace Fs.Liquid2D
     public class Liquid2DParticleMixSettings
     {
         [LocalizationTooltip(
-             "启用颜色混合。如果启用，当不同颜色的流体粒子碰撞时，它们的颜色会混合在一起。只有相同 Liquid2DLayer 流体层的粒子才会混合颜色。",
-             "Enable color mixing. If enabled, when different colored fluid particles collide, their colors will mix together. Only particles in the same Liquid2DLayer will mix colors.",
-             "色の混合を有効にします。有効にすると、異なる色の流体パーティクルが衝突すると、その色が混ざり合います。同じLiquid2DLayerに属するパーティクルのみが色を混ぜます。")]
+             "启用颜色混合。两个粒子都启用、又互相接触时，颜色会混合在一起，静止时也一样。NameTag 要相同，或其中一个留空。",
+             "Enable color mixing. When two particles that both have it on touch each other, their colors mix, also at rest. Their NameTags must be the same, or one of them empty.",
+             "色の混合を有効にします。両方で有効なパーティクル同士が接触すると、静止中でも色が混ざり合います。NameTag が同じか、どちらかが空である必要があります。")]
         public bool MixColors;
 
         [LocalizationTooltip(
-            "（已弃用）混色已改为复用物理引擎接触点（OnCollisionStay2D），仅在粒子实际接触时混色，此放大半径倍率不再生效。保留以兼容旧数据。",
-            "(Deprecated) Color mixing now reuses physics engine contacts (OnCollisionStay2D) and only mixes on actual contact; this radius multiplier no longer takes effect. Kept for backward compatibility.",
-            "（非推奨）色の混合は物理エンジンの接触点（OnCollisionStay2D）を再利用するようになり、実際の接触時のみ混色します。この拡大半径倍率は無効です。旧データとの互換性のために保持されます。")]
+            "（已弃用）不起作用：粒子接触时才混色。保留以兼容旧数据。",
+            "(Deprecated) Has no effect: particles mix only when they touch. Kept for backward compatibility.",
+            "（非推奨）効果はありません。混色はパーティクルが接触したときだけ行われます。旧データとの互換性のために残しています。")]
         public float MixColorsRadiusRate = 2f;
         
         [Range(0f, 1f)]
@@ -43,22 +43,24 @@ namespace Fs.Liquid2D
             "粒子の速度に基づいて色の混合速度を調整するために使用される最大速度。粒子の動きに基づいて色を混ぜることが有効になっている場合にのみ使用されます。")]
         public float MixColorsWithMovementMaxSpeed = 100f;
 
-        [LocalizationTooltip(
-             "静止时混合颜色。关闭时，自身休眠（引擎认定静止）的粒子将跳过混色，使休眠刚体几乎零开销（推荐关闭以提升性能）。开启时，即使自身静止也会与接触的粒子混色。",
-             "Mix colors when stationary. When off, particles whose body is sleeping (engine-deemed stationary) skip mixing, giving sleeping bodies near-zero cost (recommended off for performance). When on, mixes with contacting particles even when stationary.",
-             "静止しているときに色を混ぜる。オフの場合、自身がスリープ中（エンジンが静止と判定）の粒子は混色をスキップし、スリープ剛体のコストをほぼゼロにします（パフォーマンスのためオフ推奨）。オンの場合、自身が静止していても接触している粒子と混色します。")]
+        /// <summary>
+        /// 不起作用，静止的粒子总会混色。保留以兼容旧数据和引用它的脚本。
+        /// Has no effect: particles at rest always mix. Kept for old data and for scripts that refer to it.
+        /// 効果はなく、静止中のパーティクルも常に混色します。旧データと、これを参照するスクリプトのために残しています。
+        /// </summary>
+        [HideInInspector, Obsolete("Has no effect: particles at rest always mix. / 不起作用，静止的粒子总会混色。 / 効果はなく、静止中のパーティクルも常に混色します。")]
         public bool MixColorsWhenStationary;
         
         [LocalizationTooltip(
-             "与接触的流体粒子混合颜色的时间间隔（每个接触的粒子单独计时）。",
-             "Time interval for mixing colors with contacting fluid particles (each contacting particle is timed separately).",
-             "接触している流体パーティクルと色を混ぜるための時間間隔（各接触パーティクルは個別にタイミングされます）。")]
+             "一个粒子两次混色之间的间隔（秒）。",
+             "Time between two color mixes of a particle (seconds).",
+             "1 つのパーティクルが次に混色するまでの間隔（秒）。")]
         public float MixColorsWithContactParticlesInternal = 0.1f;
 
         [LocalizationTooltip(
-             "与接触的流体粒子进行混色的确认检查间隔。",
-             "Check interval for confirming color mixing with contacting fluid particles.",
-             "接触している流体パーティクルとの色の混合を確認するためのチェック間隔。")]
+             "（已弃用）不起作用，间隔由上一项决定。保留以兼容旧数据。",
+             "(Deprecated) Has no effect; the interval is the setting above. Kept for backward compatibility.",
+             "（非推奨）効果はありません。間隔は上の項目で決まります。旧データとの互換性のために残しています。")]
         public float MixColorsWithContactParticlesCheckInternal = 0.1f;
     }
 }

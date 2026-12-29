@@ -118,7 +118,7 @@ namespace Fs.Liquid2D
         protected virtual void OnEnable()
         {
             CachedTransform = transform;
-            _forceReceiver = GetComponentInParent<ILiquid2DForceReceiver>();
+            _forceReceiver = FindReceiver();
             _body = GetComponentInParent<Rigidbody2D>();
             InvalidateBodyVolume();
             Liquid2DColliderRegistry.Register(this);
@@ -127,12 +127,20 @@ namespace Fs.Liquid2D
         // 拆下来或换到别的刚体下面时重新找。力的接收者也变了的，要重新登记：注册表按它把同一物体的碰撞器排在一起。 // Look it up again when detached or moved under another body. When the force receiver changes, too, register anew: the registry keeps the colliders of one body together by it. // 取り外しや付け替え時に再取得。力レシーバーも変わる場合は登録し直す（レジストリが同一物体のコライダーを隣接させるため）。
         private void OnTransformParentChanged() => FindBody();
 
-        internal void FindBody() // 刚体桥出现时也调：它可能是后来才加上的。 // Also called when a rigidbody bridge appears: it may have been added later. // ブリッジの出現時にも呼ばれる（後から追加された場合があるため）。
+        internal void FindBody() // 刚体桥出现和销毁时也调：它可能是后来才加上的，也可能单独被去掉。 // Also called when a rigidbody bridge appears or is destroyed: it may be added later or removed on its own. // ブリッジの出現時と破棄時にも呼ばれる（後から追加されたり、単独で外されたりするため）。
         {
             _body = GetComponentInParent<Rigidbody2D>();
-            if (!isActiveAndEnabled || ReferenceEquals(_forceReceiver, GetComponentInParent<ILiquid2DForceReceiver>())) return;
+            if (!isActiveAndEnabled || ReferenceEquals(_forceReceiver, FindReceiver())) return;
             OnDisable();
             OnEnable();
+        }
+
+        // 最近的接收者，跳过正在销毁的刚体桥：它的 OnDestroy 里还找得到它。 // The nearest receiver, skipping a bridge that is being destroyed: it can still be found during its OnDestroy. // 最も近いレシーバー。破棄中のブリッジは OnDestroy の間もまだ見つかるため飛ばす。
+        private ILiquid2DForceReceiver FindReceiver()
+        {
+            foreach (var receiver in GetComponentsInParent<ILiquid2DForceReceiver>())
+                if (!(receiver is Liquid2DRigidbodyBridge bridge && bridge.IsDestroyed)) return receiver;
+            return null;
         }
 
         // 浮力用的体积只算启用着的碰撞器。 // The buoyancy volume counts enabled colliders only. // 浮力用の体積は有効なコライダーだけを数える。
@@ -251,6 +259,19 @@ namespace Fs.Liquid2D
             public readonly float Angle;
             private readonly float2 _from, _to;
 
+            // transform 是画面上的位置，不是物理位置。没参与模拟的刚体没有插值，以 transform 为准。 // The transform holds the drawn pose, not the physics pose. Bodies left out of the simulation aren't interpolated; their transform is right. // transform が描画姿勢か（シミュレーション対象外の剛体は補間されない）。
+            public static bool IsNeeded(Rigidbody2D body) => body && body.interpolation != RigidbodyInterpolation2D.None && body.simulated;
+
+            // 给每步只读一次位置的东西用（区域、力场）：现找刚体，先同步。编辑模式预览里刚体不动，以 transform 为准。 // For things that read their pose once per step (areas, force fields): looks up the body and syncs first. In an edit-mode preview bodies don't move and the transform is right. // 1 ステップに 1 回だけ姿勢を読むもの（領域・力場）用：剛体を探し、先に同期する。編集モードのプレビューでは剛体は動かず、transform が正しい。
+            public static PoseFix Of(Component part)
+            {
+                if (!Application.isPlaying) return default;
+                var body = part.GetComponentInParent<Rigidbody2D>();
+                if (!IsNeeded(body)) return default;
+                Physics2D.SyncTransforms(); // 刚改过 transform（瞬移、拖动）的，物理位置要跟上。 // The physics pose must follow a transform that was just set (teleported, dragged). // 直前に変更された transform（瞬間移動・ドラッグ）に物理姿勢を追従させる。
+                return new PoseFix(body);
+            }
+
             public PoseFix(Rigidbody2D body)
             {
                 Active = true;
@@ -272,8 +293,7 @@ namespace Fs.Liquid2D
             }
         }
 
-        // transform 是画面上的位置，不是物理位置。没参与模拟的刚体没有插值，以 transform 为准。 // The transform holds the drawn pose, not the physics pose. Bodies left out of the simulation aren't interpolated; their transform is right. // transform が描画姿勢か（シミュレーション対象外の剛体は補間されない）。
-        internal bool ReadsDrawnPose => _body && _body.interpolation != RigidbodyInterpolation2D.None && _body.simulated;
+        internal bool ReadsDrawnPose => PoseFix.IsNeeded(_body);
 
         internal PoseFix PhysicsPose => ReadsDrawnPose ? new PoseFix(_body) : default;
 

@@ -213,7 +213,7 @@ Right-click in the `Project` window and choose `Create -> Liquid2D -> Particle D
 ![](Documents/lp_1.png)
 
 You configure the descriptor's parameters to define the appearance and behavior of the fluid particles:
-- `Radius`: The particle's physical radius (world units), which determines particle spacing and the neighbor-search range.
+- `Radius`: The particle's physical radius (world units). It affects collisions, color mixing on contact, buoyancy and the drawn size. It doesn't change how densely particles pack: spacing follows `Target Density` on `Liquid2DPhysicsConfig` and the material's `TargetDensityScale`, and the neighbor range is `Smoothing Radius`.
 - `RenderScale`: The render multiplier. The visual size drawn = `Radius × 2 × RenderScale`, usually much larger than the physical radius to achieve a metaball fusion effect.
 - `RenderSettings`: Rendering settings, including the `Sprite`, `Material`, `Color` (HDR supported), `ColorMode` (fixed color / gradient color, see [Color Mode (Simple / Gradient)](#color-mode-simple--gradient)), and `NameTag`.
 - `Material`: The physics material, defining viscosity, surface tension, friction, restitution, gravity scale, buoyancy density, and more (see [Material (Physics)](#material-physics)).
@@ -373,7 +373,7 @@ But suppose the texture boundary has a transparency of 0.6; then particles will 
 
 ### Particle Size and Rendering
 In the pure-data model, fluid particles **no longer use Unity colliders**. The size of a particle is determined by two parameters on the descriptor:
-- `Radius`: The **physical radius** (world units). It determines the physical spacing between particles, the neighbor-search range, and the packing density, and is the fundamental scale of the SPH solve.
+- `Radius`: The **physical radius** (world units). It affects collisions, color mixing on contact, buoyancy and the drawn size. It doesn't change how densely particles pack: spacing follows `Target Density` on `Liquid2DPhysicsConfig` and the material's `TargetDensityScale`, and the neighbor range is `Smoothing Radius`.
 - `RenderScale`: The **render multiplier**. The visual diameter drawn = `Radius × 2 × RenderScale`.
 
 `RenderScale` is usually set much larger than the physical radius (default 4), so that adjacent particles' textures overlap substantially, producing a smooth metaball fusion effect.  
@@ -448,13 +448,12 @@ Among these, `Density` (static) suits an "always-present surface color"; `Densit
 > Runtime color mixing **only takes effect when `Color Mode = Simple`**. In `Gradient` mode the color is recomputed each frame from physical quantities and does not participate in mixing.
 
 By enabling `Mix Colors` in the descriptor's `MixSettings`, you can let fluid particles of different colors mix their colors.  
-Both particles must have `Mix Colors` enabled to mix when they meet and change their own colors.  
+Both particles must have `Mix Colors` enabled to mix when they meet and change their own colors. They go on mixing as long as they touch, also at rest.  
 ![](Documents/mc_1.gif)
 
 Depending on the configuration, you can control the mixing speed and other behaviors:
 - `MixColorsSpeed`: Mixing speed (0 = no mixing, 1 = instant mixing).
 - `MixColorsWithMovement`: Whether to accelerate mixing based on particle movement (the faster the movement, the faster the mixing).
-- `MixColorsWhenStationary`: Whether to mix when stationary. Off by default, so stationary particles skip mixing to save overhead; enable it manually when you need stationary particles to mix as well.
 
 ![](Documents/mc_2.png)
 
@@ -600,9 +599,9 @@ The following mainly explains the important features or parameters; for more det
 ### Controlling Ejection
 Through the parameters you can control the flow and force of the ejected particles:
 - `flowRate` / `flowRateFactor`: The flow rate (particles / second) and its adjustment factor.
-- `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`: The ejection force magnitude, factor, and random range.
+- `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`: The ejection force magnitude, factor, and random range (a factor).
 - `nozzleWidth`: The nozzle width; when batch-spawning, particles are distributed evenly in layers across the width.
-- `sizeRandomRange`: The random range of particle size.
+- `sizeRandomRange`: The random range of particle size, a factor on the descriptor's `Radius`. Two equal values give a fixed factor, e.g. (2, 2) always doubles it; (0, 0) counts as not set. The ejection force range works the same way.
 
 #### Spawn Particle Descriptor List
 You can configure multiple `Liquid2DParticleConfig` entries in `Liquid Particles`, each containing a **descriptor**, a **weight**, and an optional **lifetime** override. Each time a particle is spawned, a descriptor is chosen at random according to the weights.  
@@ -767,12 +766,12 @@ Measured in a Win64 Player: i7-10700K + RTX 3080, Direct3D 12, 1920×1080 window
 ### Particle Count and Key Tuning
 - **`MaxParticlesPerTag` (the alive cap per nameTag)**: In GPU mode there is virtually no limit on particle count (constrained only by VRAM); only when you find performance insufficient while testing on the target hardware do you need to consider limiting the alive count via this parameter (0 means no limit). When the cap is exceeded, the oldest particles in that group are automatically recycled. It's recommended to combine this with [dead zones](#-dead-zones-and-boundaries) to recycle escaping particles and keep the scene clean.
 - **`ClearOnSceneLoad` (clear particles on scene change, on by default)**: The simulation singleton persists across scenes; loading a scene in Single mode automatically clears the previous scene's particles, while Additive loads keep them. Turn it off if particles should carry over to the next scene (or set `Liquid2DSimulation.ClearOnSceneLoad` from code). Clearing runs after the new scene's `Awake` / `OnEnable` and before `Start`, so particles spawned in the new scene's `Awake` / `OnEnable` are cleared too; spawn them in `Start`. Fluid brought back with `RestoreSnapshot` at that point stays.
-- **`MaxStepsPerFrame` (max solved steps per frame, default 3)**: At low frame rates Unity runs several `FixedUpdate`s in one frame to catch up, and once a solve is slower than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down instead of freezing; particles don't move and apply no fluid forces to rigidbodies in a skipped step. With a 0.02 fixed timestep it never kicks in above roughly 17 fps. Set 0 for unlimited (or set `Liquid2DSimulation.MaxStepsPerFrame` from code).
+- **`MaxStepsPerFrame` (max solved steps per frame, default 3)**: At low frame rates Unity runs several `FixedUpdate`s in one frame to catch up, and once a solve is slower than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down instead of freezing; particles don't move and apply no fluid forces to rigidbodies in a skipped step. With a 0.02 fixed timestep it never kicks in above roughly 17 fps. Fast-forwarding with `Time.timeScale` takes more physics steps per frame: set this to at least `timeScale / frame rate / fixed timestep`, rounded up (4 for 4x speed at 60 fps), or the fluid falls behind everything else. Set 0 for unlimited (or set `Liquid2DSimulation.MaxStepsPerFrame` from code).
 - **`RenderInterpolation`**: Render interpolation (off by default). Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster, or when Fixed Timestep was raised to save power. When on, the picture moves between the positions of the last two physics steps, so it advances every frame, but is one physics step behind (20 ms by default). Only the picture is affected; collisions, forces and `GetPosition` stay the same. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart. Also available from code as `Liquid2DSimulation.RenderInterpolation`.
 - **`Substeps`**: The number of substeps each fixed physics step is subdivided into; the larger it is, the more stable (less likely to penetrate or explode under high speed / high pressure), but the more costly as well. **Use at least 2** at the default 0.02 s timestep: with 1, thin liquids blow up.
 - **`MaxSpeed`**: Limits the upper bound of particle speed, preventing pressure explosions from causing runaway velocities (0 = no limit, recommended to be 3–5× the ejection force).
 - **Global SPH parameters such as `SmoothingRadius (H)`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`**: These determine the fluid's overall compressibility, elasticity, and thickness, affecting stability and cost; see the Tooltips for details. The larger `SmoothingRadius` and `TargetDensity` are, the more neighbors each particle has and the slower it gets: in GPU mode on the A05s, 2,000 particles run at about 30, 20 and 12 fps with a radius of 0.35 (default), 0.7 and 1. GPU mode counts at most 1024 neighbors per particle; when the two are so large that this may not be enough (for example a density of 55 with a radius above about 1.2), the Physics Config Inspector shows a warning.
-- **`overrideFixedTimestep` / `fixedTimestep`**: Can uniformly override the physics frequency (`Time.fixedDeltaTime`). Lowering the physics frequency reduces the number of solves per second, but lowers the physics smoothness and high-speed stability.
+- **`overrideFixedTimestep` / `fixedTimestep`**: Can uniformly override the physics frequency (`Time.fixedDeltaTime`). Lowering the physics frequency reduces the number of solves per second, but lowers the physics smoothness and high-speed stability. The original value comes back on switching to a scene whose Physics Config doesn't override it, unless your own script has changed the timestep in the meantime.
 
 
 ## 📋 To-Do List

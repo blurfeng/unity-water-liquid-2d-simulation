@@ -7,12 +7,12 @@ namespace Fs.Liquid2D
 {
     /// <summary>
     /// 基于自定义 Mesh 的流体碰撞体。提取 Mesh 外轮廓边（仅属于单个三角形的边）并组装为有序环，
-    /// 当存在多个环时取顶点数最多的环。closed=true 为实心多边形阻挡，false 为开放薄壁边链。
+    /// 当存在多个环时取顶点数最多的环。closed=true 为实心多边形阻挡，false 为沿轮廓一整圈的薄壁，里面是空的。
     /// Fluid collider based on a custom Mesh. Extracts the mesh's outer boundary edges (edges belonging to exactly
     /// one triangle) and assembles them into an ordered loop; when multiple loops exist, the longest is used.
-    /// closed=true = solid polygon; false = open thin-wall edge chain.
+    /// closed=true = solid polygon; false = a thin wall all the way around the outline, hollow inside.
     /// カスタム Mesh を使った流体コライダー。外輪郭エッジ（1三角形のみに属するエッジ）を抽出し有序ループに組み上げます。
-    /// 複数ループ時は最長を使用。closed=true は中実多角形、false は開いた薄壁エッジチェーン。
+    /// 複数ループ時は最長を使用。closed=true は中実多角形、false は輪郭を一周する薄い壁（内側は空洞）。
     /// </summary>
     [AddComponentMenu("Liquid 2D/Colliders/Liquid 2D Mesh Collider")]
     public class Liquid2DMeshCollider : Liquid2DCollider
@@ -24,9 +24,9 @@ namespace Fs.Liquid2D
         private Mesh mesh;
 
         [SerializeField, LocalizationTooltip(
-             "闭合：作为实心多边形阻挡。非闭合：作为开放薄壁边链阻挡。",
-             "Closed: solid polygon barrier. Open: two-sided thin edge-chain barrier.",
-             "閉じる：中実多角形バリア。開く：両面薄壁エッジチェーン。")]
+             "勾选：作为实心多边形阻挡。不勾：只有沿轮廓一整圈的薄壁，里面是空的，可以装流体。",
+             "On: blocks as a solid polygon. Off: only a thin wall all the way around the outline; the inside is hollow and can hold liquid.",
+             "オン：中実の多角形として遮る。オフ：輪郭を一周する薄い壁だけになり、内側は空洞で流体を入れられます。")]
         private bool closed = true;
 
         private Vector2[] _cachedLocalPoints;
@@ -87,6 +87,8 @@ namespace Fs.Liquid2D
                     Vector3 w = CachedTransform.TransformPoint(_cachedLocalPoints[i]);
                     pointsAccum.Add(new float2(w.x, w.y));
                 }
+                // 边链不会自己接回起点，不补的话轮廓少一条边。 // An edge chain doesn't return to its start by itself; without this the outline lacks one edge. // エッジチェーンは自動では始点に戻らないため、足さないと輪郭が 1 辺欠ける。
+                if (!closed) { pointsAccum.Add(pointsAccum[data.PointStart]); n++; }
             }
 
             data.PointCount = n;
@@ -327,8 +329,7 @@ namespace Fs.Liquid2D
             if (_cachedLocalPoints == null || _cachedLocalPoints.Length < 2) return;
             Gizmos.color = new Color(1f, 0.6f, 0.1f, 0.6f);
             int n = _cachedLocalPoints.Length;
-            int last = closed ? n : n - 1;
-            for (int i = 0; i < last; i++)
+            for (int i = 0; i < n; i++)
             {
                 Vector3 a = transform.TransformPoint(_cachedLocalPoints[i]);
                 Vector3 b = transform.TransformPoint(_cachedLocalPoints[(i + 1) % n]);

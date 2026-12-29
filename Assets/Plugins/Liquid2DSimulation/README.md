@@ -103,7 +103,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 
 ### 流体粒子描述符（Liquid2DParticleDescriptor）
 描述符是一类粒子的全部定义：
-- `Radius`：物理半径（世界单位），决定粒子间距与邻居搜索范围。
+- `Radius`：物理半径（世界单位），影响碰撞、接触混色、浮力和画面大小。不影响粒子的疏密：间距由 `Liquid2DPhysicsConfig` 的 `Target Density` 和材质的 `TargetDensityScale` 决定，邻居范围由 `Smoothing Radius` 决定。
 - `RenderScale`：渲染倍率，可视直径 = `Radius × 2 × RenderScale`（默认 4）。太小会看到缝隙，太大会显得黏糊。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。可以用 `Multiple` 大图里的一格或 Sprite Atlas 里的图片；图集请关掉 `Allow Rotation` 和 `Tight Packing`，否则可能混进旁边的图，或方向不对。
@@ -112,7 +112,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **颜色模式 `Color Mode`**：
   - `Simple`（默认）：单一 `Color`，可参与运行时混色。
   - `Gradient`：按物理标量采样 HDR 渐变 `Color Gradient`，不参与混色。`Gradient Source`：`Speed`（速度）、`Density`（恒有的表面色，如奶泡）、`DensityWithImpact`（表面被拍击处起泡，如浪花白沫）、`DensityWithSpeed`（表面附近越快越起泡）、`Impact`（任何位置被快速压实即发白）。相关参数：`Gradient Opacity` 独立透明度曲线、`Speed Min/Max`、`Foam Start/End` 密度门（`Foam Start` 取 0.95~1.0，`Foam End` 取 0.8~0.9）、`Impact Strength`（典型 8~60）、`Impact Rise Min`、`Foam Persistence` 泡沫持久秒数（浪花 0.4~1.2、奶泡 3~8）、`Foam Persistence Curve`、`Gradient Smoothing`（默认 0.93，消除颜色闪烁）。这些参数只影响颜色，不影响物理。
-- **混色 `MixSettings`**（仅 `Simple` 模式）：相遇的两个粒子都开启 `Mix Colors` 才会混色。`MixColorsSpeed` 混合速度；`MixColorsWithMovement` 运动越快混得越快；`MixColorsWhenStationary` 静止时也混色（默认关）。混色算法由 `Liquid2DPhysicsConfig` 的 `ColorMixMode` 全局设定：`Oklab`（默认，过渡自然）/ `Ryb`（颜料式，蓝 + 黄 = 绿）/ `LinearRgb`。
+- **混色 `MixSettings`**（仅 `Simple` 模式）：相遇的两个粒子都开启 `Mix Colors` 才会混色。`MixColorsSpeed` 混合速度；`MixColorsWithMovement` 运动越快混得越快。混色算法由 `Liquid2DPhysicsConfig` 的 `ColorMixMode` 全局设定：`Oklab`（默认，过渡自然）/ `Ryb`（颜料式，蓝 + 黄 = 绿）/ `LinearRgb`。
 
 ### 场景交互
 - **碰撞器**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` 为双面薄壁折线，适合复杂地形），以及桥接 Unity 已有形状的 `Edge` / `Custom` / `Mesh` 碰撞器。随物体移动、旋转、缩放。`nameTag` 留空作用于全部粒子，填写后只阻挡匹配的粒子组（全局最多 32 个不同标签）。
@@ -124,7 +124,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - **流体传感器** `Liquid2DSensor`：量出一块区域（形状同死亡区域，画成杯子的里面，宽高最好是粒子直径的几倍到三十几倍）里有多少流体：`FillRatio` 装满比例（0～1，按盖住的面积算）、`ParticleCount` / `GetParticleCount(描述符)` 粒子数、`TryGetSurfaceHeight` 液面的世界高度。`Name Tags` 只数指定的流体（可以填几个，留空 = 全部）；事件 `On Liquid Entered` / `On Liquid Emptied` / `On Threshold Reached` / `On Threshold Lost` 可以在 Inspector 里连，`Threshold` 是设定比例，`Hysteresis` 防止水面晃动时来回触发。两种求解模式都能用，GPU 模式晚几帧，主线程不等 GPU。演示场景 `8 Sensor`。
 
 ### 粒子生成器（Liquid2DSpawner）
-- 流量与力度：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。
+- 流量与力度：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。两个随机范围都是倍数：两个值相同就是固定倍数，如 (2, 2) 固定放大 2 倍；(0, 0) 当作没设置。
 - `Liquid Particles`：多个描述符按权重随机生成，可覆盖生命周期。例如用红、橙、黄混合粒子做岩浆（`Cutoff` 设 0.14 并开启 `Distort`，可得到热气扭曲感）。
 - 摆动与移动：`swingAngleRange` / `swingSpeed`；`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 需要在一块区域内批量生成时可用 `Liquid2DRegionSpawner`。
@@ -147,9 +147,9 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - ⚠ GPU 模式下 CPU 端数据是陈旧的：`GetPosition` / `GetVelocity` / `Store.GetColor` 读到旧值（编辑器里开着 `Liquid2DDebugGizmos` 时会自动回读，打包后不会），`Store` 上的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` 写了不起作用。`Liquid2DSimulation` 上的 `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` 和改已有粒子的 `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` 照常可用。开启 `GpuReadbackToStore` 可强制回读，但会造成同步停顿，**生产环境请关闭**。渲染直接读 GPU 缓冲，不受影响。想知道一块区域里有多少流体，用 `Liquid2DSensor`，不用回读。
 - `MaxParticlesPerTag`：每个 `nameTag` 的存活上限（0 = 不限），超出时回收最旧的粒子；配合死亡区域回收逃逸粒子。
 - `ClearOnSceneLoad`（默认开启）：以 Single 模式加载场景时清空上一个场景的粒子，Additive 加载不清空。在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成。
-- `MaxStepsPerFrame`（默认 3）：每个渲染帧最多求解几个物理步，超出的跳过，过载时流体变慢动作而不是卡死；0 不限。
+- `MaxStepsPerFrame`（默认 3）：每个渲染帧最多求解几个物理步，超出的跳过，过载时流体变慢动作而不是卡死；0 不限。用 `Time.timeScale` 快进时要调到不小于 `timeScale ÷ 帧率 ÷ 固定步长`（向上取整），不然流体比别的东西慢。
 - `RenderInterpolation`：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。
-- `Substeps`（越大越稳越慢；默认步长下至少用 2）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率。
+- `Substeps`（越大越稳越慢；默认步长下至少用 2）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率，切到 Physics Config 没勾覆盖的场景时恢复。
 - `SmoothingRadius` 和 `TargetDensity` 越大越慢。GPU 模式一个粒子最多算 1024 个邻居，两者大到可能不够用时，Inspector 会警告。
 - 调试：`Liquid2DDebugGizmos` 在 Scene 视图里画出粒子，不需要 Feature，液体看不见时先用它确认粒子在不在。`Liquid2DDebugParticleDisplay` 在 Game 视图和打包后也能用，但由 Feature 绘制，相机的 Renderer 上要有匹配的 `Liquid2DFeature`，否则什么都不画；不支持 compute 的平台（如 WebGL 2）上也不画。
 
@@ -243,7 +243,7 @@ Main rendering settings:
 
 ### Fluid particle descriptor (Liquid2DParticleDescriptor)
 A descriptor defines one type of particle:
-- `Radius`: physical radius (world units); sets particle spacing and neighbor search range.
+- `Radius`: physical radius (world units); affects collisions, color mixing on contact, buoyancy and the drawn size. It doesn't change how densely particles pack: spacing follows `Target Density` on `Liquid2DPhysicsConfig` and the material's `TargetDensityScale`, and the neighbor range is `Smoothing Radius`.
 - `RenderScale`: visual diameter = `Radius × 2 × RenderScale` (default 4). Too small shows gaps; too large looks gooey.
 - `RenderSettings`: `Sprite`, `Material`, `Color` (HDR), `Color Mode`, `NameTag`.
 - **Sprite**: drives the fusion look. Use an SDF-like sprite that is opaque at the center and fades out; keeping some alpha at the sprite border (e.g. 0.6) makes particles fuse earlier. Cells of a `Multiple` sheet and sprites in a Sprite Atlas work too; turn off the atlas's `Allow Rotation` and `Tight Packing`, or parts of neighboring sprites may show, or the sprite may be turned.
@@ -252,7 +252,7 @@ A descriptor defines one type of particle:
 - **`Color Mode`**:
   - `Simple` (default): a single `Color`; takes part in runtime mixing.
   - `Gradient`: samples an HDR `Color Gradient` by a physical scalar; no mixing. `Gradient Source`: `Speed`; `Density` (a constant surface color, e.g. milk foam); `DensityWithImpact` (foam where the surface is hit, e.g. wave whitecaps); `DensityWithSpeed` (more foam the faster the surface moves); `Impact` (whitens anywhere the fluid is rapidly compressed). Related settings: `Gradient Opacity` (independent opacity curve), `Speed Min/Max`, `Foam Start/End` density gate (`Foam Start` 0.95–1.0, `Foam End` 0.8–0.9), `Impact Strength` (typically 8–60), `Impact Rise Min`, `Foam Persistence` in seconds (whitecaps 0.4–1.2, milk foam 3–8), `Foam Persistence Curve`, `Gradient Smoothing` (default 0.93, removes color flicker). These only affect color, never physics.
-- **`MixSettings`** (`Simple` mode only): both particles need `Mix Colors` on to mix. `MixColorsSpeed`; `MixColorsWithMovement` mixes faster when moving; `MixColorsWhenStationary` also mixes at rest (off by default). The algorithm is set globally by `ColorMixMode` on `Liquid2DPhysicsConfig`: `Oklab` (default, natural), `Ryb` (paint-like, blue + yellow = green), `LinearRgb`.
+- **`MixSettings`** (`Simple` mode only): both particles need `Mix Colors` on to mix. `MixColorsSpeed`; `MixColorsWithMovement` mixes faster when moving. The algorithm is set globally by `ColorMixMode` on `Liquid2DPhysicsConfig`: `Oklab` (default, natural), `Ryb` (paint-like, blue + yellow = green), `LinearRgb`.
 
 ### Scene interaction
 - **Colliders** (`Liquid 2D/Colliders/...`): `Box`, `Circle`, `Capsule`, `Polygon` (`closed = false` is a double-sided thin polyline, good for complex terrain), plus `Edge` / `Custom` / `Mesh` colliders that bridge existing Unity shapes. They follow the object's movement, rotation and scale. An empty `nameTag` affects all particles; a set tag blocks only the matching groups (up to 32 distinct tags globally).
@@ -264,7 +264,7 @@ A descriptor defines one type of particle:
 - **Fluid sensor** `Liquid2DSensor`: measures how much fluid is in an area (shaped like a dead zone; make it cover the inside of the cup, with a width and height of a few to thirty-odd particle diameters): `FillRatio` (0 to 1, by covered area), `ParticleCount` / `GetParticleCount(descriptor)`, and `TryGetSurfaceHeight` for the world height of the surface. `Name Tags` limits it to certain fluids (several allowed, empty = all). The events `On Liquid Entered` / `On Liquid Emptied` / `On Threshold Reached` / `On Threshold Lost` can be wired in the Inspector; `Threshold` is the set ratio, and `Hysteresis` keeps the events from toggling while the surface sways. Works in both solve modes: a few frames late in GPU mode, without making the main thread wait for the GPU. Demo scene: `8 Sensor`.
 
 ### Spawner (Liquid2DSpawner)
-- Flow and force: `flowRate` / `flowRateFactor`, `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`, `nozzleWidth`, `sizeRandomRange`.
+- Flow and force: `flowRate` / `flowRateFactor`, `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`, `nozzleWidth`, `sizeRandomRange`. Both random ranges are factors: two equal values give a fixed factor, e.g. (2, 2) always doubles it; (0, 0) counts as not set.
 - `Liquid Particles`: several descriptors are picked at random by weight, with optional lifetime overrides — e.g. mix red, orange and yellow particles for lava (`Cutoff` 0.14 plus `Distort` gives a heat-haze look).
 - Swing and movement: `swingAngleRange` / `swingSpeed`; `moveEnabled`, `moveMode` (`Once` / `Loop` / `PingPong`), `moveSpeed`, `waypoints`.
 - Use `Liquid2DRegionSpawner` to fill an area in bulk.
@@ -287,9 +287,9 @@ These settings are **global** and carry over to scenes without the component; ke
 - ⚠ In GPU mode the CPU-side data is stale: `GetPosition` / `GetVelocity` / `Store.GetColor` return old values (the editor reads the data back while `Liquid2DDebugGizmos` is shown; builds never do), and `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` on `Store` have no effect. On `Liquid2DSimulation`, `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` and, to change existing particles, `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` work as usual. `GpuReadbackToStore` forces a readback but stalls synchronously — **keep it off in production**. Rendering reads GPU buffers directly and is unaffected. To know how much fluid is in an area, use `Liquid2DSensor`; it needs no readback.
 - `MaxParticlesPerTag`: live-particle cap per `nameTag` (0 = unlimited); the oldest particles are recycled. Pair it with dead zones for escaped particles.
 - `ClearOnSceneLoad` (on by default): loading a scene in Single mode clears the previous scene's particles; Additive loads keep them. Particles spawned in the new scene's `Awake` / `OnEnable` are cleared too, so spawn them in `Start`.
-- `MaxStepsPerFrame` (default 3): max physics steps solved per rendered frame; extra steps are skipped so an overloaded fluid slows down instead of freezing. 0 = unlimited.
+- `MaxStepsPerFrame` (default 3): max physics steps solved per rendered frame; extra steps are skipped so an overloaded fluid slows down instead of freezing. 0 = unlimited. When fast-forwarding with `Time.timeScale`, set it to at least `timeScale / frame rate / fixed timestep`, rounded up, or the fluid falls behind everything else.
 - `RenderInterpolation`: render interpolation (off by default). Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster, or when Fixed Timestep was raised to save power. When on, the picture moves between the positions of the last two physics steps, so it advances every frame, but is one physics step behind (20 ms by default). Only the picture is affected; collisions, forces and `GetPosition` stay the same. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.
-- `Substeps` (more = stabler and slower; at least 2 at the default timestep), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate.
+- `Substeps` (more = stabler and slower; at least 2 at the default timestep), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate, which goes back on switching to a scene whose Physics Config doesn't override it.
 - The larger `SmoothingRadius` and `TargetDensity` are, the slower it gets. GPU mode counts at most 1024 neighbors per particle; the Inspector warns when the two are so large that this may not be enough.
 - Debugging: `Liquid2DDebugGizmos` draws the particles in the Scene view and needs no Feature, so use it first when liquid is invisible, to see whether the particles exist. `Liquid2DDebugParticleDisplay` also works in the Game view and in builds, but the Feature draws it: without a matching `Liquid2DFeature` on the camera's renderer it shows nothing. It also shows nothing on platforms without compute shaders, such as WebGL 2.
 
@@ -383,7 +383,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 
 ### 流体パーティクルディスクリプタ（Liquid2DParticleDescriptor）
 ディスクリプタは 1 種類のパーティクルを定義します。
-- `Radius`：物理半径（ワールド単位）。粒子間隔と近傍探索範囲を決めます。
+- `Radius`：物理半径（ワールド単位）。衝突、接触時の混色、浮力、表示サイズに影響します。粒子の詰まり具合は変わりません。間隔は `Liquid2DPhysicsConfig` の `Target Density` とマテリアルの `TargetDensityScale`、近傍範囲は `Smoothing Radius` で決まります。
 - `RenderScale`：表示直径 = `Radius × 2 × RenderScale`（既定 4）。小さすぎると隙間が見え、大きすぎると粘ついて見えます。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。`Multiple` シートの 1 コマや Sprite Atlas 内のスプライトも使えます。アトラスの `Allow Rotation` と `Tight Packing` はオフにしてください。オンだと隣の画像が混ざったり、向きが変わったりすることがあります。
@@ -392,7 +392,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **`Color Mode`**：
   - `Simple`（既定）：単色の `Color`。実行時の混色に参加します。
   - `Gradient`：物理量で HDR の `Color Gradient` をサンプリングします。混色には参加しません。`Gradient Source`：`Speed`（速度）、`Density`（常にある表面色。ミルクの泡など）、`DensityWithImpact`（表面が叩かれた所に泡。波の白波など）、`DensityWithSpeed`（表面付近が速いほど泡立つ）、`Impact`（どこでも急に圧縮されると白くなる）。関連設定：`Gradient Opacity`（独立した透明度カーブ）、`Speed Min/Max`、`Foam Start/End` 密度ゲート（`Foam Start` 0.95〜1.0、`Foam End` 0.8〜0.9）、`Impact Strength`（目安 8〜60）、`Impact Rise Min`、`Foam Persistence` 泡の持続秒数（白波 0.4〜1.2、ミルクの泡 3〜8）、`Foam Persistence Curve`、`Gradient Smoothing`（既定 0.93。色のちらつきを抑制）。これらは色だけに影響し、物理には影響しません。
-- **`MixSettings`**（`Simple` モードのみ）：出会う両方のパーティクルで `Mix Colors` が有効なときに混色します。`MixColorsSpeed` 混色速度、`MixColorsWithMovement` 動くほど速く混色、`MixColorsWhenStationary` 静止時も混色（既定オフ）。アルゴリズムは `Liquid2DPhysicsConfig` の `ColorMixMode` で全体設定：`Oklab`（既定。自然な遷移）/ `Ryb`（絵の具風。青 + 黄 = 緑）/ `LinearRgb`。
+- **`MixSettings`**（`Simple` モードのみ）：出会う両方のパーティクルで `Mix Colors` が有効なときに混色します。`MixColorsSpeed` 混色速度、`MixColorsWithMovement` 動くほど速く混色。アルゴリズムは `Liquid2DPhysicsConfig` の `ColorMixMode` で全体設定：`Oklab`（既定。自然な遷移）/ `Ryb`（絵の具風。青 + 黄 = 緑）/ `LinearRgb`。
 
 ### シーンインタラクション
 - **コライダー**（`Liquid 2D/Colliders/...`）：`Box`、`Circle`、`Capsule`、`Polygon`（`closed = false` は両面の薄いポリライン。複雑な地形向け）に加え、Unity の既存形状を橋渡しする `Edge` / `Custom` / `Mesh` コライダー。オブジェクトの移動・回転・スケールに追従します。`nameTag` が空なら全パーティクルに作用し、設定すると一致するグループだけをブロックします（全体で最大 32 種類のタグ）。
@@ -404,7 +404,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - **流体センサー** `Liquid2DSensor`：領域（形状はデッドゾーンと同じ。コップの内側を覆い、幅と高さはパーティクルの直径の数倍～三十数倍が目安）の中に流体がどれだけあるかを測ります。`FillRatio` は充填率（0～1、覆われた面積の割合）、`ParticleCount` / `GetParticleCount(ディスクリプタ)` はパーティクル数、`TryGetSurfaceHeight` は液面のワールド高さ。`Name Tags` で特定の流体だけを数えられます（複数可、空 = すべて）。イベント `On Liquid Entered` / `On Liquid Emptied` / `On Threshold Reached` / `On Threshold Lost` は Inspector でつなげます。`Threshold` は設定する割合、`Hysteresis` は液面の揺れでイベントが繰り返されるのを防ぎます。どちらのソルブモードでも使え、GPU モードでは数フレーム遅れますがメインスレッドは GPU を待ちません。デモシーンは `8 Sensor`。
 
 ### スポナー（Liquid2DSpawner）
-- 流量と勢い：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。
+- 流量と勢い：`flowRate` / `flowRateFactor`、`ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`、`nozzleWidth`、`sizeRandomRange`。2 つのランダム範囲は倍率です：2 つが同じ値なら固定倍率（例：(2, 2) で常に 2 倍）、(0, 0) は未設定扱い。
 - `Liquid Particles`：複数のディスクリプタを重みでランダムに選び、寿命も上書きできます。例えば赤・橙・黄のパーティクルを混ぜてマグマを作れます（`Cutoff` を 0.14 にして `Distort` を有効にすると陽炎のような表現に）。
 - スイングと移動：`swingAngleRange` / `swingSpeed`、`moveEnabled`、`moveMode`（`Once` / `Loop` / `PingPong`）、`moveSpeed`、`waypoints`。
 - 範囲内にまとめて生成するには `Liquid2DRegionSpawner` を使います。
@@ -427,9 +427,9 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - ⚠ GPU モードでは CPU 側データが古く、`GetPosition` / `GetVelocity` / `Store.GetColor` は古い値になり（エディターで `Liquid2DDebugGizmos` の表示中だけは自動で読み戻します）、`Store` の `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` は効果がありません。`Liquid2DSimulation` の `Spawn` / `Despawn` / `ClearAll` / `IsAlive` / `CaptureSnapshot` / `RestoreSnapshot` と、既存の粒子を変更する `SetPosition` / `SetVelocity` / `AddVelocity` / `SetColor` / `SetLifetime` は通常どおり使えます。`GpuReadbackToStore` で強制リードバックできますが同期待ちが発生するため、**本番では無効にしてください**。描画は GPU バッファを直接読むので影響を受けません。領域内の流体の量を知るには `Liquid2DSensor` を使ってください（リードバックは不要）。
 - `MaxParticlesPerTag`：`nameTag` ごとの生存上限（0 = 無制限）。超えると最も古いパーティクルを回収します。逃げたパーティクルはデッドゾーンで回収しましょう。
 - `ClearOnSceneLoad`（既定オン）：Single モードでシーンをロードすると前のシーンのパーティクルをクリアし、Additive ロードでは保持します。新シーンの `Awake` / `OnEnable` で生成したパーティクルも消えるため、`Start` で生成してください。
-- `MaxStepsPerFrame`（既定 3）：1 描画フレームあたりに解く物理ステップの上限。超過分はスキップし、過負荷時は止まらずスローモーションになります。0 で無制限。
+- `MaxStepsPerFrame`（既定 3）：1 描画フレームあたりに解く物理ステップの上限。超過分はスキップし、過負荷時は止まらずスローモーションになります。0 で無制限。`Time.timeScale` で早送りする場合は `timeScale ÷ フレームレート ÷ 固定ステップ`（切り上げ）以上にしてください。足りないと流体だけ遅れます。
 - `RenderInterpolation`：描画補間（既定オフ）。パーティクルは物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面や、省電力のために Fixed Timestep を大きくした場合は流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間して毎フレーム動きますが、描画が 1 物理ステップ（既定 20 ミリ秒）遅れます。影響するのは描画だけで、衝突・力・`GetPosition` は変わりません。液体に浮く・触れるリジッドボディは `Rigidbody2D` の `Interpolate` もオンにしてください。オフのままだと物体と水面が 1 ステップずれます。
-- `Substeps`（多いほど安定し重い。既定のステップでは 2 以上）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きできます。
+- `Substeps`（多いほど安定し重い。既定のステップでは 2 以上）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きでき、上書きしない Physics Config のシーンに切り替えると元に戻ります。
 - `SmoothingRadius` と `TargetDensity` が大きいほど遅くなります。GPU モードで 1 パーティクルが数える近傍は最大 1024 個で、大きすぎて足りなくなる可能性がある場合は Inspector に警告が表示されます。
 - デバッグ：`Liquid2DDebugGizmos` は Scene ビューにパーティクルを描画し、Feature は不要です。液体が見えないときは、まずこれでパーティクルの有無を確認してください。`Liquid2DDebugParticleDisplay` は Game ビューやビルドでも使えますが、Feature が描画するため、カメラの Renderer に一致する `Liquid2DFeature` がないと何も表示されません。compute 非対応のプラットフォーム（WebGL 2 など）でも表示されません。
 

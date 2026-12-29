@@ -213,7 +213,7 @@ https://github.com/blurfeng/unity-water-liquid-2d-simulation.git?path=Assets/Plu
 ![](Documents/lp_1.png)
 
 你需要配置描述符的参数来定义流体粒子的外观与行为：
-- `Radius`：粒子物理半径（世界单位），决定粒子间距与邻居搜索范围。
+- `Radius`：粒子物理半径（世界单位），影响碰撞、接触混色、浮力和画面大小。不影响粒子的疏密：间距由 `Liquid2DPhysicsConfig` 的 `Target Density` 和材质的 `TargetDensityScale` 决定，邻居范围由 `Smoothing Radius` 决定。
 - `RenderScale`：渲染倍率，绘制的可视大小 = `Radius × 2 × RenderScale`，通常远大于物理半径以获得 metaball 融合效果。
 - `RenderSettings`：渲染设置，包括 `Sprite` 贴图、`Material` 材质、`Color` 颜色（支持 HDR）、`ColorMode` 颜色模式（固定色 / 梯度色，见 [Color Mode 颜色模式](#color-mode-颜色模式simple--gradient)）、`NameTag` 名称标签。
 - `Material`：物理材质，定义粘性、表面张力、摩擦、反弹、重力缩放、浮力密度等（见 [Material 物理材质](#material-物理材质)）。
@@ -373,7 +373,7 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 
 ### 粒子尺寸与渲染
 在纯数据模型中，流体粒子**不再使用 Unity 碰撞器**。粒子的尺寸由描述符上的两个参数决定：
-- `Radius`：**物理半径**（世界单位）。它决定粒子间的物理间距、邻居搜索范围与堆积密度，是 SPH 求解的基本尺度。
+- `Radius`：**物理半径**（世界单位）。影响碰撞、接触混色、浮力和画面大小。不影响粒子的疏密：间距由 `Liquid2DPhysicsConfig` 的 `Target Density` 和材质的 `TargetDensityScale` 决定，邻居范围由 `Smoothing Radius` 决定。
 - `RenderScale`：**渲染倍率**。绘制的可视直径 = `Radius × 2 × RenderScale`。
 
 通常 `RenderScale` 会设置得远大于物理半径（默认 4），让相邻粒子的贴图大幅重叠，从而获得平滑的 metaball 融合效果。  
@@ -448,13 +448,12 @@ Gradient 模式下，`Gradient Source` 决定用哪个物理标量 `t`（0→1�
 > 运行时混色**仅在 `Color Mode = Simple` 时生效**。`Gradient` 模式下颜色每帧按物理量重算，不参与混色。
 
 通过启用描述符 `MixSettings` 中的 `Mix Colors`，你可以让不同颜色的流体粒子间的颜色进行混合。  
-两个粒子都需要开启 `Mix Colors`，才会在相遇时混合，并改变自身的颜色。  
+两个粒子都需要开启 `Mix Colors`，才会在相遇时混合，并改变自身的颜色。只要还挨着，静止时也会继续混。  
 ![](Documents/mc_1.gif)
 
 根据配置，你可以控制混合的速度等行为：
 - `MixColorsSpeed`：混合速度（0 = 不混合，1 = 瞬间混合）。
 - `MixColorsWithMovement`：是否根据粒子运动加速混色（运动越快混色越快）。
-- `MixColorsWhenStationary`：静止时是否混色。默认关闭，使静止粒子跳过混色以节省开销；需要静止也混色时手动开启。
 
 ![](Documents/mc_2.png)
 
@@ -600,9 +599,9 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 ### 控制喷射
 通过参数你可以控制喷射粒子的流量和力度：
 - `flowRate` / `flowRateFactor`：流量（粒子 / 秒）及其调整系数。
-- `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`：喷射力大小、系数与随机范围。
+- `ejectForce` / `ejectForceFactor` / `ejectForceRandomRange`：喷射力大小、系数与随机范围（倍数）。
 - `nozzleWidth`：喷嘴宽度，批量生成时会在宽度内分层均匀分布。
-- `sizeRandomRange`：粒子尺寸随机范围。
+- `sizeRandomRange`：粒子尺寸随机范围，乘在描述符的 `Radius` 上。两个值相同就是固定倍数，如 (2, 2) 固定放大 2 倍；(0, 0) 当作没设置，喷射力的范围也一样。
 
 #### 生成粒子描述符列表
 你可以在 `Liquid Particles` 中配置多个 `Liquid2DParticleConfig`，每项包含一个**描述符**、**权重**和可选的**生命周期**覆盖。每次生成粒子时会根据权重随机选择一个描述符。  
@@ -767,12 +766,12 @@ Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，�
 ### 粒子数量与关键调参
 - **`MaxParticlesPerTag`（每 nameTag 存活上限）**：GPU 模式下粒子数量几乎没有上限（仅受显存约束）；只有在目标机型上测试时感到性能不足，才需要考虑通过此参数限制存活数量（0 表示不限制）。超出上限时自动回收该组下最旧的粒子。建议配合 [死亡区域](#-死亡区域与边界) 回收逃逸粒子来保持场景干净。
 - **`ClearOnSceneLoad`（切场景清空粒子，默认开启）**：模拟单例跨场景常驻，以 Single 模式加载场景时会自动清空上一个场景的粒子；Additive 加载不清空。需要把粒子带进下一个场景时关掉它（也可在代码里设 `Liquid2DSimulation.ClearOnSceneLoad`）。清空发生在新场景对象的 `Awake` / `OnEnable` 之后、`Start` 之前，所以在新场景 `Awake` / `OnEnable` 里生成的粒子也会被清掉，请在 `Start` 里生成；这时用 `RestoreSnapshot` 读回来的不清。
-- **`MaxStepsPerFrame`（每帧最多求解步数，默认 3）**：帧率太低时 Unity 会在一帧里补跑多个 `FixedUpdate`，求解一旦慢于固定步长就会越补越卡。超出上限的物理步不求解，过载时流体变成慢动作而不是卡死；跳过的步里粒子不动，也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。设为 0 不限（也可在代码里设 `Liquid2DSimulation.MaxStepsPerFrame`）。
+- **`MaxStepsPerFrame`（每帧最多求解步数，默认 3）**：帧率太低时 Unity 会在一帧里补跑多个 `FixedUpdate`，求解一旦慢于固定步长就会越补越卡。超出上限的物理步不求解，过载时流体变成慢动作而不是卡死；跳过的步里粒子不动，也不给刚体施加流体力。固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。用 `Time.timeScale` 快进时每帧要走的物理步更多，请调到不小于 `timeScale ÷ 帧率 ÷ 固定步长`（向上取整），例如 60 fps 下 4 倍速要 4，不然流体会比别的东西慢。设为 0 不限（也可在代码里设 `Liquid2DSimulation.MaxStepsPerFrame`）。
 - **`RenderInterpolation`**：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。也可在代码里设 `Liquid2DSimulation.RenderInterpolation`。
 - **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。默认物理步长（0.02 秒）下**至少用 2**：1 子步时稀的液体会喷飞。
 - **`MaxSpeed`（最大速度）**：限制粒子速度上限，防止压力爆炸导致速度失控（0 = 不限制，建议为喷射力的 3–5 倍）。
 - **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。`SmoothingRadius` 和 `TargetDensity` 越大，每个粒子的邻居越多、越慢：A05s 的 GPU 模式下，2,000 个粒子在半径 0.35（默认）、0.7、1 时约 30、20、12 fps。GPU 模式一个粒子最多算 1024 个邻居，两者大到可能不够用时（例如密度 55、半径超过约 1.2），Physics Config 的 Inspector 会警告。
-- **`overrideFixedTimestep` / `fixedTimestep`**：可统一覆盖物理频率（`Time.fixedDeltaTime`）。降低物理频率能减少每秒求解次数，但会降低物理平滑度与高速稳定性。
+- **`overrideFixedTimestep` / `fixedTimestep`**：可统一覆盖物理频率（`Time.fixedDeltaTime`）。降低物理频率能减少每秒求解次数，但会降低物理平滑度与高速稳定性。切到 Physics Config 没勾覆盖的场景时，恢复成原来的值；期间被你的脚本改过的，保持脚本设的值。
 
 
 ## 📋 待办事项列表

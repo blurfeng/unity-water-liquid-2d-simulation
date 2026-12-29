@@ -16,10 +16,11 @@ namespace Fs.Liquid2D
     {
         public override bool TryGetField(out Liquid2DForceFieldData data)
         {
+            var pose = Liquid2DCollider.PoseFix.Of(this); // 刚体开了 Interpolate 时，transform 是画面上的位置。 // With Interpolate on, the transform holds the drawn pose. // Interpolate がオンの剛体では transform は描画姿勢。
             Vector3 p = (CachedTransform ? CachedTransform : transform).position;
             data = new Liquid2DForceFieldData
             {
-                Center = new float2(p.x, p.y),
+                Center = pose.Apply(new float2(p.x, p.y)),
                 Radius = Radius,
                 Strength = Strength,
                 VelocityDamping = VelocityDamping,
