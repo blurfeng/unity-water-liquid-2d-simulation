@@ -767,7 +767,7 @@ Win64 Player での実測：i7-10700K + RTX 3080、Direct3D 12、1920×1080 ウ�
 - **`RenderInterpolation`**：描画補間（既定オフ）。パーティクルは物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面や、省電力のために Fixed Timestep を大きくした場合は流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間して毎フレーム動きますが、描画が 1 物理ステップ（既定 20 ミリ秒）遅れます。影響するのは描画だけで、衝突・力・`GetPosition` は変わりません。液体に浮く・触れるリジッドボディは `Rigidbody2D` の `Interpolate` もオンにしてください。オフのままだと物体と水面が 1 ステップずれます。コードから `Liquid2DSimulation.RenderInterpolation` を設定することもできます。
 - **`Substeps`（サブステップ数）**：各固定物理ステップを細分するサブステップ数。大きいほど安定します（高速 / 高圧でも貫通や爆発が起きにくい）が、コストも大きくなります。既定の物理ステップ（0.02 秒）では **2 以上**にしてください。1 だとさらさらした液体が飛び散ります。
 - **`MaxSpeed`（最大速度）**：パーティクルの速度上限を制限し、圧力の爆発による速度の暴走を防ぎます（0 = 無制限、噴射力の 3〜5 倍を推奨）。
-- **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などのグローバル SPH パラメータ**：流体全体の圧縮性・弾性・粘り気を決定し、安定性とコストに影響します。詳細は Tooltip を参照してください。
+- **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などのグローバル SPH パラメータ**：流体全体の圧縮性・弾性・粘り気を決定し、安定性とコストに影響します。詳細は Tooltip を参照してください。`SmoothingRadius` と `TargetDensity` が大きいほど 1 パーティクルあたりの近傍が増えて遅くなります：A05s の GPU モードでは、2,000 パーティクルが半径 0.35（既定）、0.7、1 で約 30、20、12 fps です。GPU モードで 1 パーティクルが数える近傍は最大 1024 個で、両者が大きすぎて足りなくなる可能性がある場合（例：密度 55 で半径が約 1.2 超）、Physics Config の Inspector に警告が表示されます。
 - **`overrideFixedTimestep` / `fixedTimestep`**：物理周波数（`Time.fixedDeltaTime`）を一括で上書きできます。物理周波数を下げると毎秒のソルブ回数が減りますが、物理の滑らかさと高速時の安定性が低下します。
 
 

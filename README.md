@@ -767,7 +767,7 @@ Win64 Player 实测：i7-10700K + RTX 3080，Direct3D 12，1920×1080 窗口，�
 - **`RenderInterpolation`**：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。也可在代码里设 `Liquid2DSimulation.RenderInterpolation`。
 - **`Substeps`（子步进数）**：每个固定物理步细分的子步数，越大越稳定（高速 / 高压力下不易穿透或爆炸），但开销也越大。默认物理步长（0.02 秒）下**至少用 2**：1 子步时稀的液体会喷飞。
 - **`MaxSpeed`（最大速度）**：限制粒子速度上限，防止压力爆炸导致速度失控（0 = 不限制，建议为喷射力的 3–5 倍）。
-- **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。
+- **`SmoothingRadius (H)`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数**：决定流体的整体可压缩性、弹性与粘稠度，影响稳定性与开销，细节见 Tooltip。`SmoothingRadius` 和 `TargetDensity` 越大，每个粒子的邻居越多、越慢：A05s 的 GPU 模式下，2,000 个粒子在半径 0.35（默认）、0.7、1 时约 30、20、12 fps。GPU 模式一个粒子最多算 1024 个邻居，两者大到可能不够用时（例如密度 55、半径超过约 1.2），Physics Config 的 Inspector 会警告。
 - **`overrideFixedTimestep` / `fixedTimestep`**：可统一覆盖物理频率（`Time.fixedDeltaTime`）。降低物理频率能减少每秒求解次数，但会降低物理平滑度与高速稳定性。
 
 

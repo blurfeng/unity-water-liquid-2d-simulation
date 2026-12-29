@@ -1,7 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `Liquid2DPhysicsConfig` warns in its Inspector, and Pro on the Debugger's Tuning tab, when `Smoothing Radius` and `Target Density` are so large that GPU mode may not count all neighbors. For scripts there are `SphGpuSolver.MaxNeighbors` and `RestNeighbors`, and `Liquid2DPhysicsConfigEditor.NeighborLimitWarning` in the editor.
 ### Fixed
+- GPU mode: the liquid never came to rest or blew up with a larger `Smoothing Radius` (from about 0.8 at the default `Target Density`, from 0.5 in deep liquid) or `Target Density` (100 with a radius of 0.6), while CPU mode was fine. A particle counted at most 128 neighbors, so the ones above it were left out and the forces became lopsided. The limit now follows `Smoothing Radius`, `Target Density` and the materials' `TargetDensityScale`, up to 1024. With the default values it is still 128, and the speed is the same. Large radii are slow: on a Galaxy A05s, 2,000 particles run at about 30 fps with the default radius of 0.35, 20 fps with 0.7 and 12 fps with 1.
 - Liquid colored by a gradient with the source `Density` was drawn entirely in the foam color until its first physics step: a flash of one or two frames when a scene with `Liquid2DInitialParticles` or a `Liquid2DRegionSpawner` with `Spawn On Start` opened, all the time while the game started paused, and after restoring a snapshot taken before that first step. It now starts in the color of liquid at rest; regions with a lower `Spawn Density` start in the color for that density. 8 of the 11 Pro presets use such a gradient.
 - An unassigned `Liquid2DParticleHandle` (`default`) pointed to the first particle: `IsAlive` returned true and `Despawn` removed that particle. Now both ignore it and its `IsValid` is false. Handles carry version numbers from 1 on.
 - A `Liquid2DRigidbodyBridge` added after the liquid colliders of the object, or of its children, was ignored until they were enabled again: the liquid was blocked but didn't push the body.
