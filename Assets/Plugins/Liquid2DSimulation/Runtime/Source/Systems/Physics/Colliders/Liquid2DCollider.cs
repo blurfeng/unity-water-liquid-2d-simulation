@@ -138,8 +138,10 @@ namespace Fs.Liquid2D
         // 最近的接收者，跳过正在销毁的刚体桥：它的 OnDestroy 里还找得到它。 // The nearest receiver, skipping a bridge that is being destroyed: it can still be found during its OnDestroy. // 最も近いレシーバー。破棄中のブリッジは OnDestroy の間もまだ見つかるため飛ばす。
         private ILiquid2DForceReceiver FindReceiver()
         {
+            var nearest = GetComponentInParent<ILiquid2DForceReceiver>();
+            if (!(nearest is Liquid2DRigidbodyBridge { IsDestroyed: true })) return nearest;
             foreach (var receiver in GetComponentsInParent<ILiquid2DForceReceiver>())
-                if (!(receiver is Liquid2DRigidbodyBridge bridge && bridge.IsDestroyed)) return receiver;
+                if (!(receiver is Liquid2DRigidbodyBridge { IsDestroyed: true })) return receiver;
             return null;
         }
 

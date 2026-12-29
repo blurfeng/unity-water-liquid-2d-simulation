@@ -3,6 +3,16 @@
 // 流体粒子シェーダー。GPUインスタンシングを使用して、すべての流体粒子を一度にテクスチャにレンダリングします。
 Shader "Custom/URP/2D/Liquid2DParticle"
 {
+    // 默认值是整张贴图：拿这个 Shader 画别的东西、没有设这几项时也画得出来。
+    // The defaults mean the whole texture, so anything else drawn with this shader without setting these still shows.
+    // 既定値はテクスチャ全体。これらを設定せずにこのシェーダーで別の物を描いても表示される。
+    Properties
+    {
+        [HideInInspector] _SpriteUV("", Vector) = (0, 0, 1, 1)
+        [HideInInspector] _SpriteUVClamp("", Vector) = (-1000000, -1000000, 1000000, 1000000)
+        [HideInInspector] _SpriteQuad("", Vector) = (0, 0, 1, 1)
+    }
+
     // 两个 SubShader 共用的代码；各 Pass 用 #pragma fragment 选择片元入口（Frag / FragOverBlend）。
     // Code shared by both SubShaders; each Pass picks its fragment entry (Frag / FragOverBlend) via #pragma fragment.
     // 両 SubShader 共通のコード。各 Pass は #pragma fragment でフラグメント入口（Frag / FragOverBlend）を選ぶ。

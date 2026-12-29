@@ -107,7 +107,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `RenderScale`：渲染倍率，可视直径 = `Radius × 2 × RenderScale`（默认 4）。太小会看到缝隙，太大会显得黏糊。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。可以用 `Multiple` 大图里的一格或 Sprite Atlas 里的图片；图集请关掉 `Allow Rotation` 和 `Tight Packing`，否则可能混进旁边的图，或方向不对。
-- **渲染材质 `RenderSettings.Material`**：必须填，但只在 CPU 模式下使用，GPU 模式用插件自己的 Shader。自己写的 Shader 要支持 GPU Instancing，并在材质上勾选。
+- **渲染材质 `RenderSettings.Material`**：必须填，但只在 CPU 模式下使用，GPU 模式用插件自己的 Shader。自己写的 Shader 要支持 GPU Instancing，并在材质上勾选；它默认画整张贴图，要用大图或图集里的图片，写法见 GitHub README 的「粒子材质」。
 - **物理材质 `Material`**：`Mass` 质量；`Viscosity` 粘性；`Cohesion` 内聚力 / 表面张力；`Friction` 摩擦（沙用高值堆出休止角）；`Restitution` 反弹；`GravityScale` 重力缩放（负值上浮，适合泡沫）；`Density` 用于浮力对比的流体密度；`TargetDensityScale` / `NearPressureMultiplierScale` 微调堆积松紧。内置 Water / Lava / Foam / Sand 预设，在描述符 Inspector 的「材质预设」（`Material Preset`）下拉里选。
 - **颜色模式 `Color Mode`**：
   - `Simple`（默认）：单一 `Color`，可参与运行时混色。
@@ -247,7 +247,7 @@ A descriptor defines one type of particle:
 - `RenderScale`: visual diameter = `Radius × 2 × RenderScale` (default 4). Too small shows gaps; too large looks gooey.
 - `RenderSettings`: `Sprite`, `Material`, `Color` (HDR), `Color Mode`, `NameTag`.
 - **Sprite**: drives the fusion look. Use an SDF-like sprite that is opaque at the center and fades out; keeping some alpha at the sprite border (e.g. 0.6) makes particles fuse earlier. Cells of a `Multiple` sheet and sprites in a Sprite Atlas work too; turn off the atlas's `Allow Rotation` and `Tight Packing`, or parts of neighboring sprites may show, or the sprite may be turned.
-- **Render material `RenderSettings.Material`**: required, but only CPU mode uses it; GPU mode draws with the plugin's own shader. A shader of your own has to support GPU Instancing, with the option ticked on the material.
+- **Render material `RenderSettings.Material`**: required, but only CPU mode uses it; GPU mode draws with the plugin's own shader. A shader of your own has to support GPU Instancing, with the option ticked on the material; it draws the whole texture unless written for sheets and atlases, see "Particle Material" in the GitHub README.
 - **Physics `Material`**: `Mass`; `Viscosity`; `Cohesion` (surface tension); `Friction` (high for sand to build a slope); `Restitution`; `GravityScale` (negative floats up, good for foam); `Density` for buoyancy comparison; `TargetDensityScale` / `NearPressureMultiplierScale` to fine-tune packing. Pick a built-in Water / Lava / Foam / Sand preset in the `Material Preset` dropdown of the descriptor Inspector.
 - **`Color Mode`**:
   - `Simple` (default): a single `Color`; takes part in runtime mixing.
@@ -387,7 +387,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `RenderScale`：表示直径 = `Radius × 2 × RenderScale`（既定 4）。小さすぎると隙間が見え、大きすぎると粘ついて見えます。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
 - **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。`Multiple` シートの 1 コマや Sprite Atlas 内のスプライトも使えます。アトラスの `Allow Rotation` と `Tight Packing` はオフにしてください。オンだと隣の画像が混ざったり、向きが変わったりすることがあります。
-- **描画マテリアル `RenderSettings.Material`**：必須ですが、使われるのは CPU モードだけで、GPU モードはプラグイン自身のシェーダーで描画します。自作シェーダーは GPU Instancing に対応し、マテリアルでもオンにする必要があります。
+- **描画マテリアル `RenderSettings.Material`**：必須ですが、使われるのは CPU モードだけで、GPU モードはプラグイン自身のシェーダーで描画します。自作シェーダーは GPU Instancing に対応し、マテリアルでもオンにする必要があります。既定ではテクスチャ全体を描画します。シートやアトラスへの対応方法は GitHub の README「パーティクルのマテリアル」を参照してください。
 - **物理 `Material`**：`Mass` 質量、`Viscosity` 粘性、`Cohesion` 凝集力（表面張力）、`Friction` 摩擦（砂は高くして安息角を作る）、`Restitution` 反発、`GravityScale` 重力スケール（負で浮上。泡向け）、`Density` 浮力比較用の密度、`TargetDensityScale` / `NearPressureMultiplierScale` で詰まり具合を微調整。内蔵の Water / Lava / Foam / Sand プリセットは、ディスクリプタの Inspector の「マテリアルプリセット」（`Material Preset`）ドロップダウンで選びます。
 - **`Color Mode`**：
   - `Simple`（既定）：単色の `Color`。実行時の混色に参加します。

@@ -131,9 +131,9 @@ namespace Fs.Liquid2D.Editor
             else if (!tagEmpty && !tagMatched)
             {
                 EditorGUILayout.HelpBox(
-                    L("NameTag 在当前 URP 中找不到匹配的 Liquid2DFeature，流体将不会被渲染。示例自带的 Renderer 不算，除非打开的场景里有相机在用它。",
-                        "NameTag has no matching Liquid2DFeature in the current URP; the fluid will not be rendered. The samples' own renderers don't count unless a camera in the open scenes uses one.",
-                        "現在の URP に一致する Liquid2DFeature が無いため、流体は描画されません。サンプル付属の Renderer は、開いているシーンのカメラが使っている場合を除き対象外です。"),
+                    L("NameTag 在当前 URP 中找不到匹配的 Liquid2DFeature，流体将不会被渲染。示例自带的 Renderer 不算，除非它是默认 Renderer，或打开的场景里有相机在用它。",
+                        "NameTag has no matching Liquid2DFeature in the current URP; the fluid will not be rendered. The samples' own renderers don't count unless one is the default renderer or used by a camera in the open scenes.",
+                        "現在の URP に一致する Liquid2DFeature が無いため、流体は描画されません。サンプル付属の Renderer は、デフォルトの Renderer である場合か、開いているシーンのカメラが使っている場合を除き対象外です。"),
                     MessageType.Warning);
             }
             else if (tagEmpty)
@@ -273,7 +273,22 @@ namespace Fs.Liquid2D.Editor
         private void DrawMaterialRow()
         {
             DrawRequiredObjectRow(_material, "Material");
+
+            if (!_material.hasMultipleDifferentValues && LacksInstancing(_material.objectReferenceValue as Material))
+            {
+                EditorGUILayout.HelpBox(
+                    L("这个材质用的不是插件的 Liquid2DParticle Shader，又没有勾选 Enable GPU Instancing：打包后 CPU 模式（包括 WebGL 2）可能画不出液体。",
+                        "This material doesn't use the plugin's Liquid2DParticle shader and has Enable GPU Instancing off: in builds, CPU mode (including WebGL 2) may draw no liquid.",
+                        "このマテリアルはプラグインの Liquid2DParticle シェーダーを使用しておらず、Enable GPU Instancing がオフです。ビルドの CPU モード（WebGL 2 を含む）では液体が描画されないことがあります。"),
+                    MessageType.Warning);
+            }
         }
+
+        // 编辑器里看不出来：运行时会替材质打开这个开关，但打包时按材质资产上的开关决定留不留变体。插件自己的 Shader 由自带的材质保住。
+        // Not visible in the editor: the switch is turned on at runtime, but builds keep the variant only by the switch on the material asset. The plugin's own shader is covered by its bundled material.
+        // エディタでは気付けない：実行時にはスイッチをオンにするが、ビルドではマテリアルアセット側のスイッチでバリアントの有無が決まる。プラグイン自身のシェーダーは付属マテリアルが保持する。
+        private static bool LacksInstancing(Material material) =>
+            material && !material.enableInstancing && material.shader && material.shader.name != "Custom/URP/2D/Liquid2DParticle";
 
         private void DrawRequiredObjectRow(SerializedProperty prop, string label)
         {

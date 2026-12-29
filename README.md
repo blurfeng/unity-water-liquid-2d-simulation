@@ -362,7 +362,7 @@ Replace 模式会将不透明度直接应用到粒子上。这也会覆盖粒子
 图片可以是单独一张、`Sprite Mode` 为 `Multiple` 的大图里的一格，也可以放在 Sprite Atlas 里。放进图集时，请关掉图集的 `Allow Rotation` 和 `Tight Packing`（新建的图集默认都开着），否则粒子里可能混进旁边的图，或方向不对，控制台会警告一次。
 #### 粒子材质
 描述符的 `Material` 必须填，但只在 **CPU 模式**下使用；GPU 模式用插件自己的 Shader，不看这个材质，在它上面改的效果不会出现。  
-新建材质并选插件的 `Custom/URP/2D/Liquid2DParticle` 时，不用管 `Enable GPU Instancing`。自己写的 Shader 要支持 GPU Instancing，材质上也要勾选它，否则打包后画不出液体；用大图或图集里的图片时，还要照 `Liquid2DParticle.shader` 那样用 `_SpriteUV`、`_SpriteUVClamp` 和 `_SpriteQuad` 取图。
+新建材质并选插件的 `Custom/URP/2D/Liquid2DParticle` 时，不用管 `Enable GPU Instancing`；只有从 AssetBundle 或 Addressables 加载的材质仍要勾选它。自己写的 Shader 要支持 GPU Instancing，材质上也要勾选它。该勾没勾的，打包后画不出液体，编辑器里看不出来；用大图或图集里的图片时，还要照 `Liquid2DParticle.shader` 那样用 `_SpriteUV`、`_SpriteUVClamp` 和 `_SpriteQuad` 取图。
 #### 贴图透明度
 粒子间透明度的叠加和裁剪是实现粒子融合的关键。  
 与模糊效果相配合，可以实现更自然的流体效果。如果贴图本身的融合已经很好，也可以关闭模糊，但这不会提升性能（见 [Blur 模糊](#blur-模糊)）。  
