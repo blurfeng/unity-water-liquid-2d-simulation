@@ -36,6 +36,16 @@ Shader "Custom/URP/2D/Liquid2DParticle"
     TEXTURE2D(_MainTex);
     SAMPLER(sampler_MainTex);
 
+    // 图片在贴图里的范围，由 Liquid2DParticleRenderSettings.BindSprite 设置。 // The sprite's area in the texture, set by Liquid2DParticleRenderSettings.BindSprite. // テクスチャ内でのスプライトの範囲（Liquid2DParticleRenderSettings.BindSprite が設定）。
+    float4 _SpriteUV;      // xy = 左下角，zw = 宽高。 // xy = lower left corner, zw = size. // xy = 左下、zw = 幅と高さ。
+    float4 _SpriteUVClamp; // 采样范围：xy = 最小，zw = 最大。 // Sampling limits: xy = min, zw = max. // サンプリング範囲：xy = 最小、zw = 最大。
+    float4 _SpriteQuad;    // 要画的那块在整张图片里的范围（0..1），xy = 左下角，zw = 宽高。 // The part of the whole sprite to draw (0..1), xy = lower left corner, zw = size. // スプライト全体のうち描く範囲（0..1）。
+
+    half4 SampleSprite(float2 uv)
+    {
+        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, clamp(uv, _SpriteUVClamp.xy, _SpriteUVClamp.zw));
+    }
+
     Varying Vert(Attribute IN)
     {
         Varying OUT = (Varying)0;
@@ -43,8 +53,8 @@ Shader "Custom/URP/2D/Liquid2DParticle"
         UNITY_SETUP_INSTANCE_ID(IN);
         UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
 
-        OUT.uv = IN.uv;
-        OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+        OUT.uv = _SpriteUV.xy + IN.uv * _SpriteUV.zw;
+        OUT.positionCS = TransformObjectToHClip(float3(_SpriteQuad.xy + IN.uv * _SpriteQuad.zw - 0.5, IN.positionOS.z)); // 四边形是 [-0.5,0.5]。 // The quad spans [-0.5,0.5]. // 四角形は [-0.5,0.5]。
         return OUT;
     }
 
@@ -55,7 +65,7 @@ Shader "Custom/URP/2D/Liquid2DParticle"
         UNITY_SETUP_INSTANCE_ID(IN);
         float4 color = UNITY_ACCESS_INSTANCED_PROP(UnityPerMaterial, _Color);
         opacityMul = (half)UNITY_ACCESS_INSTANCED_PROP(UnityPerMaterial, _Opacity);
-        half4 texCol = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+        half4 texCol = SampleSprite(IN.uv);
         return texCol * color;
     }
 

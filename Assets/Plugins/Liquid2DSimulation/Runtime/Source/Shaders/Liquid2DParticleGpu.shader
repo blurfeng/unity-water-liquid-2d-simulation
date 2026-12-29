@@ -45,6 +45,16 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
     TEXTURE2D(_MainTex);
     SAMPLER(sampler_MainTex);
 
+    // 图片在贴图里的范围，由 Liquid2DParticleRenderSettings.BindSprite 设置。 // The sprite's area in the texture, set by Liquid2DParticleRenderSettings.BindSprite. // テクスチャ内でのスプライトの範囲（Liquid2DParticleRenderSettings.BindSprite が設定）。
+    float4 _SpriteUV;      // xy = 左下角，zw = 宽高。 // xy = lower left corner, zw = size. // xy = 左下、zw = 幅と高さ。
+    float4 _SpriteUVClamp; // 采样范围：xy = 最小，zw = 最大。 // Sampling limits: xy = min, zw = max. // サンプリング範囲：xy = 最小、zw = 最大。
+    float4 _SpriteQuad;    // 要画的那块在整张图片里的范围（0..1），xy = 左下角，zw = 宽高。 // The part of the whole sprite to draw (0..1), xy = lower left corner, zw = size. // スプライト全体のうち描く範囲（0..1）。
+
+    half4 SampleSprite(float2 uv)
+    {
+        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, clamp(uv, _SpriteUVClamp.xy, _SpriteUVClamp.zw));
+    }
+
     // sRGB→linear（逐通道，含 HDR>1 分支）。曲线与 C# Mathf.GammaToLinearSpace / Color.linear / Material.SetColor 完全一致，
     // 使 _Colors（store 的手调 sRGB 工作色）在绘制读取的边界转换后，与 CPU 路径及 SetColor 上传的材质颜色表现一致。仅线性色彩空间需要。
     // sRGB→linear (per channel, with an HDR >1 branch). The curve matches C# Mathf.GammaToLinearSpace / Color.linear /
@@ -68,12 +78,7 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
         float opacity : TEXCOORD2; // 逐粒子最终透明度倍率 O（_OPACITY_FIELD 用；否则恒 1）。 // per-particle opacity multiplier O. // 透明度倍率 O。
     };
 
-    // 两个三角形拼出四边形（与 CPU quad 同尺寸 [-0.5,0.5]）。 // Two triangles form the quad. // 四角形。
-    static const float2 QCorner[6] =
-    {
-        float2(-0.5, -0.5), float2(0.5, -0.5), float2(0.5, 0.5),
-        float2(-0.5, -0.5), float2(0.5,  0.5), float2(-0.5, 0.5)
-    };
+    // 两个三角形拼出四边形（减 0.5 后与 CPU quad 同尺寸 [-0.5,0.5]）。 // Two triangles form the quad ([-0.5,0.5] like the CPU quad after subtracting 0.5). // 四角形（0.5 を引くと CPU と同じ [-0.5,0.5]）。
     static const float2 QUV[6] =
     {
         float2(0, 0), float2(1, 0), float2(1, 1),
@@ -94,10 +99,10 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
 
         float2 center = _Positions[slot];
         float diameter = _Radii[slot] * 2.0 * _RenderScale;
-        float2 world = center + QCorner[vid] * diameter;
+        float2 world = center + (_SpriteQuad.xy + QUV[vid] * _SpriteQuad.zw - 0.5) * diameter;
 
         OUT.positionCS = TransformWorldToHClip(float3(world, 0));
-        OUT.uv = QUV[vid];
+        OUT.uv = _SpriteUV.xy + QUV[vid] * _SpriteUV.zw;
         OUT.opacity = 1.0; // 默认不透明倍率；渐变+_OPACITY_FIELD 时下方按 t 采样覆盖。 // default; overwritten by LUT below when gradient+_OPACITY_FIELD. // 既定 1。
 
         // 颜色：渐变模式按每粒子标量采 LUT（顶点纹理取样，同实例 6 顶点结果一致）；否则用 store 颜色。
@@ -150,7 +155,7 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
     };
     FragOut Frag(Varying IN)
     {
-        half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+        half4 tex = SampleSprite(IN.uv);
         half4 col = tex * IN.color;
         FragOut OUT;
         OUT.color = col;
@@ -169,7 +174,7 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
     };
     FragOutOverBlend FragOverBlend(Varying IN)
     {
-        half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+        half4 tex = SampleSprite(IN.uv);
         half4 col = tex * IN.color;
         FragOutOverBlend OUT;
         OUT.color = col;
@@ -179,7 +184,7 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
     #else
     half4 Frag(Varying IN) : SV_Target
     {
-        half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+        half4 tex = SampleSprite(IN.uv);
         return tex * IN.color;
     }
 

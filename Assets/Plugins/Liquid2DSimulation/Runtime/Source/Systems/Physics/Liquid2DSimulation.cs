@@ -1349,6 +1349,7 @@ namespace Fs.Liquid2D
             GpuAsyncReadback = false;
             RenderInterpolation = false;
             Liquid2DColliderRegistry.ResetWarnings();
+            Liquid2DParticleRenderSettings.ResetWarnings();
         }
 
         // 编辑器中「Play 模式下重新编译脚本」会触发域重载（domain reload）。本单例是运行时创建的

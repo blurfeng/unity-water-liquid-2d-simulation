@@ -106,7 +106,8 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `Radius`：物理半径（世界单位），决定粒子间距与邻居搜索范围。
 - `RenderScale`：渲染倍率，可视直径 = `Radius × 2 × RenderScale`（默认 4）。太小会看到缝隙，太大会显得黏糊。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
-- **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。
+- **Sprite 贴图**：决定融合效果。推荐中心不透明、边缘渐透明的类 SDF 贴图；贴图边缘保留一定透明度（如 0.6）能让粒子更早融合。可以用 `Multiple` 大图里的一格或 Sprite Atlas 里的图片；图集请关掉 `Allow Rotation` 和 `Tight Packing`，否则可能混进旁边的图，或方向不对。
+- **渲染材质 `RenderSettings.Material`**：必须填，但只在 CPU 模式下使用，GPU 模式用插件自己的 Shader。自己写的 Shader 要支持 GPU Instancing，并在材质上勾选。
 - **物理材质 `Material`**：`Mass` 质量；`Viscosity` 粘性；`Cohesion` 内聚力 / 表面张力；`Friction` 摩擦（沙用高值堆出休止角）；`Restitution` 反弹；`GravityScale` 重力缩放（负值上浮，适合泡沫）；`Density` 用于浮力对比的流体密度；`TargetDensityScale` / `NearPressureMultiplierScale` 微调堆积松紧。内置 Water / Lava / Foam / Sand 预设，在描述符 Inspector 的「材质预设」（`Material Preset`）下拉里选。
 - **颜色模式 `Color Mode`**：
   - `Simple`（默认）：单一 `Color`，可参与运行时混色。
@@ -150,7 +151,7 @@ Liquid 2D Simulation 是一款面向 `Unity` 的 2D 流体模拟系统，开箱�
 - `RenderInterpolation`：渲染插值（默认关闭）。粒子只在物理步里移动（默认每秒 50 次），屏幕刷新率更高、或为了省电调大了 Fixed Timestep 时，流动会一顿一顿；打开后画面在最近两个物理步的位置之间取值，每帧都在动。代价是画面比物理晚一个物理步（默认 20 毫秒）。只影响画面，碰撞、受力和 `GetPosition` 不变。漂在水上、与液体接触的刚体，请把 `Rigidbody2D` 的 `Interpolate` 也打开，否则物体和水面会差一步。
 - `Substeps`（越大越稳越慢；默认步长下至少用 2）、`MaxSpeed`（建议为喷射力的 3~5 倍）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` 等全局 SPH 参数；`overrideFixedTimestep` / `fixedTimestep` 统一覆盖物理频率。
 - `SmoothingRadius` 和 `TargetDensity` 越大越慢。GPU 模式一个粒子最多算 1024 个邻居，两者大到可能不够用时，Inspector 会警告。
-- 调试：`Liquid2DDebugGizmos`、`Liquid2DDebugParticleDisplay` 可绕过渲染管线直接查看粒子。
+- 调试：`Liquid2DDebugGizmos` 在 Scene 视图里画出粒子，不需要 Feature，液体看不见时先用它确认粒子在不在。`Liquid2DDebugParticleDisplay` 在 Game 视图和打包后也能用，但由 Feature 绘制，相机的 Renderer 上要有匹配的 `Liquid2DFeature`，否则什么都不画；不支持 compute 的平台（如 WebGL 2）上也不画。
 
 ### 常见问题
 - **流体不显示**：打开配置向导检查 Renderer、Feature 和相机。注意物理只在 Play 模式运行，编辑模式下看不到粒子（用 Pro 的 `Preview Liquid` 时除外）。
@@ -245,7 +246,8 @@ A descriptor defines one type of particle:
 - `Radius`: physical radius (world units); sets particle spacing and neighbor search range.
 - `RenderScale`: visual diameter = `Radius × 2 × RenderScale` (default 4). Too small shows gaps; too large looks gooey.
 - `RenderSettings`: `Sprite`, `Material`, `Color` (HDR), `Color Mode`, `NameTag`.
-- **Sprite**: drives the fusion look. Use an SDF-like sprite that is opaque at the center and fades out; keeping some alpha at the sprite border (e.g. 0.6) makes particles fuse earlier.
+- **Sprite**: drives the fusion look. Use an SDF-like sprite that is opaque at the center and fades out; keeping some alpha at the sprite border (e.g. 0.6) makes particles fuse earlier. Cells of a `Multiple` sheet and sprites in a Sprite Atlas work too; turn off the atlas's `Allow Rotation` and `Tight Packing`, or parts of neighboring sprites may show, or the sprite may be turned.
+- **Render material `RenderSettings.Material`**: required, but only CPU mode uses it; GPU mode draws with the plugin's own shader. A shader of your own has to support GPU Instancing, with the option ticked on the material.
 - **Physics `Material`**: `Mass`; `Viscosity`; `Cohesion` (surface tension); `Friction` (high for sand to build a slope); `Restitution`; `GravityScale` (negative floats up, good for foam); `Density` for buoyancy comparison; `TargetDensityScale` / `NearPressureMultiplierScale` to fine-tune packing. Pick a built-in Water / Lava / Foam / Sand preset in the `Material Preset` dropdown of the descriptor Inspector.
 - **`Color Mode`**:
   - `Simple` (default): a single `Color`; takes part in runtime mixing.
@@ -289,7 +291,7 @@ These settings are **global** and carry over to scenes without the component; ke
 - `RenderInterpolation`: render interpolation (off by default). Particles move only in physics steps (50 per second by default), so the flow stutters on screens that refresh faster, or when Fixed Timestep was raised to save power. When on, the picture moves between the positions of the last two physics steps, so it advances every frame, but is one physics step behind (20 ms by default). Only the picture is affected; collisions, forces and `GetPosition` stay the same. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.
 - `Substeps` (more = stabler and slower; at least 2 at the default timestep), `MaxSpeed` (3–5× the eject force recommended), and global SPH settings such as `SmoothingRadius`, `TargetDensity`, `PressureMultiplier`, `NearPressureMultiplier`, `ViscosityStrength`; `overrideFixedTimestep` / `fixedTimestep` override the physics rate.
 - The larger `SmoothingRadius` and `TargetDensity` are, the slower it gets. GPU mode counts at most 1024 neighbors per particle; the Inspector warns when the two are so large that this may not be enough.
-- Debugging: `Liquid2DDebugGizmos` and `Liquid2DDebugParticleDisplay` show particles without the rendering pipeline.
+- Debugging: `Liquid2DDebugGizmos` draws the particles in the Scene view and needs no Feature, so use it first when liquid is invisible, to see whether the particles exist. `Liquid2DDebugParticleDisplay` also works in the Game view and in builds, but the Feature draws it: without a matching `Liquid2DFeature` on the camera's renderer it shows nothing. It also shows nothing on platforms without compute shaders, such as WebGL 2.
 
 ### Troubleshooting
 - **No fluid visible**: run the Setup Wizard to check the Renderer, Feature and cameras. Physics only runs in Play mode, so no particles appear in Edit mode, except with `Preview Liquid` of Pro.
@@ -384,7 +386,8 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `Radius`：物理半径（ワールド単位）。粒子間隔と近傍探索範囲を決めます。
 - `RenderScale`：表示直径 = `Radius × 2 × RenderScale`（既定 4）。小さすぎると隙間が見え、大きすぎると粘ついて見えます。
 - `RenderSettings`：`Sprite`、`Material`、`Color`（HDR）、`Color Mode`、`NameTag`。
-- **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。
+- **スプライト**：融合の見た目を左右します。中心が不透明で外側へ薄くなる SDF 風のスプライトを推奨。スプライトの縁に一定のアルファ（例 0.6）を残すと早く融合します。`Multiple` シートの 1 コマや Sprite Atlas 内のスプライトも使えます。アトラスの `Allow Rotation` と `Tight Packing` はオフにしてください。オンだと隣の画像が混ざったり、向きが変わったりすることがあります。
+- **描画マテリアル `RenderSettings.Material`**：必須ですが、使われるのは CPU モードだけで、GPU モードはプラグイン自身のシェーダーで描画します。自作シェーダーは GPU Instancing に対応し、マテリアルでもオンにする必要があります。
 - **物理 `Material`**：`Mass` 質量、`Viscosity` 粘性、`Cohesion` 凝集力（表面張力）、`Friction` 摩擦（砂は高くして安息角を作る）、`Restitution` 反発、`GravityScale` 重力スケール（負で浮上。泡向け）、`Density` 浮力比較用の密度、`TargetDensityScale` / `NearPressureMultiplierScale` で詰まり具合を微調整。内蔵の Water / Lava / Foam / Sand プリセットは、ディスクリプタの Inspector の「マテリアルプリセット」（`Material Preset`）ドロップダウンで選びます。
 - **`Color Mode`**：
   - `Simple`（既定）：単色の `Color`。実行時の混色に参加します。
@@ -428,7 +431,7 @@ Liquid 2D Simulation は `Unity` 向けの 2D 流体シミュレーションシ�
 - `RenderInterpolation`：描画補間（既定オフ）。パーティクルは物理ステップ（既定で毎秒 50 回）でしか動かないため、リフレッシュレートの高い画面や、省電力のために Fixed Timestep を大きくした場合は流れがカクつきます。オンにすると直近 2 ステップの位置の間を補間して毎フレーム動きますが、描画が 1 物理ステップ（既定 20 ミリ秒）遅れます。影響するのは描画だけで、衝突・力・`GetPosition` は変わりません。液体に浮く・触れるリジッドボディは `Rigidbody2D` の `Interpolate` もオンにしてください。オフのままだと物体と水面が 1 ステップずれます。
 - `Substeps`（多いほど安定し重い。既定のステップでは 2 以上）、`MaxSpeed`（噴射力の 3〜5 倍を推奨）、`SmoothingRadius`、`TargetDensity`、`PressureMultiplier`、`NearPressureMultiplier`、`ViscosityStrength` などの全体 SPH 設定。`overrideFixedTimestep` / `fixedTimestep` で物理レートを上書きできます。
 - `SmoothingRadius` と `TargetDensity` が大きいほど遅くなります。GPU モードで 1 パーティクルが数える近傍は最大 1024 個で、大きすぎて足りなくなる可能性がある場合は Inspector に警告が表示されます。
-- デバッグ：`Liquid2DDebugGizmos` と `Liquid2DDebugParticleDisplay` で描画パイプラインを通さずにパーティクルを確認できます。
+- デバッグ：`Liquid2DDebugGizmos` は Scene ビューにパーティクルを描画し、Feature は不要です。液体が見えないときは、まずこれでパーティクルの有無を確認してください。`Liquid2DDebugParticleDisplay` は Game ビューやビルドでも使えますが、Feature が描画するため、カメラの Renderer に一致する `Liquid2DFeature` がないと何も表示されません。compute 非対応のプラットフォーム（WebGL 2 など）でも表示されません。
 
 ### トラブルシューティング
 - **流体が表示されない**：セットアップウィザードで Renderer・Feature・カメラを確認します。物理は Play モードでのみ動くため、Edit モードではパーティクルは表示されません（Pro の `Preview Liquid` を使う場合を除く）。

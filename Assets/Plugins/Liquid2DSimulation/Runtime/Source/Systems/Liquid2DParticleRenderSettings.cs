@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Sprites;
 using Fs.Liquid2D.Localization;
 
 namespace Fs.Liquid2D
@@ -147,6 +149,75 @@ namespace Fs.Liquid2D
         {
             return Sprite && Material;
         }
+
+        #region Sprite 图片 // Sprite // スプライト
+
+        private static readonly int _mainTexId = Shader.PropertyToID("_MainTex");
+        private static readonly int _spriteUVId = Shader.PropertyToID("_SpriteUV");
+        private static readonly int _spriteUVClampId = Shader.PropertyToID("_SpriteUVClamp");
+        private static readonly int _spriteQuadId = Shader.PropertyToID("_SpriteQuad");
+        private static readonly HashSet<int> _warnedSprites = new HashSet<int>();
+
+        /// <summary>
+        /// 把图片的贴图和它在贴图里的范围写进属性块，供 Liquid2DParticle 与 Liquid2DParticleGpu 使用。图片可能是大图里的一格，或放在 Sprite Atlas 里。
+        /// 每次绘制都重新取，运行时换图、图集晚加载都能跟上；不分配内存。
+        /// Writes the sprite's texture and its area in that texture to the property block, for Liquid2DParticle and Liquid2DParticleGpu. The sprite may be
+        /// one cell of a sheet or packed into a Sprite Atlas. Read on every draw, so swapping the sprite and late-loaded atlases work; doesn't allocate.
+        /// スプライトのテクスチャと、その中での範囲をプロパティブロックへ書き込む（Liquid2DParticle と Liquid2DParticleGpu 用）。シートの 1 コマや Sprite Atlas 内の
+        /// スプライトにも対応。描画のたびに読むため、実行時の差し替えやアトラスの遅延読み込みにも追従し、メモリ割り当ては無い。
+        /// </summary>
+        internal void BindSprite(MaterialPropertyBlock mpb)
+        {
+            // 图集没有随包加载时（Include in Build 没勾）暂时没有贴图，而传 null 会抛异常；这张图全透明，等于不画。
+            // A sprite whose atlas isn't loaded yet (Include in Build off) has no texture, and passing null throws; this one is fully transparent, so nothing is drawn.
+            // アトラスが未ロード（Include in Build がオフ）の間はテクスチャが無く、null を渡すと例外になる。これは完全に透明なので何も描かれない。
+            Texture texture = Sprite.texture;
+            if (!texture) texture = Texture2D.blackTexture;
+
+            // 都是 xy = 左下角、zw = 宽高。quad 是要画的那块在整张图片里的范围：图集会裁掉透明的边，裁掉的地方不画，免得画出旁边的图。
+            // Both are xy = lower left corner, zw = size. quad is the part of the whole sprite to draw: atlases trim transparent borders, and what was trimmed is
+            // not drawn, or the neighbors would show.
+            // どちらも xy = 左下、zw = 幅と高さ。quad はスプライト全体のうち描く範囲。アトラスは透明な縁を切り落とすため、その部分は描かない（隣の画像が映るのを防ぐ）。
+            Rect rect = Sprite.rect;
+            Vector4 full = new Vector4(0f, 0f, 1f, 1f), uv, quad = full;
+            if (Sprite.packed)
+            {
+                Vector4 outer = DataUtility.GetOuterUV(Sprite), padding = DataUtility.GetPadding(Sprite);
+                uv = new Vector4(outer.x, outer.y, outer.z - outer.x, outer.w - outer.y);
+                quad = new Vector4(padding.x / rect.width, padding.y / rect.height,
+                    1f - (padding.x + padding.z) / rect.width, 1f - (padding.y + padding.w) / rect.height);
+                if ((Sprite.packingMode == SpritePackingMode.Tight || Sprite.packingRotation != SpritePackingRotation.None) && _warnedSprites.Add(Sprite.GetHashCode()))
+                    Debug.LogWarning(
+                        $"[Liquid2D] 粒子图片 \"{Sprite.name}\" 所在的 Sprite Atlas 开了 Tight Packing 或 Allow Rotation，粒子里可能混进旁边的图，或方向不对。请在图集里关掉这两项，或改用不在图集里的图片。 / " +
+                        $"Particle sprite \"{Sprite.name}\" is in a Sprite Atlas with Tight Packing or Allow Rotation on, so particles may show parts of neighboring sprites or be turned. Turn both off in the atlas, or use a sprite that is not in an atlas. / " +
+                        $"粒子スプライト \"{Sprite.name}\" の Sprite Atlas で Tight Packing または Allow Rotation がオンのため、隣の画像が混ざったり向きが変わったりすることがあります。アトラスで両方をオフにするか、アトラスに入っていないスプライトを使ってください。", Sprite);
+            }
+            else
+            {
+                uv = new Vector4(rect.x / texture.width, rect.y / texture.height, rect.width / texture.width, rect.height / texture.height);
+            }
+
+            // 只用了贴图的一部分时，采样停在边缘像素的中心，和单独一张图的 Clamp 一样，不会混进旁边的像素（没有 mipmap 时）。用整张贴图时不限制，画面与以前相同。
+            // When only part of the texture is used, sampling stops at the center of the border texels, like Clamp on a texture of its own, so neighbors don't bleed in (without mipmaps).
+            // No limit when the whole texture is used; the picture stays as it was.
+            // テクスチャの一部だけを使う場合は端のテクセルの中心でサンプリングを止め（単独テクスチャの Clamp と同じ）、隣のピクセルが混ざらないようにする（ミップマップ無しの場合）。全体を使う場合は制限なし。
+            float halfX = 0.5f / texture.width, halfY = 0.5f / texture.height;
+            Vector4 clamp = new Vector4(uv.x + halfX, uv.y + halfY, uv.x + uv.z - halfX, uv.y + uv.w - halfY);
+            if (uv == full) // Vector4 的 == 带一点容差，除法的舍入不影响判断。 // Vector4's == has a small tolerance, so rounding in the division doesn't matter. // Vector4 の == には小さな許容差があり、除算の丸めは影響しない。
+            {
+                uv = full;
+                clamp = new Vector4(-1e9f, -1e9f, 1e9f, 1e9f);
+            }
+
+            mpb.SetTexture(_mainTexId, texture);
+            mpb.SetVector(_spriteUVId, uv);
+            mpb.SetVector(_spriteUVClampId, clamp);
+            mpb.SetVector(_spriteQuadId, quad);
+        }
+
+        internal static void ResetWarnings() => _warnedSprites.Clear();
+
+        #endregion
 
         #region Gradient LUT 渐变查找表 // Gradient lookup table // グラデーション LUT
 

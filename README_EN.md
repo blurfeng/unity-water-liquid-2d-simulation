@@ -358,7 +358,11 @@ The following mainly explains the important features or parameters; for more det
 ### Sprite
 Configuring a suitable Sprite for the fluid particles is very important; it determines the fusion effect of the fluid particles, which ultimately determines the overall visual look of the fluid.  
 The key to the texture lies in the design of its transparency. It's recommended to use an SDF-like texture with high transparency in the center and low transparency at the edges.  
-If you want softer edges, you can apply a Gaussian blur to the texture. If you want sharper edges, use a hard-edged texture.
+If you want softer edges, you can apply a Gaussian blur to the texture. If you want sharper edges, use a hard-edged texture.  
+The sprite can be a texture of its own, one cell of a sheet whose `Sprite Mode` is `Multiple`, or packed into a Sprite Atlas. In an atlas, turn off `Allow Rotation` and `Tight Packing` (both are on in a new atlas); otherwise parts of neighboring sprites may show up in the particles, or the sprite may be turned, and the Console warns about it once.
+#### Particle Material
+The descriptor's `Material` is required, but only **CPU mode** uses it. GPU mode draws with the plugin's own shader and ignores this material, so changes made on it don't show up there.  
+In a new material with the plugin's shader `Custom/URP/2D/Liquid2DParticle`, `Enable GPU Instancing` doesn't matter. A shader of your own has to support GPU Instancing, and the material needs it ticked, or the liquid is missing in builds. To use sprites from a sheet or an atlas with it, sample them with `_SpriteUV`, `_SpriteUVClamp` and `_SpriteQuad` the way `Liquid2DParticle.shader` does.
 #### Texture Transparency
 The stacking and clipping of transparency between particles is the key to achieving particle fusion.  
 Combined with the blur effect, it can produce a more natural fluid look. If the texture already fuses well on its own, you can turn the blur off, but that does not improve performance (see [Blur](#blur)).  

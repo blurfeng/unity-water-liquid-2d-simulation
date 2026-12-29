@@ -131,9 +131,9 @@ namespace Fs.Liquid2D.Editor
             else if (!tagEmpty && !tagMatched)
             {
                 EditorGUILayout.HelpBox(
-                    L("NameTag 在当前 URP 中找不到匹配的 Liquid2DFeature，流体将不会被渲染。",
-                        "NameTag has no matching Liquid2DFeature in the current URP; the fluid will not be rendered.",
-                        "現在の URP に一致する Liquid2DFeature が無いため、流体は描画されません。"),
+                    L("NameTag 在当前 URP 中找不到匹配的 Liquid2DFeature，流体将不会被渲染。示例自带的 Renderer 不算，除非打开的场景里有相机在用它。",
+                        "NameTag has no matching Liquid2DFeature in the current URP; the fluid will not be rendered. The samples' own renderers don't count unless a camera in the open scenes uses one.",
+                        "現在の URP に一致する Liquid2DFeature が無いため、流体は描画されません。サンプル付属の Renderer は、開いているシーンのカメラが使っている場合を除き対象外です。"),
                     MessageType.Warning);
             }
             else if (tagEmpty)
@@ -197,9 +197,9 @@ namespace Fs.Liquid2D.Editor
                     int current = tags.IndexOf(tag);
                     int picked = EditorGUILayout.Popup(new GUIContent(
                             L("可选标签", "Available", "選択可能"),
-                            L("当前 URP 中所有 Liquid2DFeature 的 NameTag，选择即写入上方字段。",
-                                "All Liquid2DFeature NameTags in the current URP; selecting one writes it into the field above.",
-                                "現在の URP の全 Liquid2DFeature の NameTag。選択すると上のフィールドに反映されます。")),
+                            L("当前 URP 中可用的 Liquid2DFeature 的 NameTag，选择即写入上方字段。",
+                                "NameTags of the Liquid2DFeatures available in the current URP; selecting one writes it into the field above.",
+                                "現在の URP で使える Liquid2DFeature の NameTag。選択すると上のフィールドに反映されます。")),
                         current, tags.ToArray());
                     if (picked >= 0 && picked != current)
                     {
