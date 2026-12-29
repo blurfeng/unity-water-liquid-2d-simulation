@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.8.1] - 2026-12-29
 ### Added
 - `Liquid2DPhysicsConfig` warns in its Inspector, and Pro on the Debugger's Tuning tab, when `Smoothing Radius` and `Target Density` are so large that GPU mode may not count all neighbors. For scripts there are `SphGpuSolver.MaxNeighbors` and `RestNeighbors`, and `Liquid2DPhysicsConfigEditor.NeighborLimitWarning` in the editor.
 - `Liquid2DPhysicsConfig.ApplyExceptTimestep()`: like `Apply()`, but leaves `Time.fixedDeltaTime` alone.
