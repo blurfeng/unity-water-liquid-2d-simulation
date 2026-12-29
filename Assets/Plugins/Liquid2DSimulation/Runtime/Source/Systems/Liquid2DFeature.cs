@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Fs.Liquid2D.Localization;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.Universal;
 using System.Reflection;
 
@@ -122,6 +123,12 @@ namespace Fs.Liquid2D
                 renderingData.cameraData.cameraType == CameraType.Preview ||
                 renderingData.cameraData.cameraType == CameraType.Reflection)
                 return;
+
+            // 相机输出到只有深度的 RenderTexture：没有颜色可画，拿它建颜色纹理还会每帧报错。
+            // The camera renders to a depth-only RenderTexture: there is no color to draw to, and creating color textures from it fails every frame.
+            // カメラの出力先が深度のみの RenderTexture：描く色が無く、それを元にカラーテクスチャを作ると毎フレームエラーになる。
+            var target = renderingData.cameraData.targetTexture;
+            if (target && target.graphicsFormat == GraphicsFormat.None) return;
 
             // 编辑模式里打开场景时，Unity 会把材质和 Pass 的网格当成没用到的资产卸掉，编辑模式预览要画时重建。 // When a scene is opened in edit mode, Unity unloads the materials and the pass's mesh as unused assets; recreate them for the edit-mode preview. // 編集モードでシーンを開くと、マテリアルと Pass のメッシュは未使用アセットとして破棄される。編集モードのプレビュー用に作り直す。
             if (_liquid2DPass != null && !_materialBlur && Liquid2DSimulation.GetRenderableAliveCount(NameTag) > 0) Create();

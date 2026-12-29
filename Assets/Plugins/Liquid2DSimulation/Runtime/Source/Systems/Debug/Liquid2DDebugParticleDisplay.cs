@@ -7,15 +7,18 @@ using UnityEngine;
 namespace Fs.Liquid2D
 {
     /// <summary>
-    /// 测试用粒子显示组件（正式流程是走 Renderer 2D Data 中配置的 Feature）。运行时流体粒子独立可视化组件。通过 <c>Graphics.DrawProcedural</c> 将所有活跃粒子渲染到场景（quad 由 shader 程序化生成，无需 mesh），
-    /// 数据直接来自 <see cref="Liquid2DSimulation"/> SoA，不依赖 URP Render Feature。
+    /// 测试用粒子显示组件：在液体效果之上，把所有活跃粒子画成圆点（quad 由 shader 程序化生成，无需 mesh），数据直接来自 <see cref="Liquid2DSimulation"/>。
+    /// 它由 <see cref="Liquid2DFeature"/> 的 Pass 画，所以相机的 Renderer 上要有会画这些液体的 Feature（NameTag 相同，或液体的 NameTag 为空）；没有时它什么都不画，
+    /// 排查“液体看不见”请改用 <see cref="Liquid2DDebugGizmos"/>（编辑器的 Scene 视图）。
     /// 支持速度渐变与模拟颜色两种着色模式；配套着色器 <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>。
-    /// Runtime standalone fluid-particle visualization. Renders all active particles via
-    /// <c>Graphics.DrawProcedural</c> (the quad is generated in-shader, no mesh required), reading data directly from
-    /// <see cref="Liquid2DSimulation"/> SoA without a URP Render Feature. Supports simulation-color and velocity-gradient
+    /// Particle display for testing: draws all active particles as dots on top of the liquid effect (the quad is generated in-shader, no mesh required),
+    /// reading data directly from <see cref="Liquid2DSimulation"/>. It is drawn by the pass of <see cref="Liquid2DFeature"/>, so the camera's renderer needs a Feature
+    /// that draws the liquid (same NameTag, or liquid with an empty NameTag). Without one it draws nothing; to find out why liquid is invisible, use
+    /// <see cref="Liquid2DDebugGizmos"/> (Scene view in the editor) instead. Supports simulation-color and velocity-gradient
     /// shading modes; companion shader: <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>.
-    /// ランタイム流体パーティクル独立可視化。<c>Graphics.DrawProcedural</c> でアクティブ粒子を描画（quad はシェーダー生成、mesh 不要）。
-    /// URP Render Feature 不要で <see cref="Liquid2DSimulation"/> SoA から直接データを取得。
+    /// テスト用の粒子表示。液体エフェクトの上に全アクティブ粒子を点として描画します（quad はシェーダー生成、mesh 不要）。データは <see cref="Liquid2DSimulation"/> から直接取得します。
+    /// <see cref="Liquid2DFeature"/> の Pass が描画するため、カメラの Renderer にその液体を描く Feature（同じ NameTag、または液体の NameTag が空）が必要です。無い場合は何も描画されません。
+    /// 液体が見えない原因を調べるときは <see cref="Liquid2DDebugGizmos"/>（エディタの Scene ビュー）を使ってください。
     /// シミュレーション色・速度グラデーションの 2 モードに対応；専用シェーダー <c>Custom/URP/2D/Liquid2DDebugParticleDisplay</c>。
     /// </summary>
     [AddComponentMenu("Liquid 2D/Gameplay/Liquid 2D Debug Particle Display")]
@@ -23,9 +26,9 @@ namespace Fs.Liquid2D
     {
         // ── 总开关 Master toggle マスタースイッチ ──────────────────────────────
         [SerializeField, LocalizationTooltip(
-            "总开关：关闭后停止绘制，GPU 缓冲保留不释放。",
-            "Master toggle: stops rendering when off; GPU buffers are retained.",
-            "マスタースイッチ：オフで描画停止、GPU バッファは保持されます。")]
+            "总开关：关闭后停止绘制，GPU 缓冲保留不释放。需要相机的 Renderer 上有匹配的 Liquid2DFeature，否则什么都不画；没有时用 Liquid2DDebugGizmos。",
+            "Master toggle: stops rendering when off; GPU buffers are retained. Needs a matching Liquid2DFeature on the camera's renderer, or nothing is drawn; without one, use Liquid2DDebugGizmos.",
+            "マスタースイッチ：オフで描画停止、GPU バッファは保持されます。カメラの Renderer に一致する Liquid2DFeature が必要で、無いと何も描画されません。無い場合は Liquid2DDebugGizmos を使ってください。")]
         private bool displayEnabled = true;
 
         // ── 渲染资源 Rendering resources 描画リソース ──────────────────────────

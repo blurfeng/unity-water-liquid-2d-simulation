@@ -37,10 +37,13 @@ namespace Fs.Liquid2D
         /// <summary>
         /// 生成资产里的全部粒子。上一次生成的先销毁，所以重复调用就是重来，不会叠在一起（还原过快照的话，请先 <see cref="Liquid2DSimulation.ClearAll"/>，见 <see cref="Clear"/>）。只在 Play 模式有效。
         /// 某个 nameTag 到了 <see cref="Liquid2DSimulation.MaxParticlesPerTag"/> 时，它剩下的粒子不再生成，并打一条警告。
+        /// GPU 模式下画面从下一个物理步起才变，所以暂停（timeScale = 0）时要等恢复。暂停中要当场换掉流体，请用 <see cref="Liquid2DSimulation.RestoreSnapshot"/>。
         /// Spawns all particles of the asset. Those from the previous call are destroyed first, so calling again starts over instead of piling up (after restoring a snapshot, call <see cref="Liquid2DSimulation.ClearAll"/> first; see <see cref="Clear"/>). Play mode only.
         /// Once a nameTag reaches <see cref="Liquid2DSimulation.MaxParticlesPerTag"/>, its remaining particles are left out with a warning.
+        /// In GPU mode the picture changes from the next physics step on, so while paused (timeScale = 0) it waits until the game resumes. To replace the liquid at once while paused, use <see cref="Liquid2DSimulation.RestoreSnapshot"/>.
         /// アセットの全粒子を生成する。前回生成した粒子は先に破棄するため、再度呼ぶとやり直しになり重ならない（スナップショットを復元した後は先に <see cref="Liquid2DSimulation.ClearAll"/> を呼ぶこと。<see cref="Clear"/> 参照）。Play モードのみ有効。
         /// nameTag が <see cref="Liquid2DSimulation.MaxParticlesPerTag"/> に達すると、残りの粒子は警告を出して生成しない。
+        /// GPU モードでは次の物理ステップから描画が変わるため、一時停止中（timeScale = 0）は再開後になる。一時停止中にその場で流体を入れ替えるには <see cref="Liquid2DSimulation.RestoreSnapshot"/> を使うこと。
         /// </summary>
         public void Spawn()
         {
@@ -60,6 +63,7 @@ namespace Fs.Liquid2D
                 var h = sim.Spawn(d, Liquid2DParticleAsset.TransformPoint(toWorld, a.Positions[i]),
                     hasVelocities ? Liquid2DParticleAsset.TransformVector(toWorld, a.Velocities[i]) : float2.zero,
                     hasSizes ? a.SizeScales[i] : 1f, hasLifetimes ? a.Lifetimes[i] : 0f);
+                sim.AssumeRestDensity(h);
                 if (hasColors) sim.SetColor(h, a.Colors[i]);
                 if (hasLifetimes && a.Lifetimes[i] <= 0f) sim.SetLifetime(h, 0f); // Spawn 里 0 是用描述符的寿命。 // For Spawn, 0 means the descriptor's lifetime. // Spawn では 0 は記述子の寿命を意味する。
                 _handles.Add(h);

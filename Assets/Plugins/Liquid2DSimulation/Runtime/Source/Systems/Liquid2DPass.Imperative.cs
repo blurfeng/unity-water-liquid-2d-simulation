@@ -474,11 +474,16 @@ namespace Fs.Liquid2D
             {
                 if (instance.shader != source.shader) instance.shader = source.shader;
                 instance.CopyPropertiesFromMaterial(source);
-                return instance;
             }
-
-            instance = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
-            instances[source] = instance;
+            else
+            {
+                instance = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
+                instances[source] = instance;
+            }
+            // 新建的材质默认不勾 Enable GPU Instancing，而 DrawMeshInstanced 必须要它；上面的同步会把它改回源材质的值，所以每次都设。
+            // New materials have Enable GPU Instancing off by default, but DrawMeshInstanced requires it; the sync above resets it to the source's value, so set it every time.
+            // 新規マテリアルは Enable GPU Instancing が既定でオフだが DrawMeshInstanced には必須。上の同期で元の値に戻るため毎回設定する。
+            instance.enableInstancing = true;
             return instance;
         }
 
@@ -586,7 +591,7 @@ namespace Fs.Liquid2D
                 float[] cpuOpacityLut = gradient && useOpacityField ? settings.GetOpacityLutCpu() : null;
 
                 _mpbParticle.Clear();
-                _mpbParticle.SetTexture(ShaderIds.MainTexId, settings.Sprite.texture);
+                settings.BindSprite(_mpbParticle);
 
                 int count = 0;
                 for (int k = 0; k < activeCount; k++)
@@ -617,7 +622,8 @@ namespace Fs.Liquid2D
                         else if (gradientSource == EGradientColorSource.Density)
                         {
                             // Density（=1）：纯密度亏空静态贴图。 // Density: pure density-deficit static map. // 純密度不足。
-                            float ratio = densArr[slot] / restDensity;
+                            // 负数是第一个物理步之前的占位值，大小才是要用的密度（见 Liquid2DSimulation.AssumeRestDensity）。 // Negative is a placeholder until the first physics step; its magnitude is the density to use (see Liquid2DSimulation.AssumeRestDensity). // 負の値は最初の物理ステップまでの仮の値で、絶対値が使う密度（Liquid2DSimulation.AssumeRestDensity を参照）。
+                            float ratio = math.abs(densArr[slot]) / restDensity;
                             tt = math.saturate((foamStart - ratio) * foamRangeInv);
                         }
                         else
@@ -691,7 +697,7 @@ namespace Fs.Liquid2D
                 _mpbParticle.SetBuffer(ShaderIds.RadiiBuf, radii);
                 _mpbParticle.SetBuffer(ShaderIds.TypeIdsBuf, typeIds);
                 _mpbParticle.SetBuffer(ShaderIds.ActiveIdxBuf, active);
-                _mpbParticle.SetTexture(ShaderIds.MainTexId, settings.Sprite.texture);
+                settings.BindSprite(_mpbParticle);
                 _mpbParticle.SetInteger(ShaderIds.TargetType, t);
                 _mpbParticle.SetFloat(ShaderIds.RenderScale, d.RenderScale);
 

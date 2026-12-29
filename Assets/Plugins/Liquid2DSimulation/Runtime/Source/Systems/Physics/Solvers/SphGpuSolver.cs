@@ -57,6 +57,7 @@ namespace Fs.Liquid2D
         private static readonly int _cellSize = Shader.PropertyToID("cellSize");
         private static readonly int _rowScale = Shader.PropertyToID("rowScale");
         private static readonly int _maxRadiusId = Shader.PropertyToID("maxRadius");
+        private static readonly int _maxNeighborsId = Shader.PropertyToID("maxNeighbors");
         private static readonly int _numColliders = Shader.PropertyToID("numColliders");
         private static readonly int _numBodies = Shader.PropertyToID("numBodies");
         private static readonly int _numForceFields = Shader.PropertyToID("numForceFields");
@@ -86,6 +87,23 @@ namespace Fs.Liquid2D
 
         // 渲染层取数计数归零（排空时由 Liquid2DSimulation 提前返回路径调用，避免残影渲染上一批）。 // Zero the render-facing count (called on the drained early-return path to avoid ghost-rendering). // 描画用カウントを 0 に。
         public void ResetRenderCount() { _lastCount = 0; DropImpulses(); _sensorReqs.Clear(); }
+
+        /// <summary>
+        /// GPU 模式下，一个粒子最多算多少个邻居。上限是防止粒子挤成一团时显卡超时用的：平时是静止时邻居数（<see cref="RestNeighbors"/>）的 6 倍，至少 128，最多是这个数。
+        /// The most neighbors a particle ever counts in GPU mode. The limit keeps the GPU from timing out when particles pile up in one spot: normally 6 times the neighbors at rest (<see cref="RestNeighbors"/>), at least 128 and at most this.
+        /// GPU モードで 1 粒子が数える近傍の最大数。粒子が一点に固まったときに GPU がタイムアウトしないための上限で、通常は静止時の近傍数（<see cref="RestNeighbors"/>）の 6 倍、最小 128、最大がこの値。
+        /// </summary>
+        public const int MaxNeighbors = 1024; // Galaxy A05s 上 1 万个粒子挤成一团时，1024 一步 0.8 秒，2048 一步 1 秒；2 万个粒子、512 时一步 1.1 秒，系统当成显卡卡死，应用闪退。 // On a Galaxy A05s with 10,000 particles in one pile, a step takes 0.8 s with 1024 and 1 s with 2048; with 20,000 and 512 it took 1.1 s, the system treated the GPU as hung and the app crashed. // Galaxy A05s で 1 万粒子が固まった場合、1 ステップは 1024 で 0.8 秒、2048 で 1 秒。2 万粒子・512 では 1.1 秒かかり、GPU のハングと見なされてアプリが落ちた。
+        private const int _minNeighbors = 128;
+
+        /// <summary>
+        /// 液体静止时，一个粒子大约有多少个邻居。深水底部和冲击时会被压密，到 3 倍左右；<see cref="MaxNeighbors"/> 连 4 倍都不到时，GPU 模式的液体可能炸开。
+        /// Roughly how many neighbors a particle has when the liquid is at rest. At the bottom of deep liquid and on impact it gets compressed to about 3 times that; when <see cref="MaxNeighbors"/> is less than 4 times this number, the liquid may blow up in GPU mode.
+        /// 静止した流体で 1 粒子が持つ近傍のおおよその数。深い流体の底や衝突時には圧縮されて 3 倍程度になる。<see cref="MaxNeighbors"/> がこの数の 4 倍に満たない場合、GPU モードの流体は弾け飛ぶことがある。
+        /// </summary>
+        /// <param name="smoothingRadius">光滑核半径 H。 // Smoothing radius H. // 平滑核半径 H。</param>
+        /// <param name="targetDensity">目标密度，已乘材质的 <c>TargetDensityScale</c>。 // Target density, already multiplied by the material's <c>TargetDensityScale</c>. // 目標密度（マテリアルの <c>TargetDensityScale</c> を掛けた値）。</param>
+        public static float RestNeighbors(float smoothingRadius, float targetDensity) => math.PI * smoothingRadius * smoothingRadius * targetDensity;
 
         private const float ImpulseScale = 256f;
         // 体积通道（Σ4r²）的定点倍率，每步按 2048 / H² 取：精度与上限都跟着世界尺度走。H=0.35 时约 16700，半径 0.01 的误差约 7%、0.03 以上不到 1%。
@@ -359,6 +377,9 @@ namespace Fs.Liquid2D
             if (numSensors > 0) UploadSensors(ctx, numSensors, numDeadZonePoints);
             if (_boundSolver != this) { BindAll(); _boundSolver = this; }
             SetConstants(p, count, tableSize, numColliders, numBodies, numForceFields);
+            float densityScale = 0f;
+            for (int i = 0; i < ctx.Materials.Length; i++) densityScale = math.max(densityScale, ctx.Materials[i].TargetDensityScale);
+            _cs.SetInt(_maxNeighborsId, (int)math.clamp(6f * RestNeighbors(p.H, p.TargetDensity * densityScale), _minNeighbors, MaxNeighbors));
             _cs.SetInt(_numDeadZones, numDeadZones);
 
             int substeps = math.max(1, p.Substeps);

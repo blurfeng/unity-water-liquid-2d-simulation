@@ -44,13 +44,21 @@ namespace Fs.Liquid2D.Editor
 
         private static void AskAndSave(Liquid2DInitialParticles component)
         {
-            string current = AssetDatabase.GetAssetPath(component.Particles);
+            string current = AssetDatabase.GetAssetPath(component.Particles), folder = current == "" ? "Assets" : Path.GetDirectoryName(current);
             string path = EditorUtility.SaveFilePanelInProject(
                 L("把当前的流体存成资产", "Save Current Liquid as Asset", "現在の流体をアセットとして保存"),
-                current == "" ? component.name + " Particles" : Path.GetFileNameWithoutExtension(current), "asset",
+                DefaultName(folder, current == "" ? component.name + " Particles" : Path.GetFileNameWithoutExtension(current)), "asset",
                 L("选中已有的粒子资产会换掉它的内容，引用它的地方不受影响。", "Choosing an existing particle asset replaces its contents and keeps references to it intact.", "既存の粒子アセットを選ぶと内容だけが置き換わり、参照は維持されます。"),
-                current == "" ? "Assets" : Path.GetDirectoryName(current));
+                folder);
             if (path != "") Save(component, path);
+        }
+
+        // 换成没被占用的名字：一路回车不该盖掉现有的资产，那是撤销不了的。物体名里不能当文件名的字符换成 _，否则 Path 会抛异常。 // A name not in use yet: just pressing Enter must not overwrite an existing asset, which can't be undone. Characters of the object's name that aren't allowed in file names become _; Path would throw on them. // 未使用の名前にする：Enter を押すだけで既存アセットを上書きしないように（元に戻せない）。オブジェクト名のうちファイル名に使えない文字は _ にする（Path が例外を投げるため）。
+        private static string DefaultName(string folder, string name)
+        {
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
+            string free = Path.GetFileNameWithoutExtension(AssetDatabase.GenerateUniqueAssetPath($"{folder}/{name}.asset"));
+            return string.IsNullOrEmpty(free) ? name : free;
         }
 
         private static void Save(Liquid2DInitialParticles component, string path)

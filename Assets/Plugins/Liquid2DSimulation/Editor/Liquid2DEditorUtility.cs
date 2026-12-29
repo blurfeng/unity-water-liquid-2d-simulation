@@ -74,12 +74,14 @@ namespace Fs.Liquid2D.Editor
         }
 
         /// <summary>
-        /// 在当前 URP 资源的所有 RendererData 中，查找名称标签与 <paramref name="nameTag"/> 相同的 <see cref="Liquid2DFeature"/>，
-        /// 并返回其所在的 RendererData 资源。
-        /// Searches all RendererData of the current URP asset for a <see cref="Liquid2DFeature"/> whose name tag equals
-        /// <paramref name="nameTag"/>, returning the owning RendererData asset.
-        /// 現在の URP アセットの全 RendererData から、名前タグが <paramref name="nameTag"/> と一致する
-        /// <see cref="Liquid2DFeature"/> を探し、その RendererData を返します。
+        /// 在当前 URP 资源的 RendererData 中，查找名称标签与 <paramref name="nameTag"/> 相同的 <see cref="Liquid2DFeature"/>，
+        /// 并返回其所在的 RendererData 资源。示例自带的 Renderer 只在它是默认 Renderer、或打开的场景里有相机在用时才算。
+        /// Searches the RendererData of the current URP asset for a <see cref="Liquid2DFeature"/> whose name tag equals
+        /// <paramref name="nameTag"/>, returning the owning RendererData asset. The samples' own renderers only count while one is
+        /// the default renderer or used by a camera in the open scenes.
+        /// 現在の URP アセットの RendererData から、名前タグが <paramref name="nameTag"/> と一致する
+        /// <see cref="Liquid2DFeature"/> を探し、その RendererData を返します。サンプル付属の Renderer は、デフォルトの場合か、
+        /// 開いているシーンのカメラが使っている場合だけ対象になります。
         /// </summary>
         public static bool TryFindFeatureRendererDataByNameTag(
             string nameTag, out ScriptableRendererData rendererData, out Liquid2DFeature feature)
@@ -91,9 +93,8 @@ namespace Fs.Liquid2D.Editor
             var urpAsset = GetCurrentUrpAsset();
             if (!urpAsset) return false;
 
-            foreach (var data in GetRendererDataList(urpAsset))
+            foreach (var data in FeatureRenderers(urpAsset))
             {
-                if (!data) continue;
                 foreach (var f in data.rendererFeatures)
                 {
                     if (f is Liquid2DFeature liquidFeature &&
@@ -110,9 +111,12 @@ namespace Fs.Liquid2D.Editor
         }
 
         /// <summary>
-        /// 收集当前 URP 资源中所有 <see cref="Liquid2DFeature"/> 的名称标签（去重、去空）。供「一键修复」下拉使用。
-        /// Collects all <see cref="Liquid2DFeature"/> name tags in the current URP asset (distinct, non-empty). Used by quick-fix dropdowns.
-        /// 現在の URP アセット内の全 <see cref="Liquid2DFeature"/> の名前タグを収集します（重複・空を除外）。
+        /// 收集当前 URP 资源中 <see cref="Liquid2DFeature"/> 的名称标签（去重、去空）。供「一键修复」下拉使用。
+        /// 查找范围与 <see cref="TryFindFeatureRendererDataByNameTag"/> 相同。
+        /// Collects the <see cref="Liquid2DFeature"/> name tags in the current URP asset (distinct, non-empty). Used by quick-fix
+        /// dropdowns. Looks at the same renderers as <see cref="TryFindFeatureRendererDataByNameTag"/>.
+        /// 現在の URP アセット内の <see cref="Liquid2DFeature"/> の名前タグを収集します（重複・空を除外）。
+        /// 対象の Renderer は <see cref="TryFindFeatureRendererDataByNameTag"/> と同じです。
         /// </summary>
         public static List<string> GetAllFeatureNameTags()
         {
@@ -120,9 +124,8 @@ namespace Fs.Liquid2D.Editor
             var urpAsset = GetCurrentUrpAsset();
             if (!urpAsset) return result;
 
-            foreach (var data in GetRendererDataList(urpAsset))
+            foreach (var data in FeatureRenderers(urpAsset))
             {
-                if (!data) continue;
                 foreach (var f in data.rendererFeatures)
                 {
                     if (f is Liquid2DFeature liquidFeature &&
@@ -135,6 +138,27 @@ namespace Fs.Liquid2D.Editor
             }
 
             return result;
+        }
+
+        // 打开过示例的工程里，示例自带的 Renderer 会留在列表里，而用户的相机不用它，它上面的 Feature 不能算数。
+        // Opening a sample leaves the samples' own renderer in the list; the user's cameras don't use it, so its Features don't count.
+        // サンプルを開くと付属の Renderer が一覧に残るが、ユーザーのカメラは使わないため、その Feature は数えない。
+        private static IEnumerable<ScriptableRendererData> FeatureRenderers(UniversalRenderPipelineAsset urpAsset)
+        {
+            var renderers = GetRendererDataArray(urpAsset, out int defaultIndex);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                int current = i;
+                if (renderers[i] && (i == defaultIndex || !IsSampleRenderer(renderers[i]) ||
+                    Object.FindObjectsByType<Camera>(FindObjectsSortMode.None).Any(c =>
+                        TryGetCameraRendererIndex(c, renderers, defaultIndex, out int index) && index == current)))
+                    yield return renderers[i];
+            }
+        }
+
+        private static bool IsSampleRenderer(ScriptableRendererData rendererData)
+        {
+            return rendererData.name == "Liquid2DRenderer2D" || rendererData.name == "Liquid2DUniversalRenderer";
         }
 
         /// <summary>
@@ -211,8 +235,7 @@ namespace Fs.Liquid2D.Editor
             if (defaultOk && (IsRenderer2D(renderers[defaultIndex]) || HasLiquidFeature(renderers[defaultIndex]))) return defaultIndex;
             // 打开过示例的工程里有示例自带的 Renderer，它不是用户自己配置的。
             // Projects that have opened a sample carry the samples' renderers, which are not the user's own setup.
-            int configured = System.Array.FindIndex(renderers, r => IsLiquidRenderer(r) && HasLiquidFeature(r) &&
-                                                                    r.name != "Liquid2DRenderer2D" && r.name != "Liquid2DUniversalRenderer");
+            int configured = System.Array.FindIndex(renderers, r => IsLiquidRenderer(r) && HasLiquidFeature(r) && !IsSampleRenderer(r));
             if (configured >= 0) return configured;
             return defaultOk ? defaultIndex : System.Array.FindIndex(renderers, IsLiquidRenderer);
         }

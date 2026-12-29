@@ -105,9 +105,9 @@ namespace Fs.Liquid2D
         private float flowRateFactor = 1f;
 
         [SerializeField, LocalizationTooltip(
-             "尺寸随机范围（最小值，最大值）", 
-             "Size random range (minimum, maximum)", 
-             "サイズランダム範囲（最小値、最大値）")]
+             "尺寸随机范围（最小值，最大值），乘在描述符的 Radius 上。两个值相同时就是固定倍数；(0, 0) 当作没设置，按 1 倍。",
+             "Size random range (minimum, maximum), a factor on the descriptor's Radius. Two equal values give a fixed factor; (0, 0) counts as not set, i.e. 1.",
+             "サイズランダム範囲（最小値、最大値）。記述子の Radius に掛ける倍率です。2 つが同じ値なら固定倍率、(0, 0) は未設定とみなし 1 倍になります。")]
         private Vector2 sizeRandomRange = new Vector2(1f, 1f);
 
         [SerializeField, LocalizationTooltip("喷射力大小", "Ejection force magnitude", "噴射力の大きさ")]
@@ -117,9 +117,9 @@ namespace Fs.Liquid2D
         private float ejectForceFactor = 1f;
         
         [SerializeField, LocalizationTooltip(
-             "喷射力随机范围（最小值，最大值）",
-             "Ejection force random range (minimum, maximum)", 
-             "噴射力ランダム範囲（最小値、最大値）")]
+             "喷射力随机范围（最小值，最大值），乘在喷射力上。两个值相同时就是固定倍数；(0, 0) 当作没设置，按 1 倍。",
+             "Ejection force random range (minimum, maximum), a factor on the ejection force. Two equal values give a fixed factor; (0, 0) counts as not set, i.e. 1.",
+             "噴射力ランダム範囲（最小値、最大値）。噴射力に掛ける倍率です。2 つが同じ値なら固定倍率、(0, 0) は未設定とみなし 1 倍になります。")]
         private Vector2 ejectForceRandomRange = new Vector2(0.9f, 1.2f);
         
         [Header("Swing")]
@@ -704,6 +704,14 @@ namespace Fs.Liquid2D
             return dir;
         }
 
+        // 随机倍数。(0, 0)、有负数或填反的范围当作没设置。 // Random factor. (0, 0), negative and reversed ranges count as not set. // ランダム倍率。(0, 0)、負の値、逆転した範囲は未設定とみなす。
+        private static float RandomScale(Vector2 range)
+        {
+            if (range.x < 0f || range.y <= 0f || range.x > range.y) return 1f;
+            // 固定倍数时不取随机数，免得打乱随机序列。 // A fixed factor draws no random number, leaving the random sequence as it is. // 固定倍率では乱数を引かず、乱数列を変えない。
+            return range.x == range.y ? range.x : UnityEngine.Random.Range(range.x, range.y);
+        }
+
         /// <summary>
         /// 生成一个流体粒子（写入模拟器 SoA，无 GameObject）。 // Spawn one fluid particle (into the simulation SoA, no GameObject). // 1つの流体粒子を生成（SoA へ、GameObject なし）。
         /// </summary>
@@ -728,14 +736,10 @@ namespace Fs.Liquid2D
             float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
             // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
-            float sizeScale = 1f;
-            if (sizeRandomRange.y > sizeRandomRange.x && sizeRandomRange.x > 0f)
-                sizeScale = UnityEngine.Random.Range(sizeRandomRange.x, sizeRandomRange.y);
+            float sizeScale = RandomScale(sizeRandomRange);
 
             // 喷射力 → 初速度（冲量/质量）。 // Ejection force → initial velocity (impulse/mass). // 噴射力 → 初速度（力積/質量）。
-            float forceEject = EjectForceUse;
-            if (ejectForceRandomRange.y > ejectForceRandomRange.x && ejectForceRandomRange.x >= 0f)
-                forceEject *= UnityEngine.Random.Range(ejectForceRandomRange.x, ejectForceRandomRange.y);
+            float forceEject = EjectForceUse * RandomScale(ejectForceRandomRange);
 
             float mass = config.Descriptor.Material != null ? Mathf.Max(0.0001f, config.Descriptor.Material.Mass) : 1f;
             float2 velocity = new float2(dir.x, dir.y) * (forceEject / mass);
@@ -792,14 +796,10 @@ namespace Fs.Liquid2D
                 float2 spawnPos = new float2(spawnPos3.x, spawnPos3.y);
 
                 // 随机尺寸缩放。 // Random size scale. // ランダムサイズスケール。
-                float sizeScale = 1f;
-                if (sizeRandomRange.y > sizeRandomRange.x && sizeRandomRange.x > 0f)
-                    sizeScale = UnityEngine.Random.Range(sizeRandomRange.x, sizeRandomRange.y);
+                float sizeScale = RandomScale(sizeRandomRange);
 
                 // 喷射力 → 初速度（冲量/质量）。 // Ejection force → initial velocity (impulse/mass). // 噴射力 → 初速度（力積/質量）。
-                float forceEject = EjectForceUse;
-                if (ejectForceRandomRange.y > ejectForceRandomRange.x && ejectForceRandomRange.x >= 0f)
-                    forceEject *= UnityEngine.Random.Range(ejectForceRandomRange.x, ejectForceRandomRange.y);
+                float forceEject = EjectForceUse * RandomScale(ejectForceRandomRange);
 
                 float mass = config.Descriptor.Material != null ? Mathf.Max(0.0001f, config.Descriptor.Material.Mass) : 1f;
                 float2 velocity = new float2(dir.x, dir.y) * (forceEject / mass);

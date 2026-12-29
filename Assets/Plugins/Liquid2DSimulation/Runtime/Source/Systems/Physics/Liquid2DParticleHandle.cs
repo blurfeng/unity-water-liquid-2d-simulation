@@ -47,7 +47,7 @@ namespace Fs.Liquid2D
         /// Whether the handle points to an ever-allocated slot (not necessarily still alive; use Store.IsAlive to verify the version).
         /// ハンドルが割り当て済みスロットを指すかどうか（生存しているとは限らず、Store.IsAlive でバージョン検証が必要）。
         /// </summary>
-        public bool IsValid => Index >= 0;
+        public bool IsValid => Index >= 0 && Version != 0; // 没赋值的句柄是 (0, 0)。 // An unassigned handle is (0, 0). // 未代入のハンドルは (0, 0)。
 
         public bool Equals(Liquid2DParticleHandle other) => Index == other.Index && Version == other.Version;
         public override bool Equals(object obj) => obj is Liquid2DParticleHandle other && Equals(other);

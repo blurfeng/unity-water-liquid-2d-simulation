@@ -37,10 +37,10 @@
 
 static const int NumThreads = 64;
 static const float PI = 3.14159265358979f;
-// 每粒子邻居扫描预算上限。健康流体远小于此值；用于在粒子异常聚集（不稳定/NaN 坍缩）时封顶单帧 GPU 工作量，杜绝 O(N²) 导致的驱动超时(TDR)。
-// Per-particle neighbor scan budget. A healthy fluid stays well below this; caps GPU work when particles cluster pathologically (instability/NaN collapse) to avoid O(N^2) driver timeouts (TDR).
-// 近傍走査の予算上限。異常な凝集時に O(N^2) を防ぎ TDR を回避。
-static const int MaxScan = 128;
+// 混色时每个粒子最多算几个接触的邻居。密度、压力、粘性用 maxNeighbors，随参数变。封顶是为了粒子异常聚集（不稳定 / NaN 坍缩）时压住单帧 GPU 工作量，免得驱动超时（TDR）；格子里不在范围内的粒子不计数。
+// Most touching neighbors a particle counts when mixing colors. Density, pressure and viscosity use maxNeighbors, which follows the parameters. Capped to hold down the GPU work of a frame when particles cluster pathologically (instability/NaN collapse), which could time out the driver (TDR); visited particles outside the radius are not counted.
+// 混色で 1 粒子が数える接触近傍の上限。密度・圧力・粘性はパラメータに応じて変わる maxNeighbors を使う。異常な凝集時の GPU 負荷を抑え、TDR を防ぐための上限。走査しても範囲外だった粒子は数えない。
+static const int MaxMixNeighbors = 128;
 
 // 找邻居时上下左右各看几格。格子边长是 h / 2：比边长 h、看 3×3 格，少看约四成不在范围内的粒子。须与 SphGpuSolver._cellsPerRadius 一致。
 // Cells to look at on each side when searching neighbors. A cell is h / 2 wide: about 40% fewer particles outside the radius are visited than with cells of h and 3×3 of them. Must match SphGpuSolver._cellsPerRadius.
@@ -185,6 +185,7 @@ int numBlocks;      // 并行前缀和的块数 = ceil((tableSize + 1) / SCAN_BL
 float cellSize;     // = h / CELL_REACH
 float rowScale;     // tableSize / 2^32，见 RowOffset。 // See RowOffset. // RowOffset を参照。
 float maxRadius;    // 粒子半径的上界，混色时用来快速排除。 // Upper bound of particle radii, for quick rejection when mixing colors. // 粒子半径の上限。
+int maxNeighbors;   // 密度、压力、粘性里每个粒子最多算几个邻居，见 SphGpuSolver.MaxNeighbors。 // Most neighbors a particle counts for density, pressure and viscosity, see SphGpuSolver.MaxNeighbors. // 密度・圧力・粘性で 1 粒子が数える近傍の上限。SphGpuSolver.MaxNeighbors を参照。
 int numColliders;
 int numBodies;
 int numForceFields;
@@ -618,7 +619,7 @@ void Density(uint3 id : SV_DispatchThreadID)
     float2 pi = SortedPositions[k];
     float h2 = h * h; float c2 = SpikyPow2Coef(); float c3 = SpikyPow3Coef();
     float density = 0, nearDensity = 0;
-    int budget = MaxScan;
+    int budget = maxNeighbors;
     int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
     for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
@@ -662,7 +663,7 @@ void Pressure(uint3 id : SV_DispatchThreadID)
     float4 di = SortedDensities[k];
     float h2 = h * h; float cd2 = DerivP2Coef(); float cd3 = DerivP3Coef();
     float2 pressureForce = 0;
-    int budget = MaxScan;
+    int budget = maxNeighbors;
     int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
     for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
@@ -699,7 +700,7 @@ void Viscosity(uint3 id : SV_DispatchThreadID)
     float strength = viscosityStrength + Materials[TypeId[i]].viscosity;
     float2 force = 0;
     float weight = Poly6(0, c6);
-    int budget = MaxScan;
+    int budget = maxNeighbors;
     int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
     for (int dy = -CELL_REACH; dy <= CELL_REACH && budget > 0; dy++)
     {
@@ -1003,7 +1004,7 @@ void MixColor(uint3 id : SV_DispatchThreadID)
     float accumAlpha = 0;
     float wsum = 0;
 
-    int budget = MaxScan;
+    int budget = MaxMixNeighbors;
     int2 ci = CellCoord(pi); int column = Column(ci.x - MIX_REACH);
     for (int dy = -MIX_REACH; dy <= MIX_REACH && budget > 0; dy++)
     {

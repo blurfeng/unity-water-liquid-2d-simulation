@@ -30,8 +30,11 @@ namespace Fs.Liquid2D
         private static readonly Dictionary<Vector2Int, int> _cells = new Dictionary<Vector2Int, int>(); // 小格子 → 里面那个顶点的下标。 // Small cell → index of the vertex in it. // 小セル → その中の頂点番号。
         private static readonly List<Vector2> _vertices = new List<Vector2>();
         private static readonly List<int> _firstEdge = new List<int>(); // 每个顶点出去的第一条边，-1 = 没有。 // First edge leaving each vertex, -1 = none. // 各頂点から出る最初の辺（-1 = なし）。
-        private static readonly List<Vector2Int> _links = new List<Vector2Int>(); // 每条边的终点，和同一起点的下一条边。 // End vertex of each edge, and the next edge leaving the same vertex. // 各辺の終点と、同じ始点の次の辺。
-        private static readonly List<Vector2Int> _edges = new List<Vector2Int>(); // 起点、终点。 // Start and end vertex. // 始点と終点。
+        private static readonly List<Vector3Int> _links = new List<Vector3Int>(); // 每条边的终点、和同一起点的下一条边、属于第几块。 // End vertex of each edge, the next edge leaving the same vertex, and the piece it belongs to. // 各辺の終点、同じ始点の次の辺、属する断片の番号。
+        private static readonly List<Vector3Int> _edges = new List<Vector3Int>(); // 起点、终点、属于第几块。 // Start vertex, end vertex and piece. // 始点・終点・断片の番号。
+        private static readonly Dictionary<Vector2Int, int> _pieceOf = new Dictionary<Vector2Int, int>(); // 起点、终点 → 第几块。 // Start and end vertex → piece. // 始点・終点 → 断片の番号。
+        private static readonly List<int> _solidOf = new List<int>(); // 每个顶点在哪一圈实心的上，-1 = 没有，-2 = 不止一圈。 // Which solid outline each vertex is on, -1 = none, -2 = several. // 各頂点が乗っている中実の輪郭。-1 = なし、-2 = 複数。
+        private static readonly List<bool> _isSolid = new List<bool>(); // 每一圈是不是实心的。UseOutline 之后实心的都是逆时针，洞是顺时针。 // Whether each outline is solid: after UseOutline solid ones run counterclockwise and holes clockwise. // 各輪郭が中実か。UseOutline 後、中実は反時計回り、穴は時計回り。
         private static readonly List<int> _byX = new List<int>(); // 顶点，按 x 从小到大。 // Vertices by ascending x. // 頂点（x の昇順）。
         private static readonly System.Comparison<int> _compareX = (a, b) => _vertices[a].x.CompareTo(_vertices[b].x);
         private static readonly List<Vector2> _path = new List<Vector2>();
@@ -181,8 +184,7 @@ namespace Fs.Liquid2D
             // 只有 PolygonCollider2D 和 Tilemap 会有几块多边形。CustomCollider2D 的形状是用户自己给的，可能互相重叠，照原样。 // Only a PolygonCollider2D or a Tilemap has several polygons. The shapes of a CustomCollider2D are the user's own and may overlap, so they stay as they are. // 多角形が複数になるのは PolygonCollider2D と Tilemap だけ。CustomCollider2D の形状はユーザーが与えたもので重なりうるため、そのまま使う。
             if (_groupShapes.Count > 1 && _groupShapes[0].shapeType == PhysicsShapeType2D.Polygon && !(source is CustomCollider2D))
             {
-                if (source is PolygonCollider2D polygon) UseOutline(polygon);
-                AddMergedPieces();
+                AddMergedPieces(source is PolygonCollider2D polygon && UseOutline(polygon));
                 return;
             }
             foreach (var s in _groupShapes)
@@ -198,11 +200,11 @@ namespace Fs.Liquid2D
         // Keeps the pieces when the outline doesn't match them (Sliced or Tiled sprites, outlines that cross each other).
         // _groupShapes・_groupPoints にある Unity の分割断片を、多角形自身の輪郭に置き換える。断片は完全には揃わず（直線から 0.01 未満の頂点は除かれる）、統合すると内部に継ぎ目が残り、突然覆われた粒子が閉じ込められる。
         // 輪郭が断片と一致しない場合（Sliced・Tiled のスプライト、交差する輪郭）は断片のまま。
-        private void UseOutline(PolygonCollider2D polygon)
+        private bool UseOutline(PolygonCollider2D polygon)
         {
-            var fix = _sprite ? default : PhysicsPose;
+            var fix = _attached ? new PoseFix(_attached) : default; // transform 不一定是刚体的位置：开了插值，或刚设过 rb.position、rb.rotation。 // The transform isn't always where the body is: with interpolation on, or right after rb.position or rb.rotation was set. // transform は剛体の位置とは限らない（補間中や、rb.position・rb.rotation を設定した直後）。
             // 圈数太多时逐圈判断是不是洞太慢；翻面又开着插值的刚体换算不准（见 PoseFix）。 // With too many loops, telling holes apart takes too long; for flipped bodies that are interpolated the conversion is inexact (see PoseFix). // 輪の数が多すぎると穴の判定が遅い。裏返して補間中の剛体は変換が不正確（PoseFix を参照）。
-            if (polygon.pathCount > 200 || fix.Active && _attached && _attached.transform.forward.z < 0f) return;
+            if (polygon.pathCount > 200 || PhysicsPose.Active && _attached && _attached.transform.forward.z < 0f) return false;
 
             // 轮廓在碰撞器自己的空间里，换到形状所在的空间：先到世界坐标，再到刚体。 // The outline is in the collider's own space; take it to the space of the shapes: world first, then the rigidbody. // 輪郭はコライダー自身の空間にあるため、ワールド、剛体の順に形状の空間へ変換する。
             var matrix = polygon.transform.localToWorldMatrix;
@@ -246,12 +248,13 @@ namespace Fs.Liquid2D
             // 面积和范围都要和切出来的形状一样，只容许去掉顶点造成的差别；有一圈的里外判错时，至少差出它面积的两倍。 // Area and extent must match the pieces, give or take the dropped vertices; a loop mistaken for a hole or the reverse makes a difference of at least twice its area. // 面積と範囲が断片と一致すること（除かれた頂点の分は許容）。穴の判定を誤ると、少なくともその輪の面積の 2 倍の差が出る。
             float expected = 0f;
             foreach (var piece in _groupShapes) expected += Mathf.Abs(Area(_groupPoints, piece.vertexStartIndex, piece.vertexCount));
-            if (Mathf.Abs(area - expected) > Mathf.Min(0.01f * length, smallest) || !SameExtent(_vertices, _groupPoints, 0.02f)) return;
+            if (Mathf.Abs(area - expected) > Mathf.Min(0.01f * length, smallest) || !SameExtent(_vertices, _groupPoints, 0.02f)) return false;
 
             _groupShapes.Clear();
             _groupShapes.AddRange(_loops);
             _groupPoints.Clear();
             _groupPoints.AddRange(_loopPoints);
+            return true;
         }
 
         // 一圈顶点围住的面积，逆时针为正。 // Area enclosed by a loop of vertices, positive when counterclockwise. // 頂点の輪が囲む面積（反時計回りが正）。
@@ -291,23 +294,30 @@ namespace Fs.Liquid2D
         // Outlines can share edges, too (generated terrain often has one per cell); a Tilemap has one piece per tile, and concave tiles are cut into several. Merge them into one solid: an edge shared by two pieces appears twice in opposite directions; drop those and the outline is left.
         // Left separate, fast liquid leaks in along the seams: a particle there is pushed back and forth between the two pieces and never gets out.
         // 輪郭同士も辺を共有しうる（生成地形はセルごとに 1 つの輪郭が多い）。Tilemap はタイルごとに 1 断片で、凹タイルはさらに分割される。共有辺（逆向きの対）を取り除いて 1 つの中実領域に戻す。分かれたままだと速い流体が継ぎ目から入り込む。
-        private void AddMergedPieces()
+        private void AddMergedPieces(bool exact)
         {
             _cells.Clear();
             _vertices.Clear();
             _firstEdge.Clear();
             _links.Clear();
-            foreach (var s in _groupShapes)
+            _solidOf.Clear();
+            _isSolid.Clear();
+            for (int piece = 0; piece < _groupShapes.Count; piece++)
             {
-                int from = Weld(_groupPoints[s.vertexStartIndex + s.vertexCount - 1]);
+                var s = _groupShapes[piece];
+                if (exact) _isSolid.Add(Area(_groupPoints, s.vertexStartIndex, s.vertexCount) > 0f);
+                int last = Weld(_groupPoints[s.vertexStartIndex + s.vertexCount - 1]), from = last; // 这个点只认一次：再认一次可能认到后来加进来的邻点，这一圈就不闭合了。 // Weld this point only once: a second time it could match a neighbor added since, and the loop wouldn't close. // この点は 1 回だけ登録する：2 回目は後から加わった隣の点に一致し、輪が閉じなくなりうる。
                 for (int i = 0; i < s.vertexCount; i++)
                 {
-                    int to = Weld(_groupPoints[s.vertexStartIndex + i]);
-                    AddEdge(from, to);
+                    int to = i + 1 < s.vertexCount ? Weld(_groupPoints[s.vertexStartIndex + i]) : last;
+                    AddEdge(from, to, piece);
                     from = to;
+                    if (!exact) continue;
+                    while (_solidOf.Count < _vertices.Count) _solidOf.Add(-1);
+                    if (_isSolid[piece]) _solidOf[to] = _solidOf[to] == -1 || _solidOf[to] == piece ? piece : -2;
                 }
             }
-            SplitEdges();
+            SplitEdges(exact);
 
             int start = _points.Count;
             for (int v = 0; v < _vertices.Count; v++)
@@ -316,38 +326,47 @@ namespace Fs.Liquid2D
         }
 
         // 记一条边；反方向的同一条已经有了，就两条都去掉。 // Adds an edge, or removes the same edge in the opposite direction if there is one. // 辺を追加する。逆向きの同じ辺があれば両方を取り除く。
-        private static void AddEdge(int from, int to)
+        private static void AddEdge(int from, int to, int piece)
         {
             if (from == to) return;
             for (int e = _firstEdge[to], previous = -1; e >= 0; previous = e, e = _links[e].y)
             {
                 if (_links[e].x != from) continue;
                 if (previous < 0) _firstEdge[to] = _links[e].y;
-                else _links[previous] = new Vector2Int(_links[previous].x, _links[e].y);
+                else _links[previous] = new Vector3Int(_links[previous].x, _links[e].y, _links[previous].z);
                 return;
             }
-            _links.Add(new Vector2Int(to, _firstEdge[from]));
+            _links.Add(new Vector3Int(to, _firstEdge[from], piece));
             _firstEdge[from] = _links.Count - 1;
         }
 
         // 一块的长边挨着另外几块的短边时（Unity 会去掉离直线不到 0.01 的顶点；整格的瓦片挨着半格高的），两边对不上。把剩下的边在它经过的顶点处断开，再配一次。
         // Where a long edge of one piece runs along shorter edges of others (Unity drops vertices less than 0.01 off a straight line; a full tile next to a half-height one), the two sides don't match. Split the remaining edges at the vertices they pass through and match again.
         // 1 つの断片の長い辺が他の断片の短い辺と接する場合（Unity は直線から 0.01 未満の頂点を除く、全高タイルと半分の高さのタイルが隣り合う等）は対にならない。残った辺を通過する頂点で分割し、もう一度対応付ける。
-        private static void SplitEdges()
+        // exact：各块是多边形自己的轮廓，没有丢过顶点，不到 0.01 厚的壁都还在，不能当成重合的边去掉。壁只会在同一圈里，或在洞和外圈之间，所以离开 0.001 以上的顶点只在这两种情况才算在边上：
+        // 边和顶点属于两圈实心的；或者顶点和起点之间正好有别的一圈的边可以抵消（填在洞里的一块）。
+        // exact: the pieces are the polygon's own outlines, which have lost no vertices, so walls thinner than 0.01 are still there and must not be removed as overlapping edges. A wall is always within one outline or between a hole and the outline around it, so a vertex more than 0.001 off only counts as on the edge when
+        // the two belong to different solid outlines, or when an edge of another outline between the vertex and the start is removed in return (a piece that fills a hole).
+        // exact：断片は多角形自身の輪郭で頂点は除かれておらず、厚さ 0.01 未満の壁も残っているため、重なった辺として消してはならない。壁は 1 つの輪郭の中か、穴とその外側の輪郭の間にしかない。そのため 0.001 を超えて離れた頂点は、
+        // 辺と頂点が別々の中実の輪郭に属する場合か、頂点と始点の間に対になる別の輪郭の辺がある場合（穴を埋める断片）だけ、辺の上にあるとみなす。
+        private static void SplitEdges(bool exact)
         {
             const float tolerance = 0.001f;
             _edges.Clear();
+            _pieceOf.Clear();
             _byX.Clear();
             for (int v = 0; v < _vertices.Count; v++)
             {
                 if (_firstEdge[v] >= 0) _byX.Add(v);
-                for (int e = _firstEdge[v]; e >= 0; e = _links[e].y) _edges.Add(new Vector2Int(v, _links[e].x));
+                for (int e = _firstEdge[v]; e >= 0; e = _links[e].y) _edges.Add(new Vector3Int(v, _links[e].x, _links[e].z));
                 _firstEdge[v] = -1;
             }
             _links.Clear();
+            if (exact) foreach (var edge in _edges) _pieceOf[new Vector2Int(edge.x, edge.y)] = edge.z;
             _byX.Sort(_compareX);
             foreach (var edge in _edges)
             {
+                bool solid = exact && _isSolid[edge.z];
                 Vector2 a = _vertices[edge.x], b = _vertices[edge.y], direction = (b - a).normalized;
                 float length = Vector2.Distance(a, b), offLine = Mathf.Min(0.0101f, 0.1f * length); // 格子很小时收紧，免得配错。 // Tighter for tiny tiles, so that nothing is matched by mistake. // 極小タイルでは誤対応を防ぐため狭める。
                 float left = Mathf.Min(a.x, b.x) - offLine, right = Mathf.Max(a.x, b.x) + offLine;
@@ -365,9 +384,14 @@ namespace Fs.Liquid2D
                     {
                         Vector2 v = _vertices[_byX[i]] - a;
                         float along = Vector2.Dot(v, direction);
-                        if (along > passed && along < nearest && Mathf.Abs(v.x * direction.y - v.y * direction.x) < offLine) { nearest = along; next = _byX[i]; }
+                        if (along <= passed || along >= nearest) continue;
+                        float off = Mathf.Abs(v.x * direction.y - v.y * direction.x);
+                        if (off >= offLine) continue;
+                        if (exact && off >= tolerance && !(solid && _solidOf[_byX[i]] != -1 && _solidOf[_byX[i]] != edge.z)
+                            && !(_pieceOf.TryGetValue(new Vector2Int(_byX[i], from), out int other) && other != edge.z)) continue;
+                        nearest = along; next = _byX[i];
                     }
-                    AddEdge(from, next);
+                    AddEdge(from, next, edge.z);
                     from = next;
                 }
             }

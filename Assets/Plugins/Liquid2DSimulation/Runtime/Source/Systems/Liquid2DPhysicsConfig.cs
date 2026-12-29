@@ -217,9 +217,9 @@ namespace Fs.Liquid2D
         private bool _clearOnSceneLoad = true;
 
         [SerializeField, LocalizationTooltip(
-             "是否覆盖物理固定时间步长（fixedDeltaTime）。运行中关掉时恢复成覆盖之前的值。",
-             "Whether to override the physics fixed timestep (fixedDeltaTime). Turning it off while running restores the value from before the override.",
-             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。実行中にオフにすると上書き前の値へ戻ります。")]
+             "是否覆盖物理固定时间步长（fixedDeltaTime）。运行中关掉，或加载了没勾它的 Physics Config 时，恢复成覆盖之前的值。",
+             "Whether to override the physics fixed timestep (fixedDeltaTime). The value from before the override comes back when this is turned off while running, or when a Physics Config that has it off is loaded.",
+             "物理の固定タイムステップ（fixedDeltaTime）を上書きするか。実行中にオフにするか、これがオフの Physics Config がロードされると、上書き前の値へ戻ります。")]
         private bool overrideFixedTimestep;
 
         [SerializeField, Min(0.001f), LocalizationTooltip(
@@ -230,13 +230,16 @@ namespace Fs.Liquid2D
 
         [SerializeField, Min(0), LocalizationTooltip(
              "每个渲染帧最多求解几个物理步（0 表示不限）。帧率太低时 Unity 会在一帧里补跑多个 FixedUpdate，求解耗时一旦超过固定步长就会越补越卡；" +
-             "超出上限的物理步不求解，流体在过载时变成慢动作而不是卡死。默认 3：固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。",
+             "超出上限的物理步不求解，流体在过载时变成慢动作而不是卡死。默认 3：固定步长 0.02 时，渲染帧率不低于约 17 fps 就不会触发。" +
+             "用 Time.timeScale 快进时每帧的物理步更多，要调到不小于 timeScale ÷ 帧率 ÷ 固定步长（向上取整），否则流体比别的东西慢。",
              "Max physics steps solved per rendered frame (0 = unlimited). At low frame rates Unity runs several FixedUpdates in one frame to catch up; " +
              "once a solve takes longer than the fixed timestep this snowballs. Steps beyond the cap are not solved, so an overloaded fluid slows down " +
-             "instead of freezing. Default 3: with a 0.02 fixed timestep it never kicks in above roughly 17 fps.",
+             "instead of freezing. Default 3: with a 0.02 fixed timestep it never kicks in above roughly 17 fps. " +
+             "Fast-forwarding with Time.timeScale takes more steps per frame: set this to at least timeScale / frame rate / fixed timestep, rounded up, or the fluid falls behind everything else.",
              "1 描画フレームあたりに解く物理ステップの上限（0 は無制限）。フレームレートが低いと Unity は 1 フレームで複数の FixedUpdate を追いかけ実行し、" +
              "解算時間が固定ステップを超えると雪だるま式に重くなります。上限を超えたステップは解かず、過負荷時の流体は止まらずスローモーションになります。" +
-             "既定 3：固定ステップ 0.02 なら約 17 fps 以上では発動しません。")]
+             "既定 3：固定ステップ 0.02 なら約 17 fps 以上では発動しません。" +
+             "Time.timeScale で早送りすると 1 フレームのステップ数が増えるため、timeScale ÷ フレームレート ÷ 固定ステップ（切り上げ）以上にしてください。足りないと流体だけ遅れます。")]
         private int _maxStepsPerFrame = 3;
 
         [Header("Editor")]
@@ -258,12 +261,10 @@ namespace Fs.Liquid2D
         // 第一个启用且 applyOnAwake 的实例，只用来提示重复。 // The first enabled auto-applying instance, only to report a second one. // 重複警告用の最初のインスタンス。
         private static Liquid2DPhysicsConfig _first;
 
-        // 覆盖固定步长之前的值（0 = 没有覆盖过）。静态的：场景重载后由新实例关掉覆盖时，也能回到真正的原值。
-        // The fixed timestep before it was overridden (0 = never). Static, so an instance from a reloaded scene still restores the real original.
-        // 上書き前の固定タイムステップ（0 = 未上書き）。静的なので、シーン再ロード後のインスタンスでも本来の値へ戻せます。
-        private static float _originalFixedDeltaTime;
-        // 本实例正在覆盖。没覆盖过的实例不去动别的实例或脚本设的值。 // This instance is overriding; one that never did leaves the value alone. // このインスタンスが上書き中か。
-        private bool _overridesFixedTimestep;
+        // 覆盖固定步长之前的值，和覆盖成的值（0 = 现在没有覆盖）。静态的：换了场景，由别的实例来恢复。
+        // The fixed timestep before it was overridden and the value it was overridden with (0 = not overridden now). Static, because after a scene change another instance restores it.
+        // 上書き前の固定タイムステップと、上書きした値（0 = 現在は上書きなし）。シーンが変わると別のインスタンスが元に戻すため静的。
+        private static float _originalFixedDeltaTime, _overriddenFixedDeltaTime;
 
         private void Awake()
         {
@@ -284,7 +285,12 @@ namespace Fs.Liquid2D
             if (_first == this) _first = null;
         }
 
-        private void ApplySettings()
+        /// <summary>
+        /// 应用当前配置，但不碰物理步长：不覆盖，也不恢复。
+        /// Apply the current configuration but leave the physics timestep alone: neither override nor restore it.
+        /// 物理ステップ以外の設定を適用します（上書きも復元もしません）。
+        /// </summary>
+        public void ApplyExceptTimestep()
         {
             Liquid2DSimulation.Mode = mode;
             Liquid2DSimulation.ColorMixMode = colorMixMode;
@@ -310,26 +316,25 @@ namespace Fs.Liquid2D
         }
 
         /// <summary>
-        /// 应用当前配置。
-        /// Apply the current configuration.
-        /// 現在の設定を適用します。
+        /// 应用当前配置。没勾 Override Fixed Timestep 时，把别的 Physics Config 覆盖过的物理步长恢复成原来的值；期间被脚本改成别的值的，不动它。
+        /// Apply the current configuration. With Override Fixed Timestep off, a physics timestep overridden by another Physics Config goes back to its original value, unless a script has changed it since.
+        /// 現在の設定を適用します。Override Fixed Timestep がオフの場合、別の Physics Config が上書きした物理ステップは元の値へ戻ります（その後スクリプトが変更した場合はそのまま）。
         /// </summary>
         public void Apply()
         {
-            ApplySettings();
+            ApplyExceptTimestep();
 
             if (overrideFixedTimestep && fixedTimestep > 0f)
             {
                 if (_originalFixedDeltaTime <= 0f) _originalFixedDeltaTime = Time.fixedDeltaTime;
                 Time.fixedDeltaTime = fixedTimestep;
-                _overridesFixedTimestep = true;
+                _overriddenFixedDeltaTime = Time.fixedDeltaTime; // 读回来的：引擎存的值可能差一点。 // Read back: what the engine stores may differ slightly. // 読み戻した値（エンジンの保持値はわずかに異なりうる）。
             }
-            else if (_overridesFixedTimestep)
+            else
             {
-                // 0：另一个实例已经恢复过。 // 0: another instance has already restored it. // 0：別のインスタンスが復元済み。
-                if (_originalFixedDeltaTime > 0f) Time.fixedDeltaTime = _originalFixedDeltaTime;
-                _originalFixedDeltaTime = 0f;
-                _overridesFixedTimestep = false;
+                // 不是覆盖成的那个值，就是脚本后来改的，留着。脚本读出来再写回去会差一点，所以不用等号。 // Any other value was set by a script since; keep it. Reading the value and writing it back changes it slightly, hence no exact comparison. // 上書きした値と違えば、後からスクリプトが設定した値なので残す。読み出して書き戻すとわずかにずれるため、厳密には比較しない。
+                if (_originalFixedDeltaTime > 0f && Mathf.Abs(Time.fixedDeltaTime - _overriddenFixedDeltaTime) < 1e-6f) Time.fixedDeltaTime = _originalFixedDeltaTime;
+                _originalFixedDeltaTime = _overriddenFixedDeltaTime = 0f;
             }
         }
 
@@ -340,17 +345,18 @@ namespace Fs.Liquid2D
         internal float ApplyForPreview(float timestep)
         {
             if (!applyOnAwake) return timestep;
-            ApplySettings();
+            ApplyExceptTimestep();
             return overrideFixedTimestep && fixedTimestep > 0f ? fixedTimestep : timestep;
         }
 
         // 关闭 Domain Reload 时静态字段会带进下一次 Play。 // Statics survive into the next Play when Domain Reload is off. // Domain Reload 無効時は静的フィールドが次の Play に残ります。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetStatics() => _originalFixedDeltaTime = 0f;
+        private static void ResetStatics() => _originalFixedDeltaTime = _overriddenFixedDeltaTime = 0f;
 
         private void OnValidate()
         {
-            if (applyOnAwake && Application.isPlaying)
+            // 只管场景里启用着的：工程里的预制体一被加载也会走到这里，预制体编辑模式里的不算在运行。 // Only one that is enabled in a scene: merely loading a prefab asset gets here as well, and objects in Prefab Mode don't count as playing. // シーンで有効なものだけ：プレハブアセットはロードされるだけでここに来る。Prefab Mode のものは再生中とみなされない。
+            if (applyOnAwake && Application.IsPlaying(this) && isActiveAndEnabled)
                 Apply();
         }
 
