@@ -480,7 +480,7 @@ namespace Fs.Liquid2D
             Liquid2DParticleMaterial mat, float targetDensity, float fixedDt)
         {
             // 静止密度 = 全局目标密度 × 材质密度倍率（与 Pass/compute 的 rho0 完全一致）。 // rest density = global target × material scale. // 静止密度。
-            float restDensity = math.max(1e-4f, targetDensity * (mat != null ? math.max(0.01f, mat.TargetDensityScale) : 1f));
+            float restDensity = RestDensityOf(mat, targetDensity);
             bool isGradient = rs != null && rs.ColorMode == EParticleColorMode.Gradient;
             bool isImpact = isGradient && rs.GradientSource == EGradientColorSource.DensityWithImpact;
             bool isSpeed = isGradient && rs.GradientSource == EGradientColorSource.DensityWithSpeed;
@@ -509,6 +509,9 @@ namespace Fs.Liquid2D
                 PersistenceCurveActive = isDynamic && rs.PersistenceCurveActive ? 1 : 0,
             };
         }
+
+        private static float RestDensityOf(Liquid2DParticleMaterial mat, float targetDensity) =>
+            math.max(1e-4f, targetDensity * (mat != null ? math.max(0.01f, mat.TargetDensityScale) : 1f));
 
         private static Liquid2DMixData BuildMix(Liquid2DParticleMixSettings m)
         {
@@ -551,11 +554,12 @@ namespace Fs.Liquid2D
             var handle = _store.Allocate(position, velocity, new float4(c.r, c.g, c.b, c.a),
                 radius, mass, typeId, group, lifeEnd, Liquid2DClock.FixedTime);
 
-            // 渲染平滑标量置哨兵 (-1)：WriteRenderScalarsJob 检测到 <0 即快照到本帧真实密度/速度（无收敛瞬变、无扩容/生成闪色）。
+            // 渲染平滑标量置哨兵（负数）：WriteRenderScalarsJob 检测到 <0 即快照到本帧真实密度/速度（无收敛瞬变、无扩容/生成闪色）。
             // 不用固定初值——任何固定值都可能落在某配置的泡沫带内。CPU 模式渲染读 store；GPU 模式由 ScatterSpawn 置同哨兵。
-            // Sentinel (-1): WriteRenderScalarsJob snaps to the actual value on the first frame (no transient / grow flash),
+            // Sentinel (negative): WriteRenderScalarsJob snaps to the actual value on the first frame (no transient / grow flash),
             // avoiding a fixed init that could sit inside a foam band. GPU mode sets the same sentinel in ScatterSpawn. // 哨兵。
-            _store.densities[handle.Index] = -1f;
+            // 很小：渐变按绝对值取色，单独的新粒子应当显示成稀的（泡沫色）。 // Tiny: gradients use the absolute value, and a single new particle should look sparse (foam). // ごく小さい値：グラデーションは絶対値を使うため、単独の新しい粒子は疎（泡の色）に見える。
+            _store.densities[handle.Index] = -1e-6f;
             _store.renderSpeeds[handle.Index] = -1f;
             // 泡沫累加器从 0 起（新粒子无累积泡沫）；首帧（密度哨兵 <0）会由 WriteRenderScalarsJob/CopyColor 直接置为本帧生成量。
             // Foam accumulator starts at 0 (a new particle has no accumulated foam); the first frame (density sentinel <0) sets it to this frame's generation. // 泡累加器は 0 起点。
@@ -575,6 +579,16 @@ namespace Fs.Liquid2D
             if (_solver is SphGpuSolver) _gpuPendingSpawns.Add(handle.Index);
             _gpuPendingEdits.Forget(handle.Index);
             return handle;
+        }
+
+        /// <summary>
+        /// 成片生成的流体用：密度在第一个物理步才算得出来，这之前先按静止密度上色，否则 Density 渐变会把整片画成泡沫色。仍是负数，所以第一步照旧当新粒子处理。
+        /// For liquid spawned as a whole body: its density is only known after the first physics step; until then it is colored as if at rest density, or a Density gradient would draw all of it as foam. Still negative, so the first step treats it as a new particle as before.
+        /// まとまって生成する流体用：密度は最初の物理ステップまで分からないため、それまでは静止密度として着色する（そうしないと Density グラデーションで全体が泡の色になる）。負の値のままなので、最初のステップでは従来どおり新しい粒子として扱われる。
+        /// </summary>
+        internal void AssumeRestDensity(Liquid2DParticleHandle h)
+        {
+            if (IsAlive(h)) _store.densities[h.Index] = -RestDensityOf(_descriptors[_store.typeId[h.Index]].Material, Params.TargetDensity);
         }
 
         private static string TagOf(Liquid2DParticleDescriptor d) => d.RenderSettings != null ? d.RenderSettings.NameTag : null;
@@ -696,11 +710,11 @@ namespace Fs.Liquid2D
 
         /// <summary>
         /// 拍下此刻的全部流体，交给 <paramref name="onCaptured"/>。CPU 模式在返回之前就回调；GPU 模式一般 1～3 帧后回调，主线程不等 GPU，内容仍是调用这一刻的：这期间流体怎么变、清空、切换 CPU／GPU、切场景都不影响。
-        /// 每次调用都一定回调一次；读不回 GPU 上的数据时（很少见，例如显卡设备丢失，或在 WebGPU 上仿真先被销毁了），参数是 null。GPU 模式下没有流体、或流体刚生成还没上传时，也会在返回之前回调，所以“等待中”之类的标志要在调用之前设好。
+        /// 每次调用都一定回调一次，按调用的先后；读不回 GPU 上的数据时（很少见，例如显卡设备丢失，或在 WebGPU 上仿真先被销毁了），参数是 null。GPU 模式下没有流体、或流体刚生成还没上传时，也会在返回之前回调（WebGPU 上前面还有没回调的快照时除外），所以“等待中”之类的标志要在调用之前设好。
         /// Captures all liquid as it is now and hands it to <paramref name="onCaptured"/>. In CPU mode the callback runs before this returns; in GPU mode usually 1–3 frames later, without the main thread waiting for the GPU. The contents are still those of the moment of the call, whatever happens to the liquid in between, including clearing, switching between CPU and GPU and loading a scene.
-        /// Every call gets exactly one callback, with null when the data can't be read back from the GPU (rare, e.g. a lost graphics device, or the simulation destroyed first on WebGPU). GPU mode, too, calls back before returning when there is no liquid or none of it has been uploaded yet, so set any "waiting" flag before the call.
+        /// Every call gets exactly one callback, in the order of the calls, with null when the data can't be read back from the GPU (rare, e.g. a lost graphics device, or the simulation destroyed first on WebGPU). GPU mode, too, calls back before returning when there is no liquid or none of it has been uploaded yet (except on WebGPU while an earlier snapshot is still waiting), so set any "waiting" flag before the call.
         /// この瞬間の全流体を取得し <paramref name="onCaptured"/> に渡す。CPU モードでは戻る前に、GPU モードでは通常 1～3 フレーム後にコールバックされ、メインスレッドは GPU を待たない。その間に流体の変化・クリア・CPU／GPU の切替・シーンロードがあっても、内容は呼び出した瞬間のもの。
-        /// 呼び出しごとに必ず 1 回コールバックされる。GPU からデータを読み戻せない場合（グラフィックスデバイスの喪失、WebGPU でシミュレーションが先に破棄された場合など、まれ）は null が渡される。流体がない、または未アップロードの場合は GPU モードでも戻る前にコールバックされるため、「待機中」などのフラグは呼び出す前に設定すること。
+        /// 呼び出しごとに必ず 1 回、呼び出し順にコールバックされる。GPU からデータを読み戻せない場合（グラフィックスデバイスの喪失、WebGPU でシミュレーションが先に破棄された場合など、まれ）は null が渡される。流体がない、または未アップロードの場合は GPU モードでも戻る前にコールバックされる（WebGPU で先のスナップショットが未完了の場合を除く）ため、「待機中」などのフラグは呼び出す前に設定すること。
         /// </summary>
         /// <param name="onCaptured">收快照的方法。 // Receives the snapshot. // スナップショットを受け取るメソッド。</param>
         /// <param name="waitForGpu">GPU 模式也当场回调，主线程等 GPU 算完。给等不到下一帧的地方用，例如 <c>OnApplicationPause</c>、<c>OnApplicationQuit</c> 里存档。WebGPU 不能等，仍然晚几帧。 // Also call back right away in GPU mode, with the main thread waiting for the GPU. For places where there may be no next frame, such as saving in <c>OnApplicationPause</c> or <c>OnApplicationQuit</c>. WebGPU can't wait and still calls back a few frames later. // GPU モードでもその場でコールバックする（メインスレッドが GPU を待つ）。<c>OnApplicationPause</c> や <c>OnApplicationQuit</c> でのセーブなど、次のフレームが来ないかもしれない場面用。WebGPU は待てないため数フレーム遅れる。</param>
@@ -721,8 +735,10 @@ namespace Fs.Liquid2D
                 if (gpu.HasState) gpu.ReadState(capture, _store.HighWater, waitForGpu);
                 else capture.KeepAll();
             }
-            if (capture.IsWaiting) _captures.Enqueue(capture);
-            else capture.Deliver();
+            _captures.Enqueue(capture);
+            if (capture.IsWaiting) return;
+            // 按请求的先后交，更早的还在等 GPU 就等它们：写同一个存档文件时，不能让旧的盖掉新的。WebGPU 不能等，这一次就跟着排队。 // Delivered in the order requested, waiting for earlier ones the GPU still owes: an older snapshot must not overwrite this one in the same save file. WebGPU can't wait, so there this one stays queued behind them. // 要求順に渡し、GPU 待ちの先の分があれば待つ：同じセーブファイルで古いものが新しいものを上書きしないように。WebGPU は待てないため、この分もキューに残る。
+            while (_captures.Contains(capture) && _captures.Peek().TryComplete(true)) _captures.Dequeue().Deliver();
         }
 
         /// <summary>
@@ -771,6 +787,7 @@ namespace Fs.Liquid2D
                 var h = handles[i] = _store.Allocate(snapshot.Positions[i], snapshot.Velocities[i], snapshot.Colors[i], snapshot.Radii[i], MassOf(table[t]),
                     typeIds[t], groupIds[t], life > 0f ? now + life : -1f, Liquid2DClock.FixedTime);
                 _store.densities[h.Index] = snapshot.RenderScalars[i].x;
+                if (snapshot.RenderScalars[i].x < 0f) AssumeRestDensity(h); // 拍的时候还没走过物理步。 // Captured before its first physics step. // 最初の物理ステップより前に取得されたもの。
                 _store.renderSpeeds[h.Index] = snapshot.RenderScalars[i].y;
                 _store.renderFoam[h.Index] = snapshot.RenderScalars[i].z;
                 g.AliveCount++;
@@ -932,7 +949,7 @@ namespace Fs.Liquid2D
             int count = RebuildActiveIndices(now);
             // 活动粒子为 0：提前返回不求解，但需把求解器的渲染计数归零，否则 GPU 求解器的 _lastCount 停留旧值，
             // 排空后仍会残影渲染上一批粒子（CPU 求解器为空操作）。 // Reset render count so a drained GPU fluid doesn't ghost-render. // 排空時の残影防止。
-            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingEdits.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; if (DrivesSensors) Liquid2DSensorRegistry.Drain(); return; }
+            if (count == 0) { _gpuPendingSpawns.Clear(); _gpuPendingEdits.Clear(); _solver?.ResetRenderCount(); LastStepMilliseconds = 0f; ReleaseBodies(); if (DrivesSensors) Liquid2DSensorRegistry.Drain(); return; }
 
             // 仅钳制非法的 H，不整体替换 SolverParams——否则一次瞬态的坏 H 会把其它已调好的字段（压力/粘性/重力等）也重置为默认。
             // Clamp only an invalid H; don't replace the whole SolverParams, else a transient bad H would also reset other tuned fields (pressure/viscosity/gravity/…) to defaults. // H のみクランプ（全体置換しない）。
@@ -1120,12 +1137,13 @@ namespace Fs.Liquid2D
         {
             var gpu = _solver as SphGpuSolver;
             int clears = _clears;
+            _bodiesNotified = true;
             for (int b = 0; b < _dynamicReceivers.Count && b < velSum.Length; b++)
             {
                 var r = _dynamicReceivers[b];
                 // 接收者接口通常由 MonoBehaviour（Liquid2DRigidbodyBridge）实现：C# `== null` 是纯引用相等，检测不到
                 // 「已销毁但未 GC」的对象，需用 Unity 重载的 bool 语义把它也当作 null 跳过。 // Use Unity's bool null semantics so a destroyed-but-not-GC'd receiver is skipped (plain `== null` wouldn't catch it). // 破棄済み MonoBehaviour も null 扱い。
-                if (r == null || (r is UnityEngine.Object o && !o)) continue;
+                if (IsGone(r)) continue;
 
                 float4 con = b < contact.Length ? contact[b] : float4.zero;
                 int contactCount = clears == _clears ? (int)con.z : 0; // 前面的接收者清空或换掉了流体：剩下的力来自已经不在的粒子。 // A receiver before this one cleared or replaced the liquid: the remaining forces come from particles that are gone. // 前のレシーバーが流体をクリアまたは入れ替えた：残りの力はもう存在しない粒子のもの。
@@ -1160,6 +1178,24 @@ namespace Fs.Liquid2D
                     BuoyancyScale = gpu != null ? gpu.BuoyancyScale(b) : 1f,
                     Dt = dt,
                 });
+            }
+        }
+
+        private static bool IsGone(ILiquid2DForceReceiver r) => r == null || (r is UnityEngine.Object o && !o);
+
+        private bool _bodiesNotified; // 上一次求解派发过力。 // Forces were dispatched in the last solved step. // 直前の解算で力を派遣した。
+
+        // 流体排空后不再求解，补发一次零力，否则接收者一直停在最后一次的值。 // Nothing is solved once the liquid has drained; send one last zero force, or receivers would keep the last values forever. // 流体が空になると解算しないため、最後にゼロ力を 1 回送る（送らないとレシーバーに最後の値が残る）。
+        private void ReleaseBodies()
+        {
+            if (!_bodiesNotified) return;
+            _bodiesNotified = false;
+            foreach (var r in _dynamicReceivers)
+            {
+                if (IsGone(r)) continue;
+                // 只有这一次，一个抛异常不能让后面的收不到。 // There is no second time: one that throws must not keep the rest from getting it. // 送るのは 1 回だけなので、1 つが例外を投げても残りに届くようにする。
+                try { r.ApplyLiquidForces(new Liquid2DBodyForce { BuoyancyScale = 1f, Dt = Liquid2DClock.FixedDeltaTime }); }
+                catch (System.Exception e) { Debug.LogException(e); }
             }
         }
 

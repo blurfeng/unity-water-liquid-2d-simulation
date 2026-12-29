@@ -637,6 +637,7 @@ Timeline を使わない場合、スクリプトから `StartSpawnImmediately()`
 アセットを作る一番簡単な方法：Play に入り、流体が望みの状態になったら、コンポーネントの Inspector で `現在の流体をアセットとして保存…` をクリックします。Play 終了後、そのアセットを `Particles` にドラッグし、元の流体を出していたスポナーは無効にしてください（そのままだと次の Play で二重になります）。スクリプトから `Liquid2DParticleAsset.SetParticles` で書き込むこともできます。隣り合うパーティクルを `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` だけ離せば、開始直後に弾けません（`Start` 以降で取得してください。`Awake` の時点では `Liquid2DPhysicsConfig` がまだ適用されていないことがあります）。
 
 - コンポーネントは `Start` で生成します。シーンの切り替え時にスナップショットを復元した場合、初期流体は二重にならず置き換えられます。自分で制御したい場合はコンポーネントを無効にして `Spawn()` を呼んでください。再度呼ぶと、前回生成した分を先に取り除きます。`Clear()` は自身が生成した分だけを取り除きます。
+- GPU モードでは、ゲームの一時停止中（`timeScale = 0`）に `Spawn()` を呼ぶと、描画は再開後に変わります。一時停止中にその場で流体を入れ替えるには、スナップショットを復元してください。
 - オブジェクトのスケールはパーティクルの間隔だけを変え、大きさは変えないため、通常は 1 のままにしてください。
 
 ### スナップショット：セーブとレベルのリセット
@@ -664,7 +665,7 @@ public class Checkpoint : MonoBehaviour
 ```
 
 - GPU モードでは数フレーム（通常 1～3）遅れてコールバックされますが、内容は呼び出した瞬間のもので、メインスレッドは GPU を待ちません。読み取りに失敗すると `null` が渡されます。
-- `OnApplicationPause` や `OnApplicationQuit` でセーブする場合は次のフレームが来ないことがあるため、`waitForGpu: true` を渡してください。メインスレッドが GPU を待ち、その場でコールバックします（WebGPU は待てません）。
+- `OnApplicationPause` や `OnApplicationQuit` でセーブする場合は次のフレームが来ないことがあるため、`waitForGpu: true` を渡してください。メインスレッドが GPU を待ち、その場でコールバックします（WebGPU は待てません）。まだコールバックされていない以前のスナップショットは先に順番どおり渡されるため、同じファイルに書き込む場合は最新のものが残ります。
 - スナップショットに含まれるのは**流体だけ**です。剛体・スポナー・乱数・ソルバーのパラメータは自分で保存してください。`Refill Enabled`（自動補充）がオンの `Liquid2DRegionSpawner` は、復元後に自分の領域が空になったとみなして補充し直すため、スナップショットを復元するシーンではオフにしておいてください。
 - **シーンの切り替え時にロードする場合**：`SceneManager.sceneLoaded` の中、`yield return SceneManager.LoadSceneAsync(…)` の後、新シーンのスクリプトの `Awake`・`Start` のどこで復元してもかまいません。復元した流体はシーン切り替え時のクリアで消えず、新シーンの初期流体（`Liquid2DInitialParticles`、`Liquid2DRegionSpawner` の `Spawn On Start`）も重なりません。`SceneManager.LoadScene` がシーンを切り替えるのは次のフレームなので、直後に復元しないでください（クリアされます）。
 - 復元されるのは新しいパーティクルで、以前のハンドルはすべて無効になります。

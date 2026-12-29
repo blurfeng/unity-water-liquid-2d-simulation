@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- Liquid colored by a gradient with the source `Density` was drawn entirely in the foam color until its first physics step: a flash of one or two frames when a scene with `Liquid2DInitialParticles` or a `Liquid2DRegionSpawner` with `Spawn On Start` opened, all the time while the game started paused, and after restoring a snapshot taken before that first step. It now starts in the color of liquid at rest. 8 of the 11 Pro presets use such a gradient.
+- An unassigned `Liquid2DParticleHandle` (`default`) pointed to the first particle: `IsAlive` returned true and `Despawn` removed that particle. Handles now carry version numbers from 1 on.
+- A `Liquid2DRigidbodyBridge` added after the liquid colliders of the object, or of its children, was ignored until they were enabled again: the liquid was blocked but didn't push the body.
+- `Liquid2DUnityCollider`: a polygon whose last vertex is about 0.001 away from its first one had a thin band across it where inside and outside were swapped, which pushed particles far away.
+- `Liquid2DUnityCollider`: a concave polygon rotated right after it was created, for example with `Rigidbody2D.rotation = 180`, could keep a shape turned the wrong way for the liquid.
+- `Liquid2DUnityCollider`: walls thinner than 0.01 units before scaling, such as one-pixel walls of a sprite with 100 pixels per unit, disappeared and leaked.
+- `Liquid2DRigidbodyBridge.EffectiveVolume` returned the size from before scaling when it was first read, or read again after `InvalidateBodyCache`, in the same frame in which an object with a `Liquid2DUnityCollider` was scaled.
+- `CaptureSnapshot` with `waitForGpu`, for example when saving on quit, called back before earlier captures that were still waiting for the GPU, so an older snapshot could overwrite the newer one in the same save file. Captures now always call back in the order they were requested.
+- Your own `ILiquid2DForceReceiver` kept the last forces forever when all liquid was gone. It now gets one last call without contacts.
+- `Save Current Liquid as Asset…` suggested the name of the asset in use, so just confirming the dialogs replaced it. It now suggests a free name.
+- Pro: Collider Batch stopped halfway with an error when a ticked Tilemap had a 3D collider or rigidbody. It now marks such a Tilemap and skips it.
+- Pro: Collider Batch ticked objects without a dynamic rigidbody even when their children already had liquid colliders set up by hand, so the shapes overlapped. They are now marked "Maybe a duplicate" and not ticked by default.
+
 ## [1.8.0] - 2026-12-28
 ### Added
 - `Liquid2DSimulation.RenderInterpolation`, and the matching switch on `Liquid2DPhysicsConfig` (off by default). Particles move only in physics steps, 50 times per second by default, so the flow stutters on screens that refresh faster or when Fixed Timestep is raised to save power. With this on, the picture moves between the positions of the last two physics steps and advances every frame, one physics step (20 ms by default) behind the physics. Collisions, forces and `GetPosition` are unaffected. Also set `Interpolate` on the `Rigidbody2D` of bodies that float in or touch the liquid, or they and the surface are one step apart.

@@ -181,8 +181,7 @@ namespace Fs.Liquid2D
             // 只有 PolygonCollider2D 和 Tilemap 会有几块多边形。CustomCollider2D 的形状是用户自己给的，可能互相重叠，照原样。 // Only a PolygonCollider2D or a Tilemap has several polygons. The shapes of a CustomCollider2D are the user's own and may overlap, so they stay as they are. // 多角形が複数になるのは PolygonCollider2D と Tilemap だけ。CustomCollider2D の形状はユーザーが与えたもので重なりうるため、そのまま使う。
             if (_groupShapes.Count > 1 && _groupShapes[0].shapeType == PhysicsShapeType2D.Polygon && !(source is CustomCollider2D))
             {
-                if (source is PolygonCollider2D polygon) UseOutline(polygon);
-                AddMergedPieces();
+                AddMergedPieces(source is PolygonCollider2D polygon && UseOutline(polygon));
                 return;
             }
             foreach (var s in _groupShapes)
@@ -198,11 +197,11 @@ namespace Fs.Liquid2D
         // Keeps the pieces when the outline doesn't match them (Sliced or Tiled sprites, outlines that cross each other).
         // _groupShapes・_groupPoints にある Unity の分割断片を、多角形自身の輪郭に置き換える。断片は完全には揃わず（直線から 0.01 未満の頂点は除かれる）、統合すると内部に継ぎ目が残り、突然覆われた粒子が閉じ込められる。
         // 輪郭が断片と一致しない場合（Sliced・Tiled のスプライト、交差する輪郭）は断片のまま。
-        private void UseOutline(PolygonCollider2D polygon)
+        private bool UseOutline(PolygonCollider2D polygon)
         {
-            var fix = _sprite ? default : PhysicsPose;
+            var fix = _attached ? new PoseFix(_attached) : default; // transform 不一定是刚体的位置：开了插值，或刚设过 rb.position、rb.rotation。 // The transform isn't always where the body is: with interpolation on, or right after rb.position or rb.rotation was set. // transform は剛体の位置とは限らない（補間中や、rb.position・rb.rotation を設定した直後）。
             // 圈数太多时逐圈判断是不是洞太慢；翻面又开着插值的刚体换算不准（见 PoseFix）。 // With too many loops, telling holes apart takes too long; for flipped bodies that are interpolated the conversion is inexact (see PoseFix). // 輪の数が多すぎると穴の判定が遅い。裏返して補間中の剛体は変換が不正確（PoseFix を参照）。
-            if (polygon.pathCount > 200 || fix.Active && _attached && _attached.transform.forward.z < 0f) return;
+            if (polygon.pathCount > 200 || PhysicsPose.Active && _attached && _attached.transform.forward.z < 0f) return false;
 
             // 轮廓在碰撞器自己的空间里，换到形状所在的空间：先到世界坐标，再到刚体。 // The outline is in the collider's own space; take it to the space of the shapes: world first, then the rigidbody. // 輪郭はコライダー自身の空間にあるため、ワールド、剛体の順に形状の空間へ変換する。
             var matrix = polygon.transform.localToWorldMatrix;
@@ -246,12 +245,13 @@ namespace Fs.Liquid2D
             // 面积和范围都要和切出来的形状一样，只容许去掉顶点造成的差别；有一圈的里外判错时，至少差出它面积的两倍。 // Area and extent must match the pieces, give or take the dropped vertices; a loop mistaken for a hole or the reverse makes a difference of at least twice its area. // 面積と範囲が断片と一致すること（除かれた頂点の分は許容）。穴の判定を誤ると、少なくともその輪の面積の 2 倍の差が出る。
             float expected = 0f;
             foreach (var piece in _groupShapes) expected += Mathf.Abs(Area(_groupPoints, piece.vertexStartIndex, piece.vertexCount));
-            if (Mathf.Abs(area - expected) > Mathf.Min(0.01f * length, smallest) || !SameExtent(_vertices, _groupPoints, 0.02f)) return;
+            if (Mathf.Abs(area - expected) > Mathf.Min(0.01f * length, smallest) || !SameExtent(_vertices, _groupPoints, 0.02f)) return false;
 
             _groupShapes.Clear();
             _groupShapes.AddRange(_loops);
             _groupPoints.Clear();
             _groupPoints.AddRange(_loopPoints);
+            return true;
         }
 
         // 一圈顶点围住的面积，逆时针为正。 // Area enclosed by a loop of vertices, positive when counterclockwise. // 頂点の輪が囲む面積（反時計回りが正）。
@@ -291,7 +291,7 @@ namespace Fs.Liquid2D
         // Outlines can share edges, too (generated terrain often has one per cell); a Tilemap has one piece per tile, and concave tiles are cut into several. Merge them into one solid: an edge shared by two pieces appears twice in opposite directions; drop those and the outline is left.
         // Left separate, fast liquid leaks in along the seams: a particle there is pushed back and forth between the two pieces and never gets out.
         // 輪郭同士も辺を共有しうる（生成地形はセルごとに 1 つの輪郭が多い）。Tilemap はタイルごとに 1 断片で、凹タイルはさらに分割される。共有辺（逆向きの対）を取り除いて 1 つの中実領域に戻す。分かれたままだと速い流体が継ぎ目から入り込む。
-        private void AddMergedPieces()
+        private void AddMergedPieces(bool exact)
         {
             _cells.Clear();
             _vertices.Clear();
@@ -299,15 +299,16 @@ namespace Fs.Liquid2D
             _links.Clear();
             foreach (var s in _groupShapes)
             {
-                int from = Weld(_groupPoints[s.vertexStartIndex + s.vertexCount - 1]);
-                for (int i = 0; i < s.vertexCount; i++)
+                int first = Weld(_groupPoints[s.vertexStartIndex]), from = first; // 第一个点只认一次：再认一次可能认到后来加进来的邻点，这一圈就不闭合了。 // Weld the first point only once: a second time it could match a neighbor added since, and the loop wouldn't close. // 最初の点は 1 回だけ登録する：2 回目は後から加わった隣の点に一致し、輪が閉じなくなりうる。
+                for (int i = 1; i < s.vertexCount; i++)
                 {
                     int to = Weld(_groupPoints[s.vertexStartIndex + i]);
                     AddEdge(from, to);
                     from = to;
                 }
+                AddEdge(from, first);
             }
-            SplitEdges();
+            SplitEdges(exact ? 0.001f : 0.0101f); // 自己的轮廓没有丢过顶点，不用放宽；放宽了，不到 0.01 厚的壁会被当成重合的边去掉。 // Its own outline has lost no vertices, so no slack is needed; with slack, walls thinner than 0.01 would be taken for overlapping edges and removed. // 自身の輪郭は頂点が除かれていないため余裕は不要。余裕があると厚さ 0.01 未満の壁が重なった辺とみなされ消えてしまう。
 
             int start = _points.Count;
             for (int v = 0; v < _vertices.Count; v++)
@@ -333,7 +334,7 @@ namespace Fs.Liquid2D
         // 一块的长边挨着另外几块的短边时（Unity 会去掉离直线不到 0.01 的顶点；整格的瓦片挨着半格高的），两边对不上。把剩下的边在它经过的顶点处断开，再配一次。
         // Where a long edge of one piece runs along shorter edges of others (Unity drops vertices less than 0.01 off a straight line; a full tile next to a half-height one), the two sides don't match. Split the remaining edges at the vertices they pass through and match again.
         // 1 つの断片の長い辺が他の断片の短い辺と接する場合（Unity は直線から 0.01 未満の頂点を除く、全高タイルと半分の高さのタイルが隣り合う等）は対にならない。残った辺を通過する頂点で分割し、もう一度対応付ける。
-        private static void SplitEdges()
+        private static void SplitEdges(float gap)
         {
             const float tolerance = 0.001f;
             _edges.Clear();
@@ -349,7 +350,7 @@ namespace Fs.Liquid2D
             foreach (var edge in _edges)
             {
                 Vector2 a = _vertices[edge.x], b = _vertices[edge.y], direction = (b - a).normalized;
-                float length = Vector2.Distance(a, b), offLine = Mathf.Min(0.0101f, 0.1f * length); // 格子很小时收紧，免得配错。 // Tighter for tiny tiles, so that nothing is matched by mistake. // 極小タイルでは誤対応を防ぐため狭める。
+                float length = Vector2.Distance(a, b), offLine = Mathf.Min(gap, 0.1f * length); // 格子很小时收紧，免得配错。 // Tighter for tiny tiles, so that nothing is matched by mistake. // 極小タイルでは誤対応を防ぐため狭める。
                 float left = Mathf.Min(a.x, b.x) - offLine, right = Mathf.Max(a.x, b.x) + offLine;
                 int first = 0;
                 for (int end = _byX.Count; first < end;)

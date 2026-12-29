@@ -617,7 +617,8 @@ namespace Fs.Liquid2D
                         else if (gradientSource == EGradientColorSource.Density)
                         {
                             // Density（=1）：纯密度亏空静态贴图。 // Density: pure density-deficit static map. // 純密度不足。
-                            float ratio = densArr[slot] / restDensity;
+                            // 负数是第一个物理步之前的占位值，大小才是要用的密度（见 Liquid2DSimulation.AssumeRestDensity）。 // Negative is a placeholder until the first physics step; its magnitude is the density to use (see Liquid2DSimulation.AssumeRestDensity). // 負の値は最初の物理ステップまでの仮の値で、絶対値が使う密度（Liquid2DSimulation.AssumeRestDensity を参照）。
+                            float ratio = math.abs(densArr[slot]) / restDensity;
                             tt = math.saturate((foamStart - ratio) * foamRangeInv);
                         }
                         else

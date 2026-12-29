@@ -113,7 +113,8 @@ Shader "Custom/URP/2D/Liquid2DParticleGpu"
             }
             else if (_GradientSource == 1) // Density：纯密度亏空静态贴图。 // Density: pure density-deficit static map. // 純密度不足。
             {
-                float ratio = rscal.x / max(1e-4, _RestDensity);
+                // 负数是第一个物理步之前的占位值，大小才是要用的密度（见 Liquid2DSimulation.AssumeRestDensity）。 // Negative is a placeholder until the first physics step; its magnitude is the density to use (see Liquid2DSimulation.AssumeRestDensity). // 負の値は最初の物理ステップまでの仮の値で、絶対値が使う密度（Liquid2DSimulation.AssumeRestDensity を参照）。
+                float ratio = abs(rscal.x) / max(1e-4, _RestDensity);
                 t = saturate((_FoamStart - ratio) / max(1e-4, _FoamStart - _FoamEnd));
             }
             else // DensityWithImpact（=2）/ DensityWithSpeed（=3）/ Impact（=4）：求解器算好的动态泡沫累加器 F。 // dynamic-foam accumulator F. // 動的泡累加器 F。

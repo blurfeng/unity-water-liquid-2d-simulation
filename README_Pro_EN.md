@@ -184,6 +184,8 @@ Menu `Tools/Liquid 2D Simulation/Collider Batch`. When a scene already has its U
 | Has only a sprite (`SpriteRenderer`) | — | Mostly backgrounds. When ticked, the sprite's physics shape blocks the liquid |
 | Its colliders are disabled, on a body with `Simulated` off or have no shape yet, its sprite has no physics shape, or none of its tiles has collision | — | Marked "Can't block now". Once there is a shape, the added component works by itself |
 | Belongs to a dynamic rigidbody that already has a Liquid2D collider set up by hand, or is a sprite on a dynamic rigidbody that already has a `Collider2D` | — | Marked "Maybe a duplicate": adding the same shape again counts its buoyancy twice |
+| Does not belong to a dynamic rigidbody, but its children already have a Liquid2D collider set up by hand | — | Marked "Maybe a duplicate": adding the same shape again overlaps it. If it is a different shape, tick it |
+| Has a `Tilemap` without a collider, and a 3D `Collider` or `Rigidbody` | Can't be ticked | Marked "Can't be added": Unity doesn't allow 2D and 3D physics components on the same object. Move the 3D ones first |
 
 - **Not listed**: objects with only triggers, UI under a Canvas, and objects that already have any Liquid2D collider.
 - **Dynamic rigidbodies**: with **Add a Liquid2DRigidbodyBridge to dynamic rigidbodies** ticked (the default), the liquid can push them and make them float; without it they only block the liquid. It goes on the object with the rigidbody, one per body, unless the body already has one.

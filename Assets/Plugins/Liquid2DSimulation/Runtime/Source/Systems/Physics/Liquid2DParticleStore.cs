@@ -171,7 +171,7 @@ namespace Fs.Liquid2D
             alive[idx] = 1;
             _aliveCount++;
 
-            return new Liquid2DParticleHandle(idx, versions[idx]);
+            return new Liquid2DParticleHandle(idx, versions[idx] + 1); // 从 1 起：没赋值的句柄（0, 0）不会指向第一个粒子。 // From 1 on, so an unassigned handle (0, 0) never points to the first particle. // 1 から始める（未代入のハンドル (0, 0) が最初の粒子を指さないように）。
         }
 
         /// <summary>
@@ -208,7 +208,7 @@ namespace Fs.Liquid2D
         public bool IsAlive(Liquid2DParticleHandle handle)
         {
             int i = handle.Index;
-            return i >= 0 && i < _highWater && alive[i] == 1 && versions[i] == handle.Version;
+            return i >= 0 && i < _highWater && alive[i] == 1 && versions[i] + 1 == handle.Version;
         }
 
         /// <summary>清空所有粒子（保留已分配容量）。 // Clear all particles (keep allocated capacity). // 全粒子をクリア（容量は保持）。</summary>

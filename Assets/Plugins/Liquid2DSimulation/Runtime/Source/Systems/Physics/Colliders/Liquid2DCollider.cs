@@ -125,7 +125,9 @@ namespace Fs.Liquid2D
         }
 
         // 拆下来或换到别的刚体下面时重新找。力的接收者也变了的，要重新登记：注册表按它把同一物体的碰撞器排在一起。 // Look it up again when detached or moved under another body. When the force receiver changes, too, register anew: the registry keeps the colliders of one body together by it. // 取り外しや付け替え時に再取得。力レシーバーも変わる場合は登録し直す（レジストリが同一物体のコライダーを隣接させるため）。
-        private void OnTransformParentChanged()
+        private void OnTransformParentChanged() => FindBody();
+
+        internal void FindBody() // 刚体桥出现时也调：它可能是后来才加上的。 // Also called when a rigidbody bridge appears: it may have been added later. // ブリッジの出現時にも呼ばれる（後から追加された場合があるため）。
         {
             _body = GetComponentInParent<Rigidbody2D>();
             if (!isActiveAndEnabled || ReferenceEquals(_forceReceiver, GetComponentInParent<ILiquid2DForceReceiver>())) return;

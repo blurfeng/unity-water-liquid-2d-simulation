@@ -95,6 +95,8 @@ namespace Fs.Liquid2D
         protected virtual void Awake()
         {
             _rb = GetComponent<Rigidbody2D>();
+            // 碰撞器只在自己启用时找一次刚体和桥，比它们后加的桥要叫它们重新找。 // Colliders look for their body and bridge only when they are enabled; a bridge added after them has to make them look again. // コライダーは自身の有効化時にしか剛体とブリッジを探さないため、後から追加されたブリッジは探し直させる。
+            foreach (var col in GetComponentsInChildren<Liquid2DCollider>()) col.FindBody();
         }
 
         /// <summary>
@@ -168,6 +170,7 @@ namespace Fs.Liquid2D
             foreach (var col in OwnColliders())
             {
                 col.EnsureInitialized();
+                if (col.NeedsTransformSync) Physics2D.SyncTransforms(); // 刚改过 transform（比如缩放）时，Unity 的形状还是旧的。 // Right after the transform was changed (scaled, say), Unity's shapes are still the old ones. // transform を変更した直後（スケールなど）は Unity の形状がまだ古い。
                 _areaData.Clear();
                 _areaPoints.Clear();
                 col.FillAll(_areaData, _areaPoints);

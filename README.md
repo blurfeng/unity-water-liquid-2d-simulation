@@ -637,6 +637,7 @@ sensor.OnThresholdReached.AddListener(() => Debug.Log("满了"));
 做资产最省事的办法：进 Play，让流体流到想要的样子，点组件 Inspector 上的 `把当前的流体存成资产…`；退出 Play 后把资产拖到 `Particles` 上，并关掉原来放出这些流体的喷射器，否则再进 Play 会叠成两份。也可以用脚本调 `Liquid2DParticleAsset.SetParticles` 写入，相邻粒子隔 `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` 那么远，一开场就不会炸开（在 `Start` 或之后取，`Awake` 时 `Liquid2DPhysicsConfig` 可能还没应用）。
 
 - 组件在 `Start` 里生成。切场景时还原快照，初始流体会被换掉，不会叠成两份。想自己控制时先禁用组件，再调 `Spawn()`；重复调用会先清掉上一次生成的。`Clear()` 只清掉它自己生成的。
+- GPU 模式下，游戏暂停（`timeScale = 0`）时调 `Spawn()`，画面要等恢复后才变。暂停中要当场换掉流体，请用快照还原。
 - 物体的缩放只拉开粒子间距，不改变粒子大小，一般保持 1。
 
 ### 快照：存档与重置关卡
@@ -664,7 +665,7 @@ public class Checkpoint : MonoBehaviour
 ```
 
 - GPU 模式下快照晚几帧（一般 1～3 帧）才回调，内容仍是调用那一刻的，主线程不等 GPU。回调参数在读取失败时是 `null`。
-- 在 `OnApplicationPause`、`OnApplicationQuit` 里存档时等不到下一帧，请传 `waitForGpu: true`，主线程会等 GPU 并当场回调（WebGPU 不能等）。
+- 在 `OnApplicationPause`、`OnApplicationQuit` 里存档时等不到下一帧，请传 `waitForGpu: true`，主线程会等 GPU 并当场回调（WebGPU 不能等）。之前还没回调的快照会先按顺序交完，所以写同一个文件时，最后留下的是最新的。
 - 快照**只管流体**。刚体、喷射器、随机数和求解参数请自己存。开着 `Refill Enabled`（自动补充）的 `Liquid2DRegionSpawner` 在还原后会当自己的区域空了，重新补满，所以要还原快照的场景里不要开它。
 - **切场景时读档**：在 `SceneManager.sceneLoaded` 里、`yield return SceneManager.LoadSceneAsync(…)` 之后，或者新场景脚本的 `Awake`、`Start` 里还原都行。读回来的流体不会被切场景的清空清掉，新场景的初始流体（`Liquid2DInitialParticles`、`Liquid2DRegionSpawner` 的 `Spawn On Start`）也不会再叠一份。`SceneManager.LoadScene` 下一帧才切场景，不要紧跟着它就还原，那样会被清掉。
 - 还原出来的是新粒子，以前的句柄全部失效。

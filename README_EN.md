@@ -637,6 +637,7 @@ The `Liquid 2D/Gameplay/Liquid 2D Initial Particles` component (`Liquid2DInitial
 The easiest way to make an asset: enter Play mode, let the fluid settle the way you want it and click `Save Current Liquid as Asset…` in the component's Inspector; after leaving Play mode, drag the asset onto `Particles` and turn off the spawners the fluid came from, or it will be there twice in Play mode. You can also fill it from a script with `Liquid2DParticleAsset.SetParticles`; place neighbors `descriptor.Material.GetRestSpacing(Liquid2DSimulation.Params.TargetDensity)` apart and the fluid won't burst apart at the start (read it in `Start` or later; in `Awake` the `Liquid2DPhysicsConfig` may not have been applied yet).
 
 - The component spawns in `Start`. If you restore a snapshot on a scene change, the initial fluid is replaced rather than doubled. To control it yourself, disable the component and call `Spawn()`; calling it again first removes what the previous call spawned. `Clear()` removes only what the component spawned.
+- In GPU mode, when `Spawn()` is called while the game is paused (`timeScale = 0`), the picture changes only after it resumes. To replace the fluid at once while paused, restore a snapshot.
 - Scaling the object only spreads the particles apart and doesn't change their size, so it is usually best left at 1.
 
 ### Snapshots: Save Games and Level Resets
@@ -664,7 +665,7 @@ public class Checkpoint : MonoBehaviour
 ```
 
 - In GPU mode the callback comes a few frames later (usually 1 to 3), but the contents are those of the moment of the call, and the main thread doesn't wait for the GPU. The callback gets `null` if the data couldn't be read.
-- When saving in `OnApplicationPause` or `OnApplicationQuit` there may be no next frame: pass `waitForGpu: true`, and the main thread waits for the GPU and calls back right away (WebGPU can't wait).
+- When saving in `OnApplicationPause` or `OnApplicationQuit` there may be no next frame: pass `waitForGpu: true`, and the main thread waits for the GPU and calls back right away (WebGPU can't wait). Earlier captures that haven't called back yet are delivered first, in order, so when they all write the same file, the newest one is what remains.
 - A snapshot holds **the fluid only**. Save rigidbodies, spawners, random numbers and solver parameters yourself. After a restore, a `Liquid2DRegionSpawner` with `Refill Enabled` on takes its regions for empty and fills them again, so leave it off in scenes that restore snapshots.
 - **Loading a save on a scene change**: restore in `SceneManager.sceneLoaded`, after `yield return SceneManager.LoadSceneAsync(…)`, or in the `Awake` or `Start` of the new scene's scripts. The restored fluid isn't cleared by the scene change, and the new scene's initial fluid (`Liquid2DInitialParticles`, `Spawn On Start` of `Liquid2DRegionSpawner`) isn't added on top. `SceneManager.LoadScene` only switches scenes in the next frame, so don't restore right after calling it: that fluid would be cleared.
 - The restored particles are new ones; all earlier handles become stale.
