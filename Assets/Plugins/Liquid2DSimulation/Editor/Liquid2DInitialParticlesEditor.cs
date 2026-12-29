@@ -53,9 +53,10 @@ namespace Fs.Liquid2D.Editor
             if (path != "") Save(component, path);
         }
 
-        // 换成没被占用的名字：一路回车不该盖掉现有的资产，那是撤销不了的。物体名里有 / 时找不出来，照用原名。 // A name not in use yet: just pressing Enter must not overwrite an existing asset, which can't be undone. With a / in the object's name none is found; keep the name then. // 未使用の名前にする：Enter を押すだけで既存アセットを上書きしないように（元に戻せない）。オブジェクト名に / があると見つからないため、元の名前を使う。
+        // 换成没被占用的名字：一路回车不该盖掉现有的资产，那是撤销不了的。物体名里不能当文件名的字符换成 _，否则 Path 会抛异常。 // A name not in use yet: just pressing Enter must not overwrite an existing asset, which can't be undone. Characters of the object's name that aren't allowed in file names become _; Path would throw on them. // 未使用の名前にする：Enter を押すだけで既存アセットを上書きしないように（元に戻せない）。オブジェクト名のうちファイル名に使えない文字は _ にする（Path が例外を投げるため）。
         private static string DefaultName(string folder, string name)
         {
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
             string free = Path.GetFileNameWithoutExtension(AssetDatabase.GenerateUniqueAssetPath($"{folder}/{name}.asset"));
             return string.IsNullOrEmpty(free) ? name : free;
         }

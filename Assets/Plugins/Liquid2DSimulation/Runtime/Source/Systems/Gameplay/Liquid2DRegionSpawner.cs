@@ -330,7 +330,7 @@ namespace Fs.Liquid2D
                     float2 pos = new float2(px, py);
                     float2 vel = new float2(initialVelocity.x, initialVelocity.y);
                     var handle = sim.Spawn(config.Descriptor, pos, vel, 1f, config.Lifetime);
-                    sim.AssumeRestDensity(handle);
+                    sim.AssumeRestDensity(handle, spawnDensity);
                     _regionHandles[idx].Add(handle);
                 }
             }
@@ -365,7 +365,7 @@ namespace Fs.Liquid2D
             float2 pos = new float2(px, py);
             float2 vel = new float2(initialVelocity.x, initialVelocity.y);
             var handle = sim.Spawn(config.Descriptor, pos, vel, 1f, config.Lifetime);
-            sim.AssumeRestDensity(handle);
+            sim.AssumeRestDensity(handle, spawnDensity);
             _regionHandles[idx].Add(handle);
         }
 
